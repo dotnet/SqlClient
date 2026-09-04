@@ -1127,8 +1127,12 @@ namespace Microsoft.Data.SqlClient
                         }
 
                     case StorageType.SqlBinary:
-                    case StorageType.SqlGuid:
                         return _object;
+
+                    case StorageType.SqlGuid:
+                        // A null SqlGuid is stored without a value in _object, so SqlGuid.Null is
+                        // produced here.
+                        return IsNull ? SqlGuid.Null : _object;
 
                     case StorageType.SqlXml:
                         if (_isNull)
