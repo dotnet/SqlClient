@@ -1536,7 +1536,15 @@ EXEC {CatalogName}..{TableCollationsStoredProc} N'{SchemaName}.{TableName}';
             if (_isAsyncBulkCopy && _dbDataReaderRowSource != null)
             {
                 // This will call ReadAsync for DbDataReader (for SqlDataReader it will be truly async read; for non-SqlDataReader it may block.)
-                Task<bool> readTask = _dbDataReaderRowSource.ReadAsync(cts);
+                Task<bool> readTask;
+                try
+                {
+                    readTask = _dbDataReaderRowSource.ReadAsync(cts);
+                }
+                catch (Exception ex) when (ADP.IsCatchableExceptionType(ex))
+                {
+                    return AwaitReadFromDbDataReaderAsync(Task.FromException<bool>(ex));
+                }
 
                 // Fast path: the read completed synchronously and successfully.
                 // Update state inline and report "ran synchronously" by returning
@@ -1550,7 +1558,7 @@ EXEC {CatalogName}..{TableCollationsStoredProc} N'{SchemaName}.{TableName}';
                 // The read pended (or faulted/cancelled): await it via a small async
                 // helper instead of ReadAsync(...).ContinueWith(...).Unwrap(), which
                 // allocated an extra continuation + wrapper Task per row.
-                return AwaitReadFromDbDataReaderAsync(readTask, cts);
+                return AwaitReadFromDbDataReaderAsync(readTask);
             }
             else
             { // This will call Read for DataRows, DataTable and IDataReader (this includes all IDataReader except DbDataReader)
@@ -1578,22 +1586,17 @@ EXEC {CatalogName}..{TableCollationsStoredProc} N'{SchemaName}.{TableName}';
 
         // Awaits a pended DbDataReader.ReadAsync and records whether more rows
         // remain. Only reached when the read did not complete synchronously.
-        private async Task AwaitReadFromDbDataReaderAsync(Task<bool> readTask, CancellationToken cts)
+        private async Task AwaitReadFromDbDataReaderAsync(Task<bool> readTask)
         {
             try
             {
                 _hasMoreRowToCopy = await readTask.ConfigureAwait(false);
             }
-            catch (OperationCanceledException oce) when (!cts.IsCancellationRequested)
+            catch (OperationCanceledException oce) when (readTask.IsFaulted)
             {
-                // The reader *faulted* with an OperationCanceledException even though
-                // the caller's token was never signaled (e.g. it returned
-                // Task.FromException with an OCE). Awaiting that would mark this task
-                // Canceled, and the bulk-copy driver treats a canceled batch as
-                // "clean up the parser" (send BulkCopyDone, committing the rows
-                // already written). That is wrong: this is a fault and must abort.
-                // Wrap it so the task stays Faulted; it is unwrapped at the public
-                // completion boundary so callers still observe the original exception.
+                // Keep a faulted reader OCE faulted across this await boundary.
+                // A genuinely canceled read does not match the filter and remains
+                // canceled. The marker is unwrapped at the completion boundary.
                 throw new BulkCopyAbortException(oce);
             }
         }
