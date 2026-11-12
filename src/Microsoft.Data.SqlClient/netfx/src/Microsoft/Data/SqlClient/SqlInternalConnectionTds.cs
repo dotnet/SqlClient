@@ -695,7 +695,9 @@ namespace Microsoft.Data.SqlClient
         {
             get
             {
-                return (!Parser.MARSOn && Parser._physicalStateObj.BcpLock);
+                // The parser can be released by a concurrent connection dispose.
+                TdsParser parser = _parser;
+                return parser != null && !parser.MARSOn && parser._physicalStateObj.BcpLock;
             }
         }
 
