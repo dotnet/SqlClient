@@ -3551,7 +3551,7 @@ namespace Microsoft.Data.SqlClient.Parser
             }
 
             PacketHandle readPacket = default;
-            bool readFromNetwork = !PartialPacketContainsCompletePacket();
+            bool readFromNetwork = !MultiplexerHasCompletePacket;
             uint error;
 
             bool shouldDecrement = false;
@@ -3665,7 +3665,7 @@ namespace Microsoft.Data.SqlClient.Parser
                 // Closing a MARS connection can complete and clear a session's task before
                 // its pending error callback arrives. It must still retire the callback count.
                 Debug.Assert(
-                    (packet.Type == 0 && PartialPacketContainsCompletePacket()) ||
+                    (packet.Type == 0 && MultiplexerHasCompletePacket) ||
                     (CheckPacket(packet, source) && source != null) ||
                     (source == null && error != 0 && _parser.MARSOn &&
                         (_parser.State == TdsParserState.Closed || _parser.State == TdsParserState.Broken)),
@@ -4001,7 +4001,7 @@ namespace Microsoft.Data.SqlClient.Parser
                 {
                     handle = SessionHandle;
 
-                    readFromNetwork = !PartialPacketContainsCompletePacket();
+                    readFromNetwork = !MultiplexerHasCompletePacket;
                     if (readFromNetwork)
                     {
                         if (!handle.IsNull)
@@ -4124,7 +4124,7 @@ namespace Microsoft.Data.SqlClient.Parser
                             {
                                 Interlocked.Increment(ref _readingCount);
                                 shouldDecrement = true;
-                                readFromNetwork = !PartialPacketContainsCompletePacket();
+                                readFromNetwork = !MultiplexerHasCompletePacket;
                                 if (readFromNetwork)
                                 {
                                     syncReadPacket = ReadSyncOverAsync(stateObj.GetTimeoutRemaining(), out error);

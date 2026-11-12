@@ -19,9 +19,9 @@ namespace Microsoft.Data.SqlClient.Parser
     /// </remarks>
     internal sealed class TdsPacketMultiplexer
     {
-        internal Packet PartialPacket { get; private set; }
+        internal bool HasCompletePacket => PartialPacket?.ContainsCompletePacket ?? false;
 
-        internal bool HasBufferedPacket => PartialPacket != null && PartialPacket.ContainsCompletePacket;
+        internal Packet PartialPacket { get; private set; }
 
         internal void SetPartialPacket(Packet packet)
         {
