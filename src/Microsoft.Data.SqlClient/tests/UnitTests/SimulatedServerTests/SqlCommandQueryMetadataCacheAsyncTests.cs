@@ -24,6 +24,146 @@ namespace Microsoft.Data.SqlClient.UnitTests.SimulatedServerTests
     public sealed class SqlCommandQueryMetadataCacheAsyncTests
     {
         /// <summary>
+        /// Immediately available cached keys use the async provider inline, and execution still
+        /// revalidates a competing reader opened during that provider call.
+        /// </summary>
+        [Fact]
+        public async Task ExecuteReaderAsync_ImmediateCacheHit_PreparesInlineAndRevalidatesConnection()
+        {
+            // Arrange
+            using Fixture fixture = new();
+            using SqlCommand command = fixture.CreateCachedCommand();
+            using SqlCommand other = new("/* competing reader */", fixture.Connection);
+            SqlDataReader? competingReader = null;
+            int callerThread = Environment.CurrentManagedThreadId;
+            bool invoking = true;
+            bool ranInline = false;
+            fixture.Provider.DecryptAsyncCallback = _ =>
+            {
+                ranInline = invoking && Environment.CurrentManagedThreadId == callerThread;
+                competingReader = other.ExecuteReader();
+                return Task.FromResult(fixture.Provider.PlaintextKey);
+            };
+
+            try
+            {
+                // Act
+                Task<SqlDataReader> operation = command.ExecuteReaderAsync();
+                invoking = false;
+
+                // Assert
+                await Assert.ThrowsAsync<InvalidOperationException>(() => Bounded(operation));
+                Assert.True(ranInline);
+                Assert.Equal(1, fixture.Provider.DecryptAsyncCallCount);
+                Assert.Equal(0, fixture.Provider.DecryptCallCount);
+                Assert.True(command.Parameters[0].CipherMetadata.IsAlgorithmInitialized());
+                Assert.NotNull(competingReader);
+                Assert.False(competingReader.IsClosed);
+                Assert.False(IsInProgress(command));
+                Assert.Equal(0, fixture.AsyncCount);
+            }
+            finally
+            {
+                // Cleanup
+                competingReader?.Dispose();
+            }
+        }
+
+        /// <summary>
+        /// An immediately canceled key operation runs inline and releases the guard through the
+        /// same coordinator as genuinely pending preparation, without a thread-pool dispatch.
+        /// </summary>
+        [Fact]
+        public async Task ExecuteReaderAsync_ImmediateKeyCancellation_CompletesInlineAndReleasesGuard()
+        {
+            // Arrange
+            using Fixture fixture = new();
+            using SqlCommand command = fixture.CreateCachedCommand();
+            using CancellationTokenSource cancellation = new();
+            int callerThread = Environment.CurrentManagedThreadId;
+            bool invoking = true;
+            bool ranInline = false;
+            fixture.Provider.DecryptAsyncCallback = token =>
+            {
+                ranInline = invoking && Environment.CurrentManagedThreadId == callerThread;
+                cancellation.Cancel();
+                return Task.FromCanceled<byte[]>(token);
+            };
+
+            // Act
+            Task<SqlDataReader> operation;
+            try
+            {
+                operation = command.ExecuteReaderAsync(cancellation.Token);
+            }
+            finally
+            {
+                invoking = false;
+            }
+
+            // Assert
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Bounded(operation));
+            Assert.True(ranInline);
+            Assert.False(IsInProgress(command));
+            Assert.Equal(0, fixture.AsyncCount);
+            command.Connection = null;
+        }
+
+        /// <summary>
+        /// Legacy Begin/End execution uses async key preparation and honors Cancel before its
+        /// synchronous request write begins.
+        /// </summary>
+        [Fact]
+        public async Task BeginExecuteReader_CanceledDuringKeyLoad_ReleasesGuard()
+        {
+            // Arrange
+            using Fixture fixture = new();
+            using SqlCommand command = fixture.CreateCachedCommand();
+
+            // Act
+            IAsyncResult operation = command.BeginExecuteReader();
+            await fixture.KeyLoadEntered;
+            command.Cancel();
+            fixture.CompleteKeyLoad();
+
+            // Assert
+            InvalidOperationException error = await Assert.ThrowsAsync<InvalidOperationException>(
+                () => Bounded((Task)operation));
+            Assert.Equal(SQL.OperationCancelled().Message, error.Message);
+            Assert.Throws<InvalidOperationException>(() => command.EndExecuteReader(operation));
+            Assert.Equal(1, fixture.Provider.DecryptAsyncCallCount);
+            Assert.Equal(0, fixture.Provider.DecryptCallCount);
+            Assert.False(IsInProgress(command));
+            Assert.Equal(0, fixture.AsyncCount);
+        }
+
+        /// <summary>
+        /// Preparation with no parameter keys still uses the coordinator and leaves the command
+        /// reusable after execution completes.
+        /// </summary>
+        [Fact]
+        public async Task ExecuteReaderAsync_Parameterless_ReleasesGuardAndAllowsReuse()
+        {
+            // Arrange
+            using Fixture fixture = new();
+            using SqlCommand command = new(
+                "/* parameterless encryption */", fixture.Connection, null,
+                SqlCommandColumnEncryptionSetting.Enabled);
+
+            // Act
+            using (SqlDataReader reader = await Bounded(command.ExecuteReaderAsync()))
+            {
+                Assert.False(await reader.ReadAsync());
+            }
+
+            // Assert
+            Assert.False(IsInProgress(command));
+            Assert.Equal(0, fixture.AsyncCount);
+            Assert.Equal(-1, await Bounded(command.ExecuteNonQueryAsync()));
+            command.Connection = null;
+        }
+
+        /// <summary>
         /// Changing the connection while cached keys load must be rejected, because execution
         /// resumes on the connection that was captured when it started.
         /// </summary>
@@ -403,6 +543,8 @@ namespace Microsoft.Data.SqlClient.UnitTests.SimulatedServerTests
             }
 
             internal SqlConnection Connection { get; }
+
+            internal TestKeyStoreProvider Provider => _provider;
 
             internal Task KeyLoadEntered => Bounded(_entered.Task);
 

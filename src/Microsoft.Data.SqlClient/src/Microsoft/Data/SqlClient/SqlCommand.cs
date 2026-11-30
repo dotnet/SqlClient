@@ -221,10 +221,13 @@ namespace Microsoft.Data.SqlClient
         // @TODO: Rename to match naming conventions _enclaveAttestationParameters
         private SqlEnclaveAttestationParameters enclaveAttestationParameters = null;
 
-        // Provider awaits can precede both parser-state acquisition and a cached async result.
-        // Set during enclave attestation and during async key loading for cached query metadata;
-        // the cached path keeps it set until execution has been handed off.
+        // The encryption coordinator holds this across async preparation and TDS
+        // write/setup, before a cached async result can guard the command. The retry completion
+        // handler also holds it while invalidating a failed enclave session.
         private bool _enclaveAttestationInProgress;
+
+        // Covers asynchronous setup/write completion before the read stage publishes its result.
+        private bool _asyncReadStagePending;
 
         private SqlConnectionInternal _describeParameterEncryptionConnection;
         private SqlConnectionInternal _enclaveRetryConnection;
@@ -604,7 +607,8 @@ namespace Microsoft.Data.SqlClient
                 if (_activeConnection != value && _activeConnection != null)
                 {
                     // If new value...
-                    if (_enclaveAttestationInProgress || (CachedAsyncState != null && CachedAsyncState.PendingAsyncOperation))
+                    if (_asyncReadStagePending || _enclaveAttestationInProgress ||
+                        (CachedAsyncState != null && CachedAsyncState.PendingAsyncOperation))
                     {
                         // If in pending async state, throw.
                         throw SQL.CannotModifyPropertyAsyncOperationInProgress();
@@ -764,7 +768,8 @@ namespace Microsoft.Data.SqlClient
                 if (_transaction != value && _activeConnection is not null)
                 {
                     // If new value...
-                    if (_enclaveAttestationInProgress || (CachedAsyncState != null && CachedAsyncState.PendingAsyncOperation))
+                    if (_asyncReadStagePending || _enclaveAttestationInProgress ||
+                        (CachedAsyncState != null && CachedAsyncState.PendingAsyncOperation))
                     {
                         // If in pending async state, throw.
                         throw SQL.CannotModifyPropertyAsyncOperationInProgress();
@@ -2404,8 +2409,7 @@ namespace Microsoft.Data.SqlClient
             localCompletion.Task.ContinueWith(
                 async task =>
                 {
-                    if (task.IsFaulted &&
-                        task.Exception.InnerException is not EnclaveDelegate.RetryableEnclaveQueryExecutionException)
+                    if (task.IsFaulted)
                     {
                         globalCompletion.TrySetException(task.Exception.InnerException);
                         return;
@@ -2419,9 +2423,6 @@ namespace Microsoft.Data.SqlClient
 
                     try
                     {
-                        // Package generation can fail before the read stage; use the same bounded retry.
-                        task.GetAwaiter().GetResult();
-
                         // Mark that we initiated the internal EndExecute. This should always be false
                         // until we set it here.
                         Debug.Assert(!_internalEndExecuteInitiated);
@@ -2486,31 +2487,29 @@ namespace Microsoft.Data.SqlClient
 
                         // Remove the entry from the cache since it was inconsistent
                         SqlQueryMetadataCache.GetInstance().InvalidateCacheEntry(this);
-                        // Kick off the retry. A faulted write released its reservation, so only a
-                        // read-stage failure still holds the original one.
-                        SqlConnectionInternal retryConnection = task.IsFaulted
-                            ? null
-                            : _activeConnection.InnerConnection as SqlConnectionInternal;
-                        // A faulted write released the in-progress flag and never marked the
-                        // command pending, so hold the flag until the retry takes it over.
-                        bool holdsInProgress = task.IsFaulted && !_enclaveAttestationInProgress;
-                        _enclaveAttestationInProgress |= holdsInProgress;
+                        // Kick off the retry
+                        SqlConnectionInternal retryConnection =
+                            _activeConnection.InnerConnection as SqlConnectionInternal;
                         Task<object> retryTask = null;
                         try
                         {
-                            await InvalidateEnclaveSessionAsync(cancellationToken).ConfigureAwait(false);
+                            // Deferred package failures have no pending async result. Keep the
+                            // command guarded until retry setup can acquire its own protection.
+                            _enclaveAttestationInProgress = true;
+                            try
+                            {
+                                await InvalidateEnclaveSessionAsync(cancellationToken).ConfigureAwait(false);
+                            }
+                            finally
+                            {
+                                // Internal retry validation must run without this guard.
+                                _enclaveAttestationInProgress = false;
+                            }
+
                             _internalEndExecuteInitiated = false;
                             _enclaveRetryConnection = retryConnection;
                             try
                             {
-                                if (holdsInProgress)
-                                {
-                                    // The retry's RunExecuteReader sets and owns the flag again.
-                                    holdsInProgress = false;
-                                    _enclaveAttestationInProgress = false;
-                                }
-
-
                                 retryTask = (Task<object>)retryFunc(
                                     this,
                                     behavior,
@@ -2526,19 +2525,12 @@ namespace Microsoft.Data.SqlClient
                             }
 
                             object result = await retryTask.ConfigureAwait(false);
-                            // The retry holds its own reservation for End, so release the
-                            // original one. retryConnection is null when a faulted write already
-                            // released it.
+                            // The retry holds its own reservation for End, so release the original one.
                             retryConnection?.DecrementAsyncCount();
                             globalCompletion.TrySetResult(result);
                         }
                         catch (Exception e2)
                         {
-                            if (holdsInProgress)
-                            {
-                                _enclaveAttestationInProgress = false;
-                            }
-
                             CachedAsyncState?.ResetAsyncState();
                             // Failed retry setup cannot transfer the original reservation to End.
                             retryConnection?.DecrementAsyncCount();
@@ -2936,7 +2928,7 @@ namespace Microsoft.Data.SqlClient
 
         private void ValidateAsyncCommand()
         {
-            if (_enclaveAttestationInProgress)
+            if (_asyncReadStagePending || _enclaveAttestationInProgress)
             {
                 throw SQL.PendingBeginXXXExists();
             }
