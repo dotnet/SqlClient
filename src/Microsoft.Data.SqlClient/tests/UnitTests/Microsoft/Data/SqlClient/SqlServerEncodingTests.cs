@@ -255,6 +255,224 @@ public class SqlServerEncodingTests
     }
 
     /// <summary>
+    /// Code pages and the number of BMP characters that SQL Server encodes with a best fit .NET
+    /// lacks.
+    /// </summary>
+    public static TheoryData<int, int> BestFitCountData => new()
+    {
+        { 437, 11 },
+        { 850, 11 },
+        { 874, 27 },
+        { 932, 2 },
+        { 936, 0 },
+        { 949, 0 },
+        { 950, 0 },
+        { 1250, 10 },
+        { 1251, 25 },
+        { 1252, 11 },
+        { 1253, 25 },
+        { 1254, 10 },
+        { 1255, 26 },
+        { 1256, 26 },
+        { 1257, 26 },
+        { 1258, 26 },
+    };
+
+    /// <summary>
+    /// Verifies, for every BMP character, that encoding differs from .NET only where .NET emits
+    /// "?" and SQL Server has a best fit, and that the number of such characters is as expected.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(BestFitCountData))]
+    public void GetSqlServerEncoding_EveryBmpCharacter_DiffersOnlyByBestFits(
+        int codePage, int expectedCount)
+    {
+        // Arrange
+        Encoding encoding = SqlServerEncoding.GetSqlServerEncoding(codePage);
+        Encoding dotNet = Encoding.GetEncoding(codePage);
+        int count = 0;
+
+        for (int c = 0; c <= 0xFFFF; c++)
+        {
+            if (c is >= 0xD800 and <= 0xDFFF)
+            {
+                continue;
+            }
+
+            // Act
+            string value = ((char)c).ToString();
+            byte[] actual = encoding.GetBytes(value);
+            byte[] expected = dotNet.GetBytes(value);
+
+            // Assert
+            Assert.Equal(actual.Length, encoding.GetByteCount(value));
+            if (!actual.SequenceEqual(expected))
+            {
+                Assert.Equal(new byte[] { 0x3F }, expected);
+                Assert.NotEqual(new byte[] { 0x3F }, actual);
+                count++;
+            }
+        }
+
+        Assert.Equal(expectedCount, count);
+    }
+
+    /// <summary>
+    /// Double-byte code pages and the character an invalid pair decodes to.
+    /// </summary>
+    public static TheoryData<int, string> DbcsCodePageData => new()
+    {
+        { 932, "\u30FB" },
+        { 936, "?" },
+        { 949, "?" },
+        { 950, "?" },
+    };
+
+    /// <summary>
+    /// Verifies, for every pair of bytes, that decoding matches .NET except that a lead byte
+    /// followed by 0x00 decodes to the default character and U+0000.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(DbcsCodePageData))]
+    public void GetSqlServerEncoding_EveryDbcsBytePair_DecodesAsSqlServer(
+        int codePage, string defaultChar)
+    {
+        // Arrange
+        Encoding encoding = SqlServerEncoding.GetSqlServerEncoding(codePage);
+        Encoding dotNet = Encoding.GetEncoding(codePage);
+        byte[] bytes = new byte[2];
+
+        for (int first = 0; first <= 0xFF; first++)
+        {
+            for (int second = 0; second <= 0xFF; second++)
+            {
+                bytes[0] = (byte)first;
+                bytes[1] = (byte)second;
+                string expected = IsLeadByte(codePage, bytes[0]) && second == 0
+                    ? defaultChar + "\0"
+                    : dotNet.GetString(bytes);
+
+                // Act
+                string actual = encoding.GetString(bytes);
+
+                // Assert
+                Assert.Equal(expected, actual);
+                Assert.Equal(expected.Length, encoding.GetCharCount(bytes));
+            }
+        }
+    }
+
+    /// <summary>
+    /// Verifies, for every pair of bytes followed by 0x00, that bytes stay aligned on character
+    /// boundaries and that a decoder fed one byte at a time decodes the same text.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(DbcsCodePageData))]
+    public void GetDecoder_EveryDbcsBytePairThenNul_MatchesGetString(
+        int codePage, string _)
+    {
+        // Arrange
+        Encoding encoding = SqlServerEncoding.GetSqlServerEncoding(codePage);
+        byte[] bytes = new byte[5];
+        bytes[0] = 0x61;
+        bytes[4] = 0x62;
+
+        for (int first = 0; first <= 0xFF; first++)
+        {
+            for (int second = 0; second <= 0xFF; second++)
+            {
+                bytes[1] = (byte)first;
+                bytes[2] = (byte)second;
+                string head = IsLeadByte(codePage, bytes[1])
+                    ? encoding.GetString(bytes, 1, 2) + "\0"
+                    : encoding.GetString(bytes, 1, 1) + encoding.GetString(bytes, 2, 2);
+                string expected = "a" + head + "b";
+
+                // Act
+                string actual = encoding.GetString(bytes);
+                string streamed = DecodeByteAtATime(encoding, bytes);
+
+                // Assert
+                Assert.Equal(expected, actual);
+                Assert.Equal(expected, streamed);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Verifies, for every UTF-8 byte from 0x80 followed by every byte and a continuation byte,
+    /// that each restricted pair decodes to one replacement character, other input decodes as
+    /// .NET does, and a decoder fed one byte at a time decodes the same text.
+    /// </summary>
+    [Fact]
+    public void GetSqlServerEncoding_EveryUtf8BytePair_DecodesAsSqlServer()
+    {
+        // Arrange
+        Encoding encoding = SqlServerEncoding.GetSqlServerEncoding(65001);
+        Encoding dotNet = new UTF8Encoding(false);
+        byte[] bytes = { 0x61, 0, 0, 0x80, 0x62 };
+
+        for (int lead = 0x80; lead <= 0xFF; lead++)
+        {
+            for (int trail = 0; trail <= 0xFF; trail++)
+            {
+                bytes[1] = (byte)lead;
+                bytes[2] = (byte)trail;
+                string expected = dotNet.GetString(ReplaceRestrictedPairs(bytes));
+
+                // Act
+                string actual = encoding.GetString(bytes);
+                string streamed = DecodeByteAtATime(encoding, bytes);
+
+                // Assert
+                Assert.Equal(expected, actual);
+                Assert.Equal(expected.Length, encoding.GetCharCount(bytes));
+                Assert.Equal(expected, streamed);
+            }
+        }
+    }
+
+    private static bool IsLeadByte(int codePage, byte value) =>
+        codePage == 932
+            ? value is >= 0x81 and <= 0x9F or >= 0xE0 and <= 0xFC
+            : value is >= 0x81 and <= 0xFE;
+
+    // Replaces, from left to right, each lead byte followed by a continuation byte outside the
+    // range that lead allows with one 0xFF byte, as SQL Server decodes such a pair.
+    private static byte[] ReplaceRestrictedPairs(byte[] bytes)
+    {
+        var result = new System.Collections.Generic.List<byte>(bytes.Length);
+        for (int i = 0; i < bytes.Length; i++)
+        {
+            byte trail = i + 1 < bytes.Length ? bytes[i + 1] : (byte)0;
+            bool restricted =
+                bytes[i] == 0xE0 && trail is >= 0x80 and <= 0x9F ||
+                bytes[i] == 0xED && trail is >= 0xA0 and <= 0xBF ||
+                bytes[i] == 0xF0 && trail is >= 0x80 and <= 0x8F ||
+                bytes[i] == 0xF4 && trail is >= 0x90 and <= 0xBF;
+            result.Add(restricted ? (byte)0xFF : bytes[i]);
+            if (restricted)
+            {
+                i++;
+            }
+        }
+        return result.ToArray();
+    }
+
+    private static string DecodeByteAtATime(Encoding encoding, byte[] bytes)
+    {
+        Decoder decoder = encoding.GetDecoder();
+        char[] chars = new char[bytes.Length * 2 + 2];
+        int count = 0;
+        for (int i = 0; i < bytes.Length; i++)
+        {
+            bool flush = i == bytes.Length - 1;
+            count += decoder.GetChars(bytes, i, 1, chars, count, flush);
+        }
+        return new string(chars, 0, count);
+    }
+
+    /// <summary>
     /// Verifies that the .NET encodings are used when the switch is off.
     /// </summary>
     [Fact]
