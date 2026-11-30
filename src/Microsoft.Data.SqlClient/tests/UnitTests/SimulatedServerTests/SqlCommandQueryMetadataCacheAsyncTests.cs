@@ -190,6 +190,9 @@ namespace Microsoft.Data.SqlClient.UnitTests.SimulatedServerTests
             Assert.Equal(-1, command.EndExecuteNonQuery(result));
             Assert.False(IsInProgress(command));
         }
+
+        /// <summary>
+        /// Changing the connection while cached keys load must be rejected, because execution
         /// resumes on the connection that was captured when it started.
         /// </summary>
         [Fact]
