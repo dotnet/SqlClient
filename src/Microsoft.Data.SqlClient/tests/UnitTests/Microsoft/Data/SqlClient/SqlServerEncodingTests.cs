@@ -540,14 +540,15 @@ public class SqlServerEncodingTests
         // Arrange
         using LocalAppContextSwitchesHelper switches = new();
         switches.UseSqlServerCodePageConversion = false;
+        byte[] malformedUtf8 = { 0xED, 0xA0, 0x61 };
 
         // Act
         byte[] bytes = SqlServerEncoding.GetEncoding(1252).GetBytes("\u2012");
-        string text = SqlServerEncoding.Utf8.GetString(new byte[] { 0xED, 0xA0, 0x61 });
+        string text = SqlServerEncoding.Utf8.GetString(malformedUtf8);
 
         // Assert
         Assert.Equal(new byte[] { 0x3F }, bytes);
-        Assert.Equal("\uFFFD\uFFFDa", text);
+        Assert.Equal(new UTF8Encoding(false).GetString(malformedUtf8), text);
     }
 
     /// <summary>

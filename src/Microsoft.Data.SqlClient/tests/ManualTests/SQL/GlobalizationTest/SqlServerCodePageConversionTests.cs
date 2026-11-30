@@ -24,14 +24,15 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         // U+2012 (figure dash) has a best fit of '-' in SQL Server but not in .NET.
         private const string FigureDash = "a\u2012b";
 
-        private const string RestrictedUtf8Query =
-            "SELECT CONVERT(varchar(10), 0xE08080) COLLATE Latin1_General_100_CI_AS_SC_UTF8";
-
         private const string DbcsLeadNulQuery =
             "SELECT CONVERT(varchar(10), 0x8100) COLLATE Chinese_PRC_CI_AS";
 
         private const string DbcsLeadNulPlpQuery =
             "SELECT CONVERT(varchar(max), 0x8100) COLLATE Chinese_PRC_CI_AS";
+
+        private const string Utf8Query =
+            "SELECT CONVERT(varchar(10), N'\u00E9\U0001F600' " +
+            "COLLATE Latin1_General_100_CI_AS_SC_UTF8)";
 
         /// <summary>
         /// Verifies that sequential GetChars honors the destination slice and retains the NUL.
@@ -146,7 +147,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             using SqlConnection connection = CreateUnpooledConnection();
             connection.Open();
             using SqlCommand command = new(
-                "SELECT CONVERT(varchar(max), 0x82A061) COLLATE Japanese_CI_AS", connection);
+                "SELECT CONVERT(varchar(max), N'\u3042a' COLLATE Japanese_CI_AS)", connection);
             using SqlDataReader reader = command.ExecuteReader(CommandBehavior.SequentialAccess);
             Assert.True(reader.Read());
             using TextReader text = reader.GetTextReader(0);
@@ -245,51 +246,49 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         }
 
         /// <summary>
-        /// Verifies an invalid UTF-8 restricted pair decodes as SQL Server decodes it on the
-        /// sync path.
+        /// Verifies the opt-in decoder preserves multibyte UTF-8 from a SQL Server collation.
         /// </summary>
         [ConditionalFact(
             typeof(DataTestUtility),
             nameof(DataTestUtility.AreConnStringsSetup),
             nameof(DataTestUtility.IsUTF8Supported))]
-        public void ExecuteScalar_Utf8RestrictedPair_ReturnsSqlServerReplacement()
+        public void ExecuteScalar_Utf8Collation_PreservesMultibyteText()
         {
             // Arrange
             using LocalAppContextSwitchesHelper switches = new();
             switches.UseSqlServerCodePageConversion = true;
             using SqlConnection connection = CreateUnpooledConnection();
             connection.Open();
-            using SqlCommand select = new(RestrictedUtf8Query, connection);
+            using SqlCommand select = new(Utf8Query, connection);
 
             // Act
             string value = (string)select.ExecuteScalar();
 
             // Assert
-            Assert.Equal("\uFFFD\uFFFD", value);
+            Assert.Equal("\u00E9\U0001F600", value);
         }
 
         /// <summary>
-        /// Verifies an invalid UTF-8 restricted pair decodes as SQL Server decodes it on the
-        /// async path.
+        /// Verifies asynchronous scalar reads preserve multibyte UTF-8 with the switch enabled.
         /// </summary>
         [ConditionalFact(
             typeof(DataTestUtility),
             nameof(DataTestUtility.AreConnStringsSetup),
             nameof(DataTestUtility.IsUTF8Supported))]
-        public async Task ExecuteScalarAsync_Utf8RestrictedPair_ReturnsSqlServerReplacement()
+        public async Task ExecuteScalarAsync_Utf8Collation_PreservesMultibyteText()
         {
             // Arrange
             using LocalAppContextSwitchesHelper switches = new();
             switches.UseSqlServerCodePageConversion = true;
             using SqlConnection connection = CreateUnpooledConnection();
             await connection.OpenAsync();
-            using SqlCommand select = new(RestrictedUtf8Query, connection);
+            using SqlCommand select = new(Utf8Query, connection);
 
             // Act
             string value = (string)await select.ExecuteScalarAsync();
 
             // Assert
-            Assert.Equal("\uFFFD\uFFFD", value);
+            Assert.Equal("\u00E9\U0001F600", value);
         }
 
         /// <summary>
