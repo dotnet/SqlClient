@@ -229,7 +229,9 @@ namespace Microsoft.Data.SqlClient.UnitTests.SimulatedServerTests
         public async Task Execute_PendingPackageKey_ConnectionSetterThrows()
         {
             // Arrange
-            using Fixture fixture = new Fixture();
+            // The released execution sends its batch as an RPC.
+            using TdsServer server = StartRpcServer();
+            using Fixture fixture = new Fixture(server);
             using SqlCommand command = fixture.CreateCommand();
             PendingKeyStoreProvider keyProvider = new PendingKeyStoreProvider();
             Task execution = StartPendingPackageExecution(fixture, command, keyProvider);
@@ -273,7 +275,9 @@ namespace Microsoft.Data.SqlClient.UnitTests.SimulatedServerTests
         public async Task Execute_PendingPackageKey_SecondExecutionThrows()
         {
             // Arrange
-            using Fixture fixture = new Fixture();
+            // The released execution sends its batch as an RPC.
+            using TdsServer server = StartRpcServer();
+            using Fixture fixture = new Fixture(server);
             using SqlCommand command = fixture.CreateCommand();
             PendingKeyStoreProvider keyProvider = new PendingKeyStoreProvider();
             Task execution = StartPendingPackageExecution(fixture, command, keyProvider);
@@ -382,7 +386,7 @@ namespace Microsoft.Data.SqlClient.UnitTests.SimulatedServerTests
                 InvalidOperationException error =
                     await Assert.ThrowsAsync<InvalidOperationException>(() => execution);
                 Assert.Equal(
-                    ADP.TransactionRequired(nameof(SqlCommand.ExecuteReader)).Message,
+                    ADP.TransactionRequired(nameof(SqlCommand.BeginExecuteReader)).Message,
                     error.Message);
                 Assert.False((bool)GetField(command, "_enclaveAttestationInProgress"));
                 Assert.Equal(0, GetAsyncCount(inner));
@@ -427,6 +431,15 @@ namespace Microsoft.Data.SqlClient.UnitTests.SimulatedServerTests
                 Assert.True(command.keysToBeSentToEnclave.TryAdd(0, entry));
             };
             return command.ExecuteReaderAsync();
+        }
+
+        /// <summary>Starts a server that answers RPC batches with an empty result.</summary>
+        private static TdsServer StartRpcServer()
+        {
+            TdsServerArguments arguments = new TdsServerArguments();
+            TdsServer server = new TdsServer(new RpcQueryEngine(arguments), arguments);
+            server.Start();
+            return server;
         }
 
         /// <summary>Waits for a task, failing instead of hanging if it does not complete.</summary>
@@ -1313,6 +1326,26 @@ namespace Microsoft.Data.SqlClient.UnitTests.SimulatedServerTests
             2 => command.ExecuteScalarAsync(token),
             _ => command.ExecuteXmlReaderAsync(token)
         };
+
+        /// <summary>Answers RPC requests with an empty result.</summary>
+        private sealed class RpcQueryEngine : QueryEngine
+        {
+            internal RpcQueryEngine(TdsServerArguments arguments)
+                : base(arguments)
+            {
+            }
+
+            /// <summary>Returns DONE for any RPC request.</summary>
+            /// <param name="session">The connected test session.</param>
+            /// <param name="request">The RPC request.</param>
+            /// <returns>An empty response.</returns>
+            public override TDSMessageCollection ExecuteRPC(ITDSServerSession session, TDSMessage request)
+            {
+                TDSMessage response = new TDSMessage(TDSMessageType.Response);
+                response.Add(new TDSDoneToken(TDSDoneTokenStatusType.Final));
+                return new TDSMessageCollection { response };
+            }
+        }
 
         /// <summary>Withholds query responses so reservation assertions cannot race reader completion.</summary>
         private sealed class GatedQueryEngine : QueryEngine
