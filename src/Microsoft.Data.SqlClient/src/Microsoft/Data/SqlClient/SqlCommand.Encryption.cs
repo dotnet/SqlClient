@@ -571,31 +571,28 @@ namespace Microsoft.Data.SqlClient
                          || (_columnEncryptionSetting == SqlCommandColumnEncryptionSetting.UseConnectionSetting && _activeConnection.IsColumnEncryptionSettingEnabled),
                 "ColumnEncryption setting should be enabled for input parameter encryption.");
 
-            // Synchronous describe prepares enclave attestation itself.
-            byte[] serializedAttestationParameters = null;
+            byte[] serializedAttestationParameters = await PrepareEnclaveAttestation(
+                isRetry, isAsync, cancellationToken).ConfigureAwait(false);
             if (isAsync)
             {
-                serializedAttestationParameters = await PrepareEnclaveAttestationAsync(
-                    isRetry, cancellationToken).ConfigureAwait(false);
                 cancellationToken.ThrowIfCancellationRequested();
 
                 // Preparation may have yielded, so revalidate before starting the describe.
                 ValidateConnectionForEnclaveExecution(retryConnection);
             }
 
-            RunDescribeParameterEncryption(
-                isAsync, timeout, out Task describeTask, asyncWrite, isRetry,
-                serializedAttestationParameters, cancellationToken);
+            Task describeTask = RunDescribeParameterEncryption(
+                isAsync, timeout, asyncWrite, isRetry, serializedAttestationParameters,
+                cancellationToken);
             if (describeTask is not null)
             {
                 await describeTask.ConfigureAwait(false);
             }
         }
 
-        private void RunDescribeParameterEncryption(
+        private Task RunDescribeParameterEncryption(
             bool isAsync,
             int timeout,
-            out Task returnTask,
             bool asyncWrite,
             bool isRetry,
             byte[] serializedAttestationParameters,
@@ -604,7 +601,6 @@ namespace Microsoft.Data.SqlClient
             Task fetchInputParameterEncryptionInfoTask = null;
             bool describeParameterEncryptionNeeded = false;
             SqlDataReader describeParameterEncryptionDataReader = null;
-            returnTask = null;
 
             // A flag to indicate if finallyblock needs to execute.
             bool processFinallyBlock = true;
@@ -648,7 +644,7 @@ namespace Microsoft.Data.SqlClient
                         Debug.Assert(describeParameterEncryptionDataReader == null,
                             "SqlDataReader created for describe parameter encryption params when it is not needed.");
 
-                        return;
+                        return null;
                     }
 
                     Debug.Assert(describeParameterEncryptionDataReader != null,
@@ -660,7 +656,7 @@ namespace Microsoft.Data.SqlClient
                     if (isAsync)
                     {
                         processFinallyBlock = false;
-                        returnTask = CompleteParameterEncryptionAsync(
+                        Task returnTask = CompleteParameterEncryptionAsync(
                             fetchInputParameterEncryptionInfoTask,
                             describeParameterEncryptionDataReader,
                             describeParameterEncryptionRpcOriginalRpcMap,
@@ -669,6 +665,7 @@ namespace Microsoft.Data.SqlClient
                             cancellationToken);
 
                         decrementAsyncCountInFinallyBlock = false;
+                        return returnTask;
                     }
                     else
                     {
@@ -686,6 +683,7 @@ namespace Microsoft.Data.SqlClient
                             Thread.Sleep(10000);
                         }
                         #endif
+                        return null;
                     }
                 }
                 catch (Exception e)
@@ -779,7 +777,10 @@ namespace Microsoft.Data.SqlClient
             }
         }
 
-        private async Task<byte[]> PrepareEnclaveAttestationAsync(bool isRetry, CancellationToken cancellationToken)
+        private async ValueTask<byte[]> PrepareEnclaveAttestation(
+            bool isRetry,
+            bool isAsync,
+            CancellationToken cancellationToken)
         {
             if (!ShouldUseEnclaveBasedWorkflow)
             {
@@ -789,20 +790,44 @@ namespace Microsoft.Data.SqlClient
             SqlConnectionAttestationProtocol protocol = _activeConnection.AttestationProtocol;
             string enclaveType = _activeConnection.Parser.EnclaveType;
             EnclaveSessionParameters parameters = GetEnclaveSessionParameters();
-            var session = await EnclaveDelegate.Instance.GetEnclaveSessionAsync(
-                protocol, enclaveType, parameters, generateCustomData: true, isRetry, cancellationToken)
-                .ConfigureAwait(false);
-            customData = session.CustomData;
-            customDataLength = session.CustomDataLength;
-            if (session.SqlEnclaveSession is not null)
+            SqlEnclaveSession session;
+            if (isAsync)
+            {
+                var result = await EnclaveDelegate.Instance.GetEnclaveSessionAsync(
+                    protocol, enclaveType, parameters, generateCustomData: true, isRetry,
+                    cancellationToken).ConfigureAwait(false);
+                session = result.SqlEnclaveSession;
+                customData = result.CustomData;
+                customDataLength = result.CustomDataLength;
+            }
+            else
+            {
+                EnclaveDelegate.Instance.GetEnclaveSession(
+                    protocol, enclaveType, parameters, generateCustomData: true, isRetry,
+                    out session, out customData, out customDataLength);
+            }
+
+            if (session is not null)
             {
                 return null;
             }
 
-            enclaveAttestationParameters = await EnclaveDelegate.Instance.GetAttestationParametersAsync(
-                protocol, enclaveType, parameters.AttestationUrl, customData, customDataLength, cancellationToken)
-                .ConfigureAwait(false);
-            return EnclaveDelegate.Instance.GetSerializedAttestationParameters(enclaveAttestationParameters, enclaveType);
+            if (isAsync)
+            {
+                enclaveAttestationParameters =
+                    await EnclaveDelegate.Instance.GetAttestationParametersAsync(
+                        protocol, enclaveType, parameters.AttestationUrl, customData,
+                        customDataLength, cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                enclaveAttestationParameters = EnclaveDelegate.Instance.GetAttestationParameters(
+                    protocol, enclaveType, parameters.AttestationUrl, customData,
+                    customDataLength);
+            }
+
+            return EnclaveDelegate.Instance.GetSerializedAttestationParameters(
+                enclaveAttestationParameters, enclaveType);
         }
 
         /// <summary>
@@ -1348,36 +1373,6 @@ namespace Microsoft.Data.SqlClient
             inputParameterEncryptionNeeded = false;
             task = null;
             describeParameterEncryptionRpcOriginalRpcMap = null;
-            if (!isAsync && ShouldUseEnclaveBasedWorkflow)
-            {
-                SqlConnectionAttestationProtocol attestationProtocol = _activeConnection.AttestationProtocol;
-                string enclaveType = _activeConnection.Parser.EnclaveType;
-
-                EnclaveSessionParameters enclaveSessionParameters = GetEnclaveSessionParameters();
-                EnclaveDelegate.Instance.GetEnclaveSession(
-                    attestationProtocol,
-                    enclaveType,
-                    enclaveSessionParameters,
-                    generateCustomData: true,
-                    isRetry,
-                    out SqlEnclaveSession sqlEnclaveSession,
-                    out customData,
-                    out customDataLength);
-
-                if (sqlEnclaveSession is null)
-                {
-                    enclaveAttestationParameters = EnclaveDelegate.Instance.GetAttestationParameters(
-                        attestationProtocol,
-                        enclaveType,
-                        enclaveSessionParameters.AttestationUrl,
-                        customData,
-                        customDataLength);
-                    serializedAttestationParameters = EnclaveDelegate.Instance.GetSerializedAttestationParameters(
-                        enclaveAttestationParameters,
-                        enclaveType);
-                }
-            }
-
             // @TODO: I think these should just be separate methods
             if (_batchRPCMode)
             {

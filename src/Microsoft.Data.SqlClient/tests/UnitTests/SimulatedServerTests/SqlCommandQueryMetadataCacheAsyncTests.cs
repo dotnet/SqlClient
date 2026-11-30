@@ -168,7 +168,28 @@ namespace Microsoft.Data.SqlClient.UnitTests.SimulatedServerTests
         }
 
         /// <summary>
-        /// Changing the connection while cached keys load must be rejected, because execution
+        /// When encryption setup finishes inline, BeginExecuteNonQuery publishes its pending read
+        /// stage before returning, so the connection cannot be changed before EndExecuteNonQuery.
+        /// </summary>
+        [Fact]
+        public void BeginExecuteNonQuery_ParameterlessSetupCompleted_ConnectionSetterThrows()
+        {
+            // Arrange
+            using Fixture fixture = new();
+            using SqlCommand command = new(
+                "/* parameterless encryption */", fixture.Connection, null,
+                SqlCommandColumnEncryptionSetting.Enabled);
+
+            // Act
+            IAsyncResult result = command.BeginExecuteNonQuery();
+            Exception? error = Record.Exception(() => command.Connection = null);
+
+            // Assert
+            Assert.IsType<InvalidOperationException>(error);
+            Assert.Same(fixture.Connection, command.Connection);
+            Assert.Equal(-1, command.EndExecuteNonQuery(result));
+            Assert.False(IsInProgress(command));
+        }
         /// resumes on the connection that was captured when it started.
         /// </summary>
         [Fact]

@@ -1791,9 +1791,19 @@ namespace Microsoft.Data.SqlClient
 
             if (isAsync)
             {
-                task = RunExecuteReaderWithEncryptionCore(
+                Task<SqlDataReader> setupTask = RunExecuteReaderWithEncryptionCore(
                     cmdBehavior, runBehavior, returnStream, isAsync, timeout, asyncWrite,
                     isRetry, method, cachedMetadata, reader, completion, cancellationToken);
+
+                // Setup that finished inline returns no task, so callers publish their read
+                // stage inline rather than queueing it after the guard is released.
+                if (setupTask.Status == TaskStatus.RanToCompletion)
+                {
+                    task = null;
+                    return setupTask.GetAwaiter().GetResult();
+                }
+
+                task = setupTask;
                 return reader;
             }
 

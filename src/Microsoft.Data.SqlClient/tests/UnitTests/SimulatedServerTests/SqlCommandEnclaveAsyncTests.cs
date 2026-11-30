@@ -562,13 +562,13 @@ namespace Microsoft.Data.SqlClient.UnitTests.SimulatedServerTests
         /// A warm lookup skips attestation preparation and does not lose provider custom data.
         /// </summary>
         [Fact]
-        public async Task PrepareEnclaveAttestationAsync_CacheHit_PreservesCustomData()
+        public async Task PrepareEnclaveAttestation_AsyncCacheHit_PreservesCustomData()
         {
             using Fixture fixture = new Fixture();
             using SqlCommand command = fixture.CreateCommand();
             using CancellationTokenSource cancellation = new CancellationTokenSource();
             fixture.Provider.CacheHit = true;
-            var operation = (Task<byte[]>)Invoke(command, "PrepareEnclaveAttestationAsync", true, cancellation.Token);
+            Task<byte[]> operation = PrepareAttestationAsync(command, true, cancellation.Token);
             Assert.Null(await operation);
             Assert.Same(fixture.Provider.CustomData, GetField(command, "customData"));
             Assert.Equal(fixture.Provider.CustomData.Length, GetField(command, "customDataLength"));
@@ -973,6 +973,13 @@ namespace Microsoft.Data.SqlClient.UnitTests.SimulatedServerTests
         private static Task Invoke(SqlCommand command, string method, params object[] args) =>
             (Task)typeof(SqlCommand).GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic).Invoke(command, args);
 
+        /// <summary>Starts asynchronous enclave attestation preparation.</summary>
+        private static Task<byte[]> PrepareAttestationAsync(
+            SqlCommand command, bool isRetry, CancellationToken token) =>
+            ((ValueTask<byte[]>)typeof(SqlCommand)
+                .GetMethod("PrepareEnclaveAttestation", BindingFlags.Instance | BindingFlags.NonPublic)
+                .Invoke(command, new object[] { isRetry, true, token })).AsTask();
+
         /// <summary>Starts uncached asynchronous encryption preparation, as execution does.
         /// </summary>
         private static Task PrepareAsync(
@@ -994,7 +1001,7 @@ namespace Microsoft.Data.SqlClient.UnitTests.SimulatedServerTests
 
         /// <summary>Cold preparation serializes awaited parameters and preserves provider custom data.</summary>
         [Fact]
-        public async Task PrepareEnclaveAttestationAsync_CacheMiss_SerializesParameters()
+        public async Task PrepareEnclaveAttestation_AsyncCacheMiss_SerializesParameters()
         {
             using Fixture fixture = new Fixture();
             using SqlCommand command = fixture.CreateCommand();
@@ -1003,8 +1010,7 @@ namespace Microsoft.Data.SqlClient.UnitTests.SimulatedServerTests
             using CancellationTokenSource cancellation = new CancellationTokenSource();
             fixture.Provider.Attestation = true;
             var parameters = new SqlEnclaveAttestationParameters(1, new byte[] { 4, 5 }, key);
-            Task<byte[]> preparation = (Task<byte[]>)Invoke(
-                command, "PrepareEnclaveAttestationAsync", false, cancellation.Token);
+            Task<byte[]> preparation = PrepareAttestationAsync(command, false, cancellation.Token);
             Assert.False(preparation.IsCompleted);
             fixture.Provider.CompleteParameters(parameters);
             byte[] serialized = await preparation;
