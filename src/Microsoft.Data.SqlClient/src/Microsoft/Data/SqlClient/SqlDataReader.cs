@@ -2193,6 +2193,11 @@ namespace Microsoft.Data.SqlClient
             {
                 int skip = (int)Math.Min(int.MaxValue, dataIndex - _columnDataCharsRead);
                 _columnDataCharsRead += decoder.ReadBufferedChars(null, 0, skip);
+                if (_sharedState._columnDataBytesRemaining == 0 && !decoder.HasBufferedChars)
+                {
+                    _stateObj._plpdecoder = null;
+                    return 0;
+                }
             }
             if (dataIndex > _columnDataCharsRead)
             {

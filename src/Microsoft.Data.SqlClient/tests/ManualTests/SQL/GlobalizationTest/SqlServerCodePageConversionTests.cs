@@ -66,6 +66,75 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         }
 
         /// <summary>
+        /// Verifies that skipping past buffered characters at EOF leaves the next column intact.
+        /// </summary>
+        [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup))]
+        public void GetChars_SkipPastBufferedNulAtEnd_LeavesNextColumnIntact()
+        {
+            // Arrange
+            using LocalAppContextSwitchesHelper switches = new();
+            switches.UseSqlServerCodePageConversion = true;
+            using SqlConnection connection = CreateUnpooledConnection();
+            connection.Open();
+            using SqlCommand command = new(DbcsLeadNulPlpQuery + ", 42", connection);
+            using SqlDataReader reader = command.ExecuteReader(CommandBehavior.SequentialAccess);
+            Assert.True(reader.Read());
+            char[] chars = new char[1];
+
+            // Act: leave one decoded character buffered, then skip past the column's end.
+            long first = reader.GetChars(0, 0, chars, 0, 1);
+            long pastEnd = reader.GetChars(0, 3, chars, 0, 1);
+            int nextColumn = reader.GetInt32(1);
+
+            // Assert
+            Assert.Equal(1L, first);
+            Assert.Equal('?', chars[0]);
+            Assert.Equal(0L, pastEnd);
+            Assert.Equal(42, nextColumn);
+        }
+
+        /// <summary>
+        /// Verifies that sequential UTF-8 reads preserve payload near a TDS packet boundary.
+        /// </summary>
+        [ConditionalFact(
+            typeof(DataTestUtility),
+            nameof(DataTestUtility.AreConnStringsSetup),
+            nameof(DataTestUtility.IsUTF8Supported))]
+        public void GetChars_Utf8PayloadNearPacketBoundary_PreservesText()
+        {
+            // Arrange
+            using LocalAppContextSwitchesHelper switches = new();
+            switches.UseSqlServerCodePageConversion = true;
+            SqlConnectionStringBuilder builder = new(DataTestUtility.TCPConnectionString)
+            {
+                Pooling = false,
+                PacketSize = 512
+            };
+            using SqlConnection connection = DataTestUtility.CreateConnection(builder.ConnectionString);
+            connection.Open();
+            using SqlCommand command = new(
+                "SELECT CONVERT(varchar(max), (REPLICATE(N'a', @length) + N'\u00E9') " +
+                "COLLATE Latin1_General_100_CI_AS_SC_UTF8)", connection);
+            SqlParameter length = command.Parameters.Add("@length", SqlDbType.Int);
+            char[] chars = new char[546];
+
+            // Move the PLP terminator through the packet boundary in one-byte steps.
+            for (int prefix = 480; prefix <= 544; prefix++)
+            {
+                length.Value = prefix;
+                using SqlDataReader reader = command.ExecuteReader(CommandBehavior.SequentialAccess);
+                Assert.True(reader.Read());
+
+                // Act
+                long count = reader.GetChars(0, 0, chars, 0, chars.Length);
+
+                // Assert
+                Assert.Equal(prefix + 1L, count);
+                Assert.Equal(new string('a', prefix) + "\u00E9", new string(chars, 0, (int)count));
+            }
+        }
+
+        /// <summary>
         /// Verifies that a one-character sequential read does not signal EOF on a DBCS pair.
         /// </summary>
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup))]

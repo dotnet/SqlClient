@@ -821,10 +821,20 @@ internal static class SqlServerEncoding
     // Decode it once and retain any characters that do not fit in the caller's slice.
     internal abstract class SequentialDecoder : Decoder
     {
+        private byte[] _inputBuffer = Array.Empty<byte>();
         private char[]? _bufferedChars;
         private int _bufferedOffset;
 
         internal bool HasBufferedChars => _bufferedChars != null;
+
+        internal byte[] GetInputBuffer(int count)
+        {
+            if (_inputBuffer.Length < count)
+            {
+                _inputBuffer = new byte[count];
+            }
+            return _inputBuffer;
+        }
 
         internal int ReadBufferedChars(char[]? chars, int index, int count)
         {

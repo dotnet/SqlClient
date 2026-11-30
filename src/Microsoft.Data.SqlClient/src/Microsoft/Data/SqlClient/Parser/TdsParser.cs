@@ -14434,27 +14434,28 @@ namespace Microsoft.Data.SqlClient.Parser
             while (charsLeft > 0)
             {
                 bytesRead = (int)Math.Min(stateObj._longlenleft, (ulong)charsLeft);
-                if ((stateObj._bTmp == null) || (stateObj._bTmp.Length < bytesRead))
-                {
-                    // Grow the array
-                    stateObj._bTmp = new byte[bytesRead];
-                }
-
-                bytesRead = stateObj.ReadPlpBytesChunk(stateObj._bTmp, 0, bytesRead);
-
                 if (stateObj._plpdecoder is SqlServerEncoding.SequentialDecoder decoder)
                 {
+                    // A split chunk length can overwrite the parser's scratch buffer.
+                    byte[] input = decoder.GetInputBuffer(bytesRead);
+                    bytesRead = stateObj.ReadPlpBytesChunk(input, 0, bytesRead);
                     if (stateObj._longlenleft == 0)
                     {
                         stateObj.ReadPlpLength(false);
                     }
 
                     charsRead = decoder.DecodeChunk(
-                        stateObj._bTmp, bytesRead, buff, offst, charsLeft,
+                        input, bytesRead, buff, offst, charsLeft,
                         flush: stateObj._longlenleft == 0);
                 }
                 else
                 {
+                    if ((stateObj._bTmp == null) || (stateObj._bTmp.Length < bytesRead))
+                    {
+                        stateObj._bTmp = new byte[bytesRead];
+                    }
+
+                    bytesRead = stateObj.ReadPlpBytesChunk(stateObj._bTmp, 0, bytesRead);
                     charsRead = stateObj._plpdecoder.GetChars(
                         stateObj._bTmp, 0, bytesRead, buff, offst);
                     if (stateObj._longlenleft == 0)
