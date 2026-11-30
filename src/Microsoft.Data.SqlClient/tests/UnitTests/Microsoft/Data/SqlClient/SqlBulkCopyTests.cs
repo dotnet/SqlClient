@@ -6,6 +6,7 @@ using System;
 using System.Data;
 using System.Data.SqlTypes;
 using System.Reflection;
+using Microsoft.Data.SqlClient.Connection;
 using Microsoft.Data.SqlClient.Parser;
 using Microsoft.Data.SqlClient.Parser.Tokens;
 using Microsoft.Data.SqlClient.Tests.Common;
@@ -24,6 +25,90 @@ namespace Microsoft.Data.SqlClient.UnitTests;
 [Collection(AppContextSwitchTestCollection.Name)]
 public sealed class SqlBulkCopyTests
 {
+    /// <summary>
+    /// Allows different source locales while retaining the destination's text declaration
+    /// and wire encoding, since reader values are decoded before bulk-copy serialization.
+    /// </summary>
+    [Theory]
+    [InlineData(SqlDbType.Char)]
+    [InlineData(SqlDbType.VarChar)]
+    [InlineData(SqlDbType.Text)]
+    [InlineData(SqlDbType.NChar)]
+    [InlineData(SqlDbType.NVarChar)]
+    [InlineData(SqlDbType.NText)]
+    public void AnalyzeTargetAndCreateUpdateBulkCommand_DifferentLocales_UsesDestinationCollation(
+        SqlDbType type)
+    {
+        // Arrange
+        const BindingFlags Flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        using SqlConnection connection = new();
+        using SqlBulkCopy copy = new(connection) { DestinationTableName = "dbo.Target" };
+        copy.ColumnMappings.Add(0, "Value");
+        SetLocalColumnMappings(copy);
+
+        MetaType metaType = MetaType.GetMetaTypeFromSqlDbType(type, false);
+        TdsColumnMetadataToken source = new(1);
+        source[0].column = "Value";
+        source[0].MetaType = metaType;
+        source[0].collation = new SqlCollation(0x040cu, 0);
+        using SqlDataReader reader = new(null, CommandBehavior.Default);
+        typeof(SqlDataReader).GetField("_metaData", Flags)!.SetValue(reader, source);
+        typeof(SqlBulkCopy).GetField("_sqlDataReaderRowSource", Flags)!.SetValue(copy, reader);
+
+        TdsColumnMetadataToken destination = new(1);
+        destination[0].column = "Value";
+        destination[0].DbType = type;
+        destination[0].MetaType = metaType;
+        destination[0].length = 40;
+        destination[0].collation = new SqlCollation(0x0409u, 0);
+        destination[0].CodePage = 1252;
+        System.Text.Encoding encoding = System.Text.Encoding.GetEncoding(1252);
+        destination[0].Encoding = encoding;
+
+        BulkCopySimpleResultSet results = new();
+        results.SetMetaData(new TdsColumnMetadataToken(1));
+        results.SetMetaData(destination);
+        results.SetMetaData(new TdsColumnMetadataToken(4));
+        results.CreateRowBuffer()[3] = new SqlString("SQL_Latin1_General_CP1_CI_AS");
+        MethodInfo analyze = typeof(SqlBulkCopy).GetMethod(
+            "AnalyzeTargetAndCreateUpdateBulkCommand", Flags)!;
+
+        // Supply only the transaction state inspected by the command builder, without login I/O.
+        #if NET
+        SqlConnectionInternal inner = (SqlConnectionInternal)
+            System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(
+                typeof(SqlConnectionInternal));
+        TdsParser parser = (TdsParser)
+            System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(TdsParser));
+        #else
+        SqlConnectionInternal inner = (SqlConnectionInternal)
+            System.Runtime.Serialization.FormatterServices.GetUninitializedObject(
+                typeof(SqlConnectionInternal));
+        TdsParser parser = (TdsParser)
+            System.Runtime.Serialization.FormatterServices.GetUninitializedObject(typeof(TdsParser));
+        #endif
+        typeof(SqlConnectionInternal).GetField("_parser", Flags)!.SetValue(inner, parser);
+        FieldInfo innerField = typeof(SqlConnection).GetField("_innerConnection", Flags)!;
+        object originalInner = connection.InnerConnection;
+        innerField.SetValue(connection, inner);
+        try
+        {
+            // Act
+            string command = (string)analyze.Invoke(copy, new object[] { results, destination })!;
+
+            // Assert
+            Assert.Contains("COLLATE SQL_Latin1_General_CP1_CI_AS", command);
+            Assert.Equal(1033, destination[0].collation.LCID);
+            Assert.Same(encoding, destination[0].Encoding);
+            Assert.Equal(1252, destination[0].CodePage);
+        }
+        finally
+        {
+            // Cleanup
+            innerField.SetValue(connection, originalInner);
+        }
+    }
+
     /// <summary>Skips hidden and unmapped rows without losing the text column's collation.</summary>
     [Fact]
     public void GetColumnCollation_HiddenAndUnmappedColumns_ReturnsMatchingCollation()
