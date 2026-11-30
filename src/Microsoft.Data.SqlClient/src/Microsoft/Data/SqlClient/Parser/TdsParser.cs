@@ -14381,10 +14381,22 @@ namespace Microsoft.Data.SqlClient.Parser
             int bytesRead = 0;
             int totalcharsRead = 0;
 
+            if (stateObj._plpdecoder is SqlServerEncoding.SequentialDecoder bufferedDecoder)
+            {
+                totalcharsRead = bufferedDecoder.ReadBufferedChars(buff, offst, len);
+                offst += totalcharsRead;
+                len -= totalcharsRead;
+            }
+
             if (stateObj._longlen == 0)
             {
                 Debug.Assert(stateObj._longlenleft == 0);
-                return 0;       // No data
+                if (stateObj._plpdecoder is not SqlServerEncoding.SequentialDecoder
+                    { HasBufferedChars: true })
+                {
+                    stateObj._plpdecoder = null;
+                }
+                return totalcharsRead;
             }
 
             Debug.Assert(((ulong)stateObj._longlen != TdsEnums.SQL_PLP_NULL),
@@ -14399,7 +14411,7 @@ namespace Microsoft.Data.SqlClient.Parser
                 if (stateObj._longlenleft == 0)
                 {// Data read complete
                     stateObj._plpdecoder = null;
-                    return 0;
+                    return totalcharsRead;
                 }
             }
 
@@ -14430,18 +14442,38 @@ namespace Microsoft.Data.SqlClient.Parser
 
                 bytesRead = stateObj.ReadPlpBytesChunk(stateObj._bTmp, 0, bytesRead);
 
-                charsRead = stateObj._plpdecoder.GetChars(stateObj._bTmp, 0, bytesRead, buff, offst);
+                if (stateObj._plpdecoder is SqlServerEncoding.SequentialDecoder decoder)
+                {
+                    if (stateObj._longlenleft == 0)
+                    {
+                        stateObj.ReadPlpLength(false);
+                    }
+
+                    charsRead = decoder.DecodeChunk(
+                        stateObj._bTmp, bytesRead, buff, offst, charsLeft,
+                        flush: stateObj._longlenleft == 0);
+                }
+                else
+                {
+                    charsRead = stateObj._plpdecoder.GetChars(
+                        stateObj._bTmp, 0, bytesRead, buff, offst);
+                    if (stateObj._longlenleft == 0)
+                    {
+                        stateObj.ReadPlpLength(false);
+                    }
+                }
+
                 charsLeft -= charsRead;
                 offst += charsRead;
                 totalcharsRead += charsRead;
-                if (stateObj._longlenleft == 0)  // Read the next chunk or cleanup state if hit the end
-                {
-                    stateObj.ReadPlpLength(false);
-                }
 
                 if (stateObj._longlenleft == 0)
-                { // Data read complete
-                    stateObj._plpdecoder = null;
+                {
+                    if (stateObj._plpdecoder is not SqlServerEncoding.SequentialDecoder
+                        { HasBufferedChars: true })
+                    {
+                        stateObj._plpdecoder = null;
+                    }
                     break;
                 }
             }

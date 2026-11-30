@@ -190,6 +190,65 @@ public class SqlServerEncodingTests
     }
 
     /// <summary>
+    /// Verifies that sequential decoding retains the NUL when only one output slot is available.
+    /// </summary>
+    [Fact]
+    public void DecodeChunk_DbcsLeadNulSplitAcrossChunks_RespectsOutputSlice()
+    {
+        // Arrange
+        var decoder = Assert.IsAssignableFrom<SqlServerEncoding.SequentialDecoder>(
+            SqlServerEncoding.GetSqlServerEncoding(936).GetDecoder());
+        byte[] lead = { 0x81 };
+        byte[] nul = { 0 };
+        char[] chars = { 'x', 'x', 'x' };
+
+        // Act: complete the split pair with only the middle slot available.
+        int first = decoder.DecodeChunk(lead, 1, chars, 1, 1, flush: false);
+        int second = decoder.DecodeChunk(nul, 1, chars, 1, 1, flush: true);
+        string afterSecond = new(chars);
+
+        // Read the surplus character after the last input byte.
+        int buffered = decoder.ReadBufferedChars(chars, 2, 1);
+        int end = decoder.ReadBufferedChars(chars, 0, 1);
+
+        // Assert
+        Assert.Equal(0, first);
+        Assert.Equal(1, second);
+        Assert.Equal("x?x", afterSecond);
+        Assert.Equal(1, buffered);
+        Assert.Equal("x?\0", new string(chars));
+        Assert.Equal(0, end);
+    }
+
+    /// <summary>
+    /// Verifies that one-character sequential reads make progress on multibyte input.
+    /// </summary>
+    [Theory]
+    [InlineData(932, "82A061", "\u3042a")]
+    [InlineData(65001, "C3A961", "\u00E9a")]
+    [InlineData(65001, "F09F9880", "\uD83D\uDE00")]
+    public void DecodeChunk_MultibyteTextInOneCharSlices_PreservesBothChars(
+        int codePage, string hex, string expected)
+    {
+        // Arrange
+        var decoder = Assert.IsAssignableFrom<SqlServerEncoding.SequentialDecoder>(
+            SqlServerEncoding.GetSqlServerEncoding(codePage).GetDecoder());
+        byte[] bytes = Enumerable.Range(0, hex.Length / 2)
+            .Select(i => System.Convert.ToByte(hex.Substring(i * 2, 2), 16)).ToArray();
+        char[] chars = new char[2];
+
+        // Act
+        int first = decoder.DecodeChunk(bytes, bytes.Length, chars, 0, 1, flush: true);
+        int second = decoder.ReadBufferedChars(chars, 1, 1);
+
+        // Assert
+        Assert.Equal(1, first);
+        Assert.Equal(1, second);
+        Assert.Equal(expected, new string(chars));
+        Assert.False(decoder.HasBufferedChars);
+    }
+
+    /// <summary>
     /// Verifies that a restricted UTF-8 pair decodes to one replacement character.
     /// </summary>
     [Theory]

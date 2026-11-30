@@ -2173,7 +2173,9 @@ namespace Microsoft.Data.SqlClient
                 _sharedState._columnDataBytesRemaining = (long)_parser.PlpBytesLeft(_stateObj);
             }
 
-            if (0 == _sharedState._columnDataBytesRemaining)
+            if (0 == _sharedState._columnDataBytesRemaining &&
+                _stateObj._plpdecoder is not SqlServerEncoding.SequentialDecoder
+                    { HasBufferedChars: true })
             {
                 _stateObj._plpdecoder = null;
                 return 0; // We've read this column to the end
@@ -2184,6 +2186,13 @@ namespace Microsoft.Data.SqlClient
             {
                 cch = (long)_parser.PlpBytesTotalLength(_stateObj);
                 return (isUnicode && (cch > 0)) ? cch >> 1 : cch;
+            }
+
+            if (dataIndex > _columnDataCharsRead &&
+                _stateObj._plpdecoder is SqlServerEncoding.SequentialDecoder decoder)
+            {
+                int skip = (int)Math.Min(int.MaxValue, dataIndex - _columnDataCharsRead);
+                _columnDataCharsRead += decoder.ReadBufferedChars(null, 0, skip);
             }
             if (dataIndex > _columnDataCharsRead)
             {

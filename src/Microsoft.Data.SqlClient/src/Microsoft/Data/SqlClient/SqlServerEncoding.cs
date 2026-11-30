@@ -5,6 +5,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Text;
 
 #nullable enable
@@ -435,7 +436,7 @@ internal static class SqlServerEncoding
     /// A stateful decoder for <see cref="DbcsEncoding"/> that keeps a lead byte at the end of a
     /// chunk until the next chunk, so that a pair split across chunks decodes as a whole.
     /// </summary>
-    private sealed class DbcsDecoder : Decoder
+    private sealed class DbcsDecoder : SequentialDecoder
     {
         private readonly DbcsEncoding _encoding;
         private readonly byte[] _pair = new byte[2];
@@ -470,7 +471,11 @@ internal static class SqlServerEncoding
             return Process(bytes, byteIndex, byteCount, chars, charIndex, flush, commit: true);
         }
 
-        public override void Reset() => _pendingLead = -1;
+        public override void Reset()
+        {
+            base.Reset();
+            _pendingLead = -1;
+        }
 
         private int Process(
             byte[] bytes,
@@ -711,7 +716,7 @@ internal static class SqlServerEncoding
     /// byte at the end of a chunk until the next chunk, so that a restricted pair split across
     /// chunks decodes to one replacement character.
     /// </summary>
-    private sealed class SqlServerUtf8Decoder : Decoder
+    private sealed class SqlServerUtf8Decoder : SequentialDecoder
     {
         private readonly Decoder _inner;
         private int _pendingLead = -1;
@@ -756,6 +761,7 @@ internal static class SqlServerEncoding
 
         public override void Reset()
         {
+            base.Reset();
             _inner.Reset();
             _pendingLead = -1;
         }
@@ -810,6 +816,59 @@ internal static class SqlServerEncoding
     }
 
     #endregion
+
+    // Both sequential readers own the input chunk once it has been read from the wire.
+    // Decode it once and retain any characters that do not fit in the caller's slice.
+    internal abstract class SequentialDecoder : Decoder
+    {
+        private char[]? _bufferedChars;
+        private int _bufferedOffset;
+
+        internal bool HasBufferedChars => _bufferedChars != null;
+
+        internal int ReadBufferedChars(char[]? chars, int index, int count)
+        {
+            if (_bufferedChars == null)
+            {
+                return 0;
+            }
+
+            int copied = Math.Min(count, _bufferedChars.Length - _bufferedOffset);
+            if (chars != null)
+            {
+                Array.Copy(_bufferedChars, _bufferedOffset, chars, index, copied);
+            }
+            _bufferedOffset += copied;
+            if (_bufferedOffset == _bufferedChars.Length)
+            {
+                _bufferedChars = null;
+                _bufferedOffset = 0;
+            }
+            return copied;
+        }
+
+        internal int DecodeChunk(
+            byte[] bytes, int byteCount, char[] chars, int index, int count, bool flush)
+        {
+            Debug.Assert(!HasBufferedChars);
+            int needed = GetCharCount(bytes, 0, byteCount, flush);
+            if (needed <= count)
+            {
+                return GetChars(bytes, 0, byteCount, chars, index, flush);
+            }
+
+            char[] decoded = new char[needed];
+            GetChars(bytes, 0, byteCount, decoded, 0, flush);
+            _bufferedChars = decoded;
+            return ReadBufferedChars(chars, index, count);
+        }
+
+        public override void Reset()
+        {
+            _bufferedChars = null;
+            _bufferedOffset = 0;
+        }
+    }
 
     private static void ValidateBytes(byte[] bytes, int index, int count)
     {
