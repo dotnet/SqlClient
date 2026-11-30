@@ -259,10 +259,10 @@ namespace Microsoft.Data.SqlClient.UnitTests.SimulatedServerTests
                 keyProvider.Completion.TrySetResult(new byte[32]);
             }
 
-            // The write completed and handed one reservation to the read stage, and the command
-            // can be rebound once the guard is released.
+            // The completed execution released its reservation, and the command can be rebound
+            // once the guard is released.
             Assert.Equal(
-                1, GetAsyncCount((SqlConnectionInternal)fixture.Connection.InnerConnection));
+                0, GetAsyncCount((SqlConnectionInternal)fixture.Connection.InnerConnection));
             command.Connection = fixture.Connection;
             Assert.Same(fixture.Connection, command.Connection);
         }
@@ -307,9 +307,9 @@ namespace Microsoft.Data.SqlClient.UnitTests.SimulatedServerTests
                 keyProvider.Completion.TrySetResult(new byte[32]);
             }
 
-            // Only the original execution reserved the connection for its read stage.
+            // The completed execution released its reservation, and the rejected one took none.
             Assert.Equal(
-                1, GetAsyncCount((SqlConnectionInternal)fixture.Connection.InnerConnection));
+                0, GetAsyncCount((SqlConnectionInternal)fixture.Connection.InnerConnection));
         }
 
         /// <summary>
