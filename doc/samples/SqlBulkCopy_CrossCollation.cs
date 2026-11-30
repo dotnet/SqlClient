@@ -16,11 +16,13 @@ public static class CrossCollationExample
         source.Open();
         destination.Open();
 
-        using SqlCommand createSource = new(@"
-CREATE TABLE #Source (Value varchar(79) COLLATE French_100_BIN);
-INSERT INTO #Source VALUES (@value);", source);
-        createSource.Parameters.Add("@value", SqlDbType.NVarChar, 4).Value = "Caf\u00e9";
+        using SqlCommand createSource = new(
+            "CREATE TABLE #Source (Value varchar(79) COLLATE French_100_BIN);", source);
         createSource.ExecuteNonQuery();
+
+        using SqlCommand insertSource = new("INSERT INTO #Source VALUES (@value);", source);
+        insertSource.Parameters.Add("@value", SqlDbType.NVarChar, 4).Value = "Caf\u00e9";
+        insertSource.ExecuteNonQuery();
 
         using SqlCommand createDestination = new(@"
 CREATE TABLE #Destination
