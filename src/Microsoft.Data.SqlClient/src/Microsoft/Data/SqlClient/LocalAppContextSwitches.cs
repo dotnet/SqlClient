@@ -135,6 +135,13 @@ internal static class LocalAppContextSwitches
         "Switch.Microsoft.Data.SqlClient.UseCompatibilityAsyncBehaviour";
 
     /// <summary>
+    /// The name of the app context switch that controls whether char, varchar
+    /// and text values are converted between code pages as SQL Server does.
+    /// </summary>
+    private const string UseSqlServerCodePageConversionString =
+        "Switch.Microsoft.Data.SqlClient.UseSqlServerCodePageConversion";
+
+    /// <summary>
     /// The name of the app context switch that controls whether to use the old
     /// ProcessSni design instead of the packet multiplexing implementation.
     /// </summary>
@@ -277,6 +284,11 @@ internal static class LocalAppContextSwitches
     /// The cached value of the UseCompatibilityAsyncBehaviour switch.
     /// </summary>
     internal static SwitchValue s_useCompatibilityAsyncBehaviour = SwitchValue.None;
+
+    /// <summary>
+    /// The cached value of the UseSqlServerCodePageConversion switch.
+    /// </summary>
+    internal static SwitchValue s_useSqlServerCodePageConversion = SwitchValue.None;
 
     /// <summary>
     /// The cached value of the UseCompatibilityProcessSni switch.
@@ -635,6 +647,22 @@ internal static class LocalAppContextSwitches
             TruncateScaledDecimalString,
             defaultValue: false,
             ref s_truncateScaledDecimal);
+
+    /// <summary>
+    /// When set to true, char, varchar and text values are converted between
+    /// Unicode and the collation's code page as SQL Server does, instead of
+    /// with the .NET encodings alone. This applies the best-fit mappings of
+    /// newer Windows versions when encoding, keeps a 0x00 byte that follows a
+    /// double-byte lead byte when decoding, and decodes an invalid UTF-8 lead
+    /// and continuation byte pair to one replacement character.
+    ///
+    /// The default value of this switch is false.
+    /// </summary>
+    public static bool UseSqlServerCodePageConversion =>
+        AcquireAndReturn(
+            UseSqlServerCodePageConversionString,
+            defaultValue: false,
+            ref s_useSqlServerCodePageConversion);
 
     /// <summary>
     /// In TdsParser, the async multi-packet column value fetch behavior can use

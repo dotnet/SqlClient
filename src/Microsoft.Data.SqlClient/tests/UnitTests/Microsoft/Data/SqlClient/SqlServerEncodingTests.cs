@@ -1,0 +1,294 @@
+// Licensed to the .NET Foundation under one or more agreements.
+// The .NET Foundation licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for more information.
+
+using System.Linq;
+using System.Text;
+using Microsoft.Data.SqlClient.Tests.Common;
+using Xunit;
+
+namespace Microsoft.Data.SqlClient.UnitTests;
+
+/// <summary>
+/// Verifies that <see cref="SqlServerEncoding"/> converts code pages as SQL Server does when the
+/// UseSqlServerCodePageConversion switch is on, and as .NET does when it is off.
+/// </summary>
+[Collection(AppContextSwitchTestCollection.Name)]
+public class SqlServerEncodingTests
+{
+    /// <summary>
+    /// Characters that SQL Server encodes with a best-fit mapping that .NET lacks.
+    /// </summary>
+    public static TheoryData<int, string, byte[]> BestFitData => new()
+    {
+        { 437, "\u2007", new byte[] { 0xFF } },
+        { 437, "\u2033", new byte[] { 0x22 } },
+        { 850, "\u2012", new byte[] { 0x2D } },
+        { 874, "\u201A", new byte[] { 0x2C } },
+        { 874, "\u2236", new byte[] { 0x3A } },
+        { 1250, "\u202F", new byte[] { 0xA0 } },
+        { 1251, "\u2010", new byte[] { 0x2D } },
+        { 1252, "\u2007", new byte[] { 0xA0 } },
+        { 1252, "\u2012", new byte[] { 0x2D } },
+        { 1252, "\u2033", new byte[] { 0x22 } },
+        { 1253, "\u20A4", new byte[] { 0xA3 } },
+        { 1254, "\u2036", new byte[] { 0x22 } },
+        { 1255, "\u2044", new byte[] { 0x2F } },
+        { 1256, "\u2024", new byte[] { 0x2E } },
+        { 1257, "\u2000", new byte[] { 0x20 } },
+        { 1258, "\u2035", new byte[] { 0x27 } },
+        { 932, "\u3099", new byte[] { 0x81, 0x4A } },
+        { 932, "\u309A", new byte[] { 0x81, 0x4B } },
+    };
+
+    /// <summary>
+    /// Characters that .NET and SQL Server encode the same way.
+    /// </summary>
+    public static TheoryData<int, string, byte[]> UnchangedEncodingData => new()
+    {
+        // An existing best fit.
+        { 1252, "\u0100", new byte[] { 0x41 } },
+        // A character without a best fit.
+        { 1252, "\u4E00", new byte[] { 0x3F } },
+        // A surrogate pair.
+        { 1252, "\uD83D\uDE00", new byte[] { 0x3F, 0x3F } },
+        // A mapped double-byte character.
+        { 932, "\u2170", new byte[] { 0xFA, 0x40 } },
+        // Ordinary text.
+        { 1252, "abc\u00E9", new byte[] { 0x61, 0x62, 0x63, 0xE9 } },
+    };
+
+    /// <summary>
+    /// Double-byte input that contains a lead byte followed by 0x00.
+    /// </summary>
+    public static TheoryData<int, byte[], string> DbcsLeadNulData => new()
+    {
+        { 936, new byte[] { 0x81, 0x00 }, "?\0" },
+        { 949, new byte[] { 0xFE, 0x00 }, "?\0" },
+        { 950, new byte[] { 0x81, 0x00 }, "?\0" },
+        { 932, new byte[] { 0x81, 0x00 }, "\u30FB\0" },
+        { 936, new byte[] { 0x61, 0x81, 0x00, 0xD6, 0xD0, 0x62 }, "a?\0\u4E2Db" },
+    };
+
+    /// <summary>
+    /// UTF-8 input with a lead byte followed by a continuation byte outside its allowed range.
+    /// </summary>
+    public static TheoryData<byte[], string> Utf8RestrictedPairData => new()
+    {
+        { new byte[] { 0xE0, 0x80, 0x80 }, "\uFFFD\uFFFD" },
+        { new byte[] { 0xED, 0xA0, 0x61 }, "\uFFFDa" },
+        { new byte[] { 0xF0, 0x8F, 0x80, 0x80 }, "\uFFFD\uFFFD\uFFFD" },
+        { new byte[] { 0x61, 0xF4, 0x90, 0x62 }, "a\uFFFDb" },
+    };
+
+    /// <summary>
+    /// Verifies that SQL Server's newer best-fit mappings are applied when encoding.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(BestFitData))]
+    public void GetSqlServerEncoding_BestFitCharacter_EncodesBestFit(
+        int codePage, string value, byte[] expected)
+    {
+        // Act
+        byte[] actual = SqlServerEncoding.GetSqlServerEncoding(codePage).GetBytes(value);
+
+        // Assert
+        Assert.Equal(expected, actual);
+    }
+
+    /// <summary>
+    /// Verifies that encoding is unchanged for characters .NET already encodes as SQL Server does.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(UnchangedEncodingData))]
+    public void GetSqlServerEncoding_OtherCharacter_EncodesAsDotNet(
+        int codePage, string value, byte[] expected)
+    {
+        // Act
+        byte[] actual = SqlServerEncoding.GetSqlServerEncoding(codePage).GetBytes(value);
+
+        // Assert
+        Assert.Equal(expected, actual);
+    }
+
+    /// <summary>
+    /// Verifies that the GetBytes overload used to write parameters applies best fits.
+    /// </summary>
+    [Fact]
+    public void GetSqlServerEncoding_StringOffsetOverload_EncodesBestFit()
+    {
+        // Arrange
+        Encoding encoding = SqlServerEncoding.GetSqlServerEncoding(932);
+        byte[] buffer = new byte[encoding.GetMaxByteCount(3)];
+
+        // Act
+        int count = encoding.GetBytes("x\u3099y", 0, 3, buffer, 0);
+
+        // Assert
+        Assert.Equal(new byte[] { 0x78, 0x81, 0x4A, 0x79 }, buffer.Take(count));
+    }
+
+    /// <summary>
+    /// Verifies that a lead byte followed by 0x00 keeps the 0x00 as U+0000.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(DbcsLeadNulData))]
+    public void GetSqlServerEncoding_DbcsLeadNul_KeepsNul(
+        int codePage, byte[] bytes, string expected)
+    {
+        // Arrange
+        Encoding encoding = SqlServerEncoding.GetSqlServerEncoding(codePage);
+
+        // Act
+        string actual = encoding.GetString(bytes, 0, bytes.Length);
+        int count = encoding.GetCharCount(bytes);
+
+        // Assert
+        Assert.Equal(expected, actual);
+        Assert.Equal(expected.Length, count);
+    }
+
+    /// <summary>
+    /// Verifies that a lead byte and a 0x00 split across decoder chunks decode as a pair.
+    /// </summary>
+    [Fact]
+    public void GetDecoder_DbcsLeadNulSplitAcrossChunks_KeepsNul()
+    {
+        // Arrange
+        Decoder decoder = SqlServerEncoding.GetSqlServerEncoding(936).GetDecoder();
+        byte[] first = { 0x61, 0x81 };
+        byte[] second = { 0x00, 0xD6 };
+        byte[] third = { 0xD0, 0x62 };
+        char[] chars = new char[16];
+
+        // Act
+        int count = decoder.GetChars(first, 0, first.Length, chars, 0, flush: false);
+        count += decoder.GetChars(second, 0, second.Length, chars, count, flush: false);
+        count += decoder.GetChars(third, 0, third.Length, chars, count, flush: true);
+
+        // Assert
+        Assert.Equal("a?\0\u4E2Db", new string(chars, 0, count));
+    }
+
+    /// <summary>
+    /// Verifies that Decoder.Convert, used by sequential text readers, keeps the 0x00.
+    /// </summary>
+    [Fact]
+    public void GetDecoder_DbcsLeadNulConvert_KeepsNul()
+    {
+        // Arrange
+        Decoder decoder = SqlServerEncoding.GetSqlServerEncoding(932).GetDecoder();
+        byte[] bytes = { 0x61, 0x81, 0x00, 0x62 };
+        char[] chars = new char[16];
+
+        // Act
+        decoder.Convert(bytes, 0, 2, chars, 0, 16, false, out _, out int first, out _);
+        decoder.Convert(bytes, 2, 2, chars, first, 16 - first, true, out _, out int second, out _);
+
+        // Assert
+        Assert.Equal("a\u30FB\0b", new string(chars, 0, first + second));
+    }
+
+    /// <summary>
+    /// Verifies that a restricted UTF-8 pair decodes to one replacement character.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Utf8RestrictedPairData))]
+    public void GetSqlServerEncoding_Utf8RestrictedPair_DecodesOneReplacement(
+        byte[] bytes, string expected)
+    {
+        // Arrange
+        Encoding encoding = SqlServerEncoding.GetSqlServerEncoding(65001);
+
+        // Act
+        string actual = encoding.GetString(bytes, 0, bytes.Length);
+        int count = encoding.GetCharCount(bytes);
+
+        // Assert
+        Assert.Equal(expected, actual);
+        Assert.Equal(expected.Length, count);
+    }
+
+    /// <summary>
+    /// Verifies that a restricted UTF-8 pair split across decoder chunks decodes to one
+    /// replacement character.
+    /// </summary>
+    [Fact]
+    public void GetDecoder_Utf8RestrictedPairSplitAcrossChunks_DecodesOneReplacement()
+    {
+        // Arrange
+        Decoder decoder = SqlServerEncoding.GetSqlServerEncoding(65001).GetDecoder();
+        byte[] first = { 0x61, 0xED };
+        byte[] second = { 0xA0, 0x62, 0xE2, 0x82 };
+        byte[] third = { 0xAC };
+        char[] chars = new char[16];
+
+        // Act
+        int count = decoder.GetChars(first, 0, first.Length, chars, 0, flush: false);
+        count += decoder.GetChars(second, 0, second.Length, chars, count, flush: false);
+        count += decoder.GetChars(third, 0, third.Length, chars, count, flush: true);
+
+        // Assert
+        Assert.Equal("a\uFFFDb\u20AC", new string(chars, 0, count));
+    }
+
+    /// <summary>
+    /// Verifies that valid text round-trips unchanged through each SQL Server encoding.
+    /// </summary>
+    [Theory]
+    [InlineData(1252, "Hello, world \u00E9\u20AC")]
+    [InlineData(932, "\u3053\u3093\u306B\u3061\u306F")]
+    [InlineData(936, "\u4E2D\u6587")]
+    [InlineData(949, "\uD55C\uAD6D\uC5B4")]
+    [InlineData(950, "\u4E2D\u6587")]
+    [InlineData(65001, "\u00E9\u20AC\uD83D\uDE00")]
+    public void GetSqlServerEncoding_ValidText_RoundTrips(int codePage, string value)
+    {
+        // Arrange
+        Encoding encoding = SqlServerEncoding.GetSqlServerEncoding(codePage);
+
+        // Act
+        string actual = encoding.GetString(encoding.GetBytes(value));
+
+        // Assert
+        Assert.Equal(value, actual);
+    }
+
+    /// <summary>
+    /// Verifies that the .NET encodings are used when the switch is off.
+    /// </summary>
+    [Fact]
+    public void GetEncoding_SwitchOff_UsesDotNetConversion()
+    {
+        // Arrange
+        using LocalAppContextSwitchesHelper switches = new();
+        switches.UseSqlServerCodePageConversion = false;
+
+        // Act
+        byte[] bytes = SqlServerEncoding.GetEncoding(1252).GetBytes("\u2012");
+        string text = SqlServerEncoding.Utf8.GetString(new byte[] { 0xED, 0xA0, 0x61 });
+
+        // Assert
+        Assert.Equal(new byte[] { 0x3F }, bytes);
+        Assert.Equal("\uFFFD\uFFFDa", text);
+    }
+
+    /// <summary>
+    /// Verifies that the SQL Server encodings are used when the switch is on.
+    /// </summary>
+    [Fact]
+    public void GetEncoding_SwitchOn_UsesSqlServerConversion()
+    {
+        // Arrange
+        using LocalAppContextSwitchesHelper switches = new();
+        switches.UseSqlServerCodePageConversion = true;
+
+        // Act
+        byte[] bytes = SqlServerEncoding.GetEncoding(1252).GetBytes("\u2012");
+        string text = SqlServerEncoding.Utf8.GetString(new byte[] { 0xED, 0xA0, 0x61 });
+
+        // Assert
+        Assert.Equal(new byte[] { 0x2D }, bytes);
+        Assert.Equal("\uFFFDa", text);
+    }
+}

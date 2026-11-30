@@ -3466,7 +3466,7 @@ namespace Microsoft.Data.SqlClient.Parser
                             // UTF8 collation
                             if (env._newCollation.IsUTF8)
                             {
-                                _defaultEncoding = s_utf8EncodingWithoutBom;
+                                _defaultEncoding = SqlServerEncoding.Utf8;
                             }
                             else
                             {
@@ -3474,7 +3474,7 @@ namespace Microsoft.Data.SqlClient.Parser
                                 if (newCodePage != _defaultCodePage)
                                 {
                                     _defaultCodePage = newCodePage;
-                                    _defaultEncoding = System.Text.Encoding.GetEncoding(_defaultCodePage);
+                                    _defaultEncoding = SqlServerEncoding.GetEncoding(_defaultCodePage);
                                 }
                             }
                             _defaultLCID = env._newCollation.LCID;
@@ -5081,7 +5081,7 @@ namespace Microsoft.Data.SqlClient.Parser
 
                 if (rec.collation.IsUTF8)
                 { // UTF8 collation
-                    rec.Encoding = s_utf8EncodingWithoutBom;
+                    rec.Encoding = SqlServerEncoding.Utf8;
                 }
                 else
                 {
@@ -5096,7 +5096,7 @@ namespace Microsoft.Data.SqlClient.Parser
                     else
                     {
                         rec.CodePage = codePage;
-                        rec.Encoding = System.Text.Encoding.GetEncoding(rec.CodePage);
+                        rec.Encoding = SqlServerEncoding.GetEncoding(rec.CodePage);
                     }
                 }
             }
@@ -5886,7 +5886,7 @@ namespace Microsoft.Data.SqlClient.Parser
 
                 if (col.collation.IsUTF8)
                 { // UTF8 collation
-                    col.Encoding = s_utf8EncodingWithoutBom;
+                    col.Encoding = SqlServerEncoding.Utf8;
                 }
                 else
                 {
@@ -5900,7 +5900,7 @@ namespace Microsoft.Data.SqlClient.Parser
                     else
                     {
                         col.CodePage = codePage;
-                        col.Encoding = System.Text.Encoding.GetEncoding(col.CodePage);
+                        col.Encoding = SqlServerEncoding.GetEncoding(col.CodePage);
                     }
                 }
             }
@@ -7783,7 +7783,7 @@ namespace Microsoft.Data.SqlClient.Parser
                             }
                         }
 
-                        Encoding encoding = Encoding.GetEncoding(GetCodePage(collation, stateObj));
+                        Encoding encoding = SqlServerEncoding.GetEncoding(GetCodePage(collation, stateObj));
                         result = TryReadSqlStringValue(value, type, lenData, encoding, false, stateObj);
                         if (result != TdsOperationStatus.Done)
                         {
@@ -12073,7 +12073,7 @@ namespace Microsoft.Data.SqlClient.Parser
                     // Replace encoding if it is UTF8
                     if (metadata.collation.IsUTF8)
                     {
-                        _defaultEncoding = s_utf8EncodingWithoutBom;
+                        _defaultEncoding = SqlServerEncoding.Utf8;
                     }
 
                     _defaultCollation = metadata.collation;

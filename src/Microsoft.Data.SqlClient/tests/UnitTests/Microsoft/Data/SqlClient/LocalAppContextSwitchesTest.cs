@@ -60,6 +60,7 @@ public class LocalAppContextSwitchesTest
         switchesHelper.MakeReadAsyncBlocking = null;
         switchesHelper.SuppressInsecureTlsWarning = null;
         switchesHelper.TruncateScaledDecimal = null;
+        switchesHelper.UseSqlServerCodePageConversion = null;
         switchesHelper.UseCompatibilityAsyncBehaviour = null;
         switchesHelper.UseCompatibilityProcessSni = null;
         switchesHelper.UseConnectionPoolV2 = null;
@@ -95,6 +96,7 @@ public class LocalAppContextSwitchesTest
         Assert.False(switchesHelper.UseConnectionPoolV2);
         Assert.True(overallConnectTimeout);
         Assert.False(switchesHelper.TruncateScaledDecimal);
+        Assert.False(switchesHelper.UseSqlServerCodePageConversion);
         Assert.False(switchesHelper.IgnoreServerProvidedFailoverPartner);
         Assert.False(switchesHelper.UseLegacyFailoverAlternationOnLoginSqlErrors);
         Assert.False(switchesHelper.EnableTransactionIsolationLevelReset);
