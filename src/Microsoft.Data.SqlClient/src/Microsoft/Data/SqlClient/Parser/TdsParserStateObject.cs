@@ -1703,7 +1703,7 @@ namespace Microsoft.Data.SqlClient.Parser
                 {
                     buf = TryTakeSnapshotStorage() as byte[];
                     Debug.Assert(buf != null || !isContinuing, "if continuing stored buffer must be present to contain previous data to continue from");
-                    Debug.Assert(buf == null || buf.Length == length, "stored buffer length must be null or must have been created with the correct length");
+                    Debug.Assert(buf == null || buf.Length <= length, "stored buffer cannot exceed the value length");
 
                     if (buf != null)
                     {
@@ -1711,24 +1711,34 @@ namespace Microsoft.Data.SqlClient.Parser
                     }
                 }
 
-                if (buf == null || buf.Length < length)
+                buf ??= Array.Empty<byte>();
+                while (startOffset < length)
                 {
-                    buf = new byte[length];
-                }
-
-                TdsOperationStatus result = TryReadByteArray(buf, length, out _, startOffset, canContinue);
-
-                if (result != TdsOperationStatus.Done)
-                {
-                    if (result == TdsOperationStatus.NeedMoreData)
+                    // Grow only after more payload is available, not from its declared length.
+                    TdsOperationStatus result = TryPrepareBuffer();
+                    if (result == TdsOperationStatus.Done)
                     {
-                        if (canContinue)
+                        int bytesToRead = Math.Min(length - startOffset, Math.Min(_inBytesPacket, _inBytesRead - _inBytesUsed));
+                        int required = startOffset + bytesToRead;
+                        if (buf.Length < required)
+                        {
+                            int capacity = (int)Math.Min(length, Math.Max(required, (long)buf.Length * 2));
+                            Array.Resize(ref buf, capacity);
+                        }
+
+                        result = TryReadByteArray(buf.AsSpan(startOffset), bytesToRead, out int bytesRead, 0, canContinue);
+                        startOffset += bytesRead;
+                    }
+
+                    if (result != TdsOperationStatus.Done)
+                    {
+                        if (result == TdsOperationStatus.NeedMoreData && canContinue)
                         {
                             SetSnapshotStorage(buf);
                         }
+                        value = null;
+                        return result;
                     }
-                    value = null;
-                    return result;
                 }
 
                 AssertValidState();
@@ -2083,7 +2093,7 @@ namespace Microsoft.Data.SqlClient.Parser
             byte[] buf;
             int offset = 0;
 
-            if (((_inBytesUsed + cBytes) > _inBytesRead) || (_inBytesPacket < cBytes))
+            if (IsSnapshotContinuing() || (cBytes > _inBytesRead - _inBytesUsed) || (_inBytesPacket < cBytes))
             {
                 TdsOperationStatus result = TryReadByteArrayWithContinue(cBytes, isPlp: false, out buf);
                 if (result != TdsOperationStatus.Done)
@@ -2140,7 +2150,7 @@ namespace Microsoft.Data.SqlClient.Parser
             byte[] buf = null;
             int offset = 0;
             RequestContinue(true);
-            (bool canContinue, bool isStarting, bool isContinuing) = GetSnapshotStatuses();
+            (bool canContinue, _, _) = GetSnapshotStatuses();
 
             if (isPlp)
             {
@@ -2156,37 +2166,11 @@ namespace Microsoft.Data.SqlClient.Parser
             }
             else
             {
-                if (((_inBytesUsed + length) > _inBytesRead) || (_inBytesPacket < length))
+                if (IsSnapshotContinuing() || (length > _inBytesRead - _inBytesUsed) || (_inBytesPacket < length))
                 {
-                    int startOffset = 0;
-                    if (canContinue)
-                    {
-                        buf = TryTakeSnapshotStorage() as byte[];
-                        Debug.Assert(buf != null || !isContinuing, "if continuing stored buffer must be present to contain previous data to continue from");
-                        Debug.Assert(buf == null || buf.Length == length, "stored buffer length must be null or must have been created with the correct length");
-
-                        if (buf != null)
-                        {
-                            startOffset = GetSnapshotTotalSize();
-                        }
-                    }
-
-                    if (buf == null || buf.Length < length)
-                    {
-                        buf = new byte[length];
-                    }
-
-                    TdsOperationStatus result = TryReadByteArray(buf, length, out _, startOffset, canContinue);
-
+                    TdsOperationStatus result = TryReadByteArrayWithContinue(length, isPlp: false, out buf);
                     if (result != TdsOperationStatus.Done)
                     {
-                        if (result == TdsOperationStatus.NeedMoreData)
-                        {
-                            if (canContinue)
-                            {
-                                SetSnapshotStorage(buf);
-                            }
-                        }
                         value = null;
                         return result;
                     }

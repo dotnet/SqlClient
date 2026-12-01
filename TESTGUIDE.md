@@ -106,6 +106,12 @@ Its setup and cleanup scripts use `-SkipTrust` to leave root trust stores unchan
 asserts `UntrustedRoot` before connecting. Installing that certificate as trusted invalidates
 the negative cases; explicit certificate pinning and `TrustServerCertificate` provide the success controls.
 
+`SqlDataReaderTests` covers legacy `image`, `text`, and `ntext` materialization with null, empty,
+packet-boundary, and large multipacket values, including asynchronous continuation, sequential
+streaming, and cleanup after a pre-cancelled read. `TdsParserStateObjectTests` checks that truncated
+non-PLP values do not allocate their full declared length before failing. Buffer growth follows
+received payload; packet boundaries are not value-size limits. These tests need no SQL Server.
+
 ## CI Platform Coverage
 
 PR validation runs tests on Windows and Linux only. The
