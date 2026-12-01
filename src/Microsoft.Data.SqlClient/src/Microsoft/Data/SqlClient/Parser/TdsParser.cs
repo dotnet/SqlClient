@@ -14110,6 +14110,15 @@ namespace Microsoft.Data.SqlClient.Parser
                 {
                     stateObj.SetSnapshotStorage(temp);
                 }
+                else if (buffIsRented)
+                {
+                    // the read will be replayed from the start of the value when more data arrives
+                    // and will rent a buffer again, so return this one to the pool instead of
+                    // dropping it. clear only the length that we know we have used.
+                    temp.AsSpan(0, length).Clear();
+                    ArrayPool<char>.Shared.Return(temp, clearArray: false);
+                    temp = null;
+                }
             }
 
             return result;
