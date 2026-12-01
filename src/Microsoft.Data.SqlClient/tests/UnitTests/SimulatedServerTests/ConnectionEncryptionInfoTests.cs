@@ -15,6 +15,9 @@ using System.Threading.Tasks;
 using System.Transactions;
 using Microsoft.Data.SqlClient.Tests.Common;
 using Microsoft.Data.SqlClient.Tests.Common.Fixtures;
+using Microsoft.Data.SqlClient.UnitTests.Utilities;
+using Microsoft.SqlServer.TDS;
+using Microsoft.SqlServer.TDS.EndPoint;
 using Microsoft.SqlServer.TDS.PreLogin;
 using Microsoft.SqlServer.TDS.Servers;
 using Xunit;
@@ -105,6 +108,7 @@ namespace Microsoft.Data.SqlClient.UnitTests.SimulatedServerTests
         public void Open_Success_PublishesNegotiatedModeAndProtocol(ServerEncryption serverEncryption)
         {
             // Arrange
+            using PreLoginEncryptionTraceListener listener = new();
             using TdsServer server = StartServer(serverEncryption);
             using SqlConnection connection = new(BuildConnectionString(server.EndPoint.Port));
             AssertEmpty(connection.EncryptionInfo);
@@ -116,6 +120,7 @@ namespace Microsoft.Data.SqlClient.UnitTests.SimulatedServerTests
             Assert.Equal(ConnectionState.Open, connection.State);
             AssertNegotiated(connection.EncryptionInfo, serverEncryption);
             AssertBypassedCertificateFields(connection.EncryptionInfo, serverEncryption);
+            AssertNoTlsTrace(listener, serverEncryption);
         }
 
         /// <summary>
@@ -129,6 +134,7 @@ namespace Microsoft.Data.SqlClient.UnitTests.SimulatedServerTests
         public async Task OpenAsync_Success_PublishesNegotiatedModeAndProtocol(ServerEncryption serverEncryption)
         {
             // Arrange
+            using PreLoginEncryptionTraceListener listener = new();
             using TdsServer server = StartServer(serverEncryption);
             using SqlConnection connection = new(BuildConnectionString(server.EndPoint.Port));
             AssertEmpty(connection.EncryptionInfo);
@@ -140,6 +146,53 @@ namespace Microsoft.Data.SqlClient.UnitTests.SimulatedServerTests
             Assert.Equal(ConnectionState.Open, connection.State);
             AssertNegotiated(connection.EncryptionInfo, serverEncryption);
             AssertBypassedCertificateFields(connection.EncryptionInfo, serverEncryption);
+            AssertNoTlsTrace(listener, serverEncryption);
+        }
+
+        /// <summary>
+        /// An Optional connection with no encryption option retains its no-TLS outcome and traces
+        /// the absence separately from an explicit unsupported response.
+        /// </summary>
+        [Fact]
+        public void Open_OptionalWithoutEncryptionOption_TracesAbsentOptionAndPublishesNone()
+        {
+            // Arrange
+            using PreLoginEncryptionTraceListener listener = new();
+            using OmittedEncryptionOptionTdsServer server = new();
+            server.Start();
+            using SqlConnection connection = new(BuildConnectionString(server.EndPoint.Port));
+
+            // Act
+            connection.Open();
+
+            // Assert
+            Assert.Equal(ConnectionState.Open, connection.State);
+            AssertNegotiated(connection.EncryptionInfo, ServerEncryption.NotSupported);
+            Assert.Contains("option present: False. Server supports encryption: False.",
+                Assert.Single(listener.Messages));
+        }
+
+        /// <summary>
+        /// An asynchronous Optional connection reports the same absent-option diagnostic and
+        /// negotiated mode as a synchronous connection.
+        /// </summary>
+        [Fact]
+        public async Task OpenAsync_OptionalWithoutEncryptionOption_TracesAbsentOptionAndPublishesNone()
+        {
+            // Arrange
+            using PreLoginEncryptionTraceListener listener = new();
+            using OmittedEncryptionOptionTdsServer server = new();
+            server.Start();
+            using SqlConnection connection = new(BuildConnectionString(server.EndPoint.Port));
+
+            // Act
+            await connection.OpenAsync();
+
+            // Assert
+            Assert.Equal(ConnectionState.Open, connection.State);
+            AssertNegotiated(connection.EncryptionInfo, ServerEncryption.NotSupported);
+            Assert.Contains("option present: False. Server supports encryption: False.",
+                Assert.Single(listener.Messages));
         }
 
         /// <summary>
@@ -448,6 +501,7 @@ namespace Microsoft.Data.SqlClient.UnitTests.SimulatedServerTests
         public void Open_ServerRejectsEncryptionInPreLogin_ExceptionEncryptionInfoIsEmpty()
         {
             // Arrange
+            using PreLoginEncryptionTraceListener listener = new();
             using TdsServer server = StartServerWithoutEncryptionOption();
             using SqlConnection connection = new(BuildConnectionString(server.EndPoint.Port, SqlConnectionEncryptOption.Mandatory));
 
@@ -456,6 +510,7 @@ namespace Microsoft.Data.SqlClient.UnitTests.SimulatedServerTests
 
             // Assert
             AssertEmpty(ex.EncryptionInfo);
+            Assert.Empty(listener.Messages);
         }
 
         /// <summary>
@@ -466,6 +521,7 @@ namespace Microsoft.Data.SqlClient.UnitTests.SimulatedServerTests
         public async Task OpenAsync_ServerRejectsEncryptionInPreLogin_ExceptionEncryptionInfoIsEmpty()
         {
             // Arrange
+            using PreLoginEncryptionTraceListener listener = new();
             using TdsServer server = StartServerWithoutEncryptionOption();
             using SqlConnection connection = new(BuildConnectionString(server.EndPoint.Port, SqlConnectionEncryptOption.Mandatory));
 
@@ -474,6 +530,7 @@ namespace Microsoft.Data.SqlClient.UnitTests.SimulatedServerTests
 
             // Assert
             AssertEmpty(ex.EncryptionInfo);
+            Assert.Empty(listener.Messages);
         }
 
         /// <summary>
@@ -534,6 +591,7 @@ namespace Microsoft.Data.SqlClient.UnitTests.SimulatedServerTests
         public void Open_EncryptStrictPinnedCertificate_PublishesStrictAndProtocol()
         {
             // Arrange
+            using PreLoginEncryptionTraceListener listener = new();
             using TdsServer server = StartStrictServer(expectTlsHandshakeFailure: false);
             using SqlConnection connection = new(BuildStrictConnectionString(server.EndPoint.Port, _certificateFilePath));
 
@@ -543,6 +601,7 @@ namespace Microsoft.Data.SqlClient.UnitTests.SimulatedServerTests
             // Assert
             Assert.Equal(ConnectionState.Open, connection.State);
             AssertStrict(connection.EncryptionInfo);
+            Assert.Empty(listener.Messages);
         }
 
         /// <summary>
@@ -553,6 +612,7 @@ namespace Microsoft.Data.SqlClient.UnitTests.SimulatedServerTests
         public async Task OpenAsync_EncryptStrictPinnedCertificate_PublishesStrictAndProtocol()
         {
             // Arrange
+            using PreLoginEncryptionTraceListener listener = new();
             using TdsServer server = StartStrictServer(expectTlsHandshakeFailure: false);
             using SqlConnection connection = new(BuildStrictConnectionString(server.EndPoint.Port, _certificateFilePath));
 
@@ -562,6 +622,7 @@ namespace Microsoft.Data.SqlClient.UnitTests.SimulatedServerTests
             // Assert
             Assert.Equal(ConnectionState.Open, connection.State);
             AssertStrict(connection.EncryptionInfo);
+            Assert.Empty(listener.Messages);
         }
 
         /// <summary>
@@ -961,6 +1022,43 @@ namespace Microsoft.Data.SqlClient.UnitTests.SimulatedServerTests
         #endregion
 
         #region Helpers
+
+        /// <summary>
+        /// Omits the encryption option while keeping the simulated session unencrypted.
+        /// </summary>
+        private sealed class OmittedEncryptionOptionTdsServer : TdsServer
+        {
+            public OmittedEncryptionOptionTdsServer()
+                : base(new TdsServerArguments { Encryption = TDSPreLoginTokenEncryptionType.NotSupported })
+            {
+            }
+
+            public override TDSMessageCollection OnPreLoginRequest(ITDSServerSession session, TDSMessage request)
+            {
+                TDSMessageCollection response = base.OnPreLoginRequest(session, request);
+                // The encoder omits None; retain the session state negotiated by the base server.
+                Assert.IsType<TDSPreLoginToken>(response[0][0]).Encryption = TDSPreLoginTokenEncryptionType.None;
+                return response;
+            }
+        }
+
+        /// <summary>
+        /// Checks that only an unencrypted connection emits the no-TLS diagnostic, with the
+        /// explicit unsupported option distinguished from an absent option.
+        /// </summary>
+        private static void AssertNoTlsTrace(
+            PreLoginEncryptionTraceListener listener, ServerEncryption serverEncryption)
+        {
+            if (serverEncryption == ServerEncryption.NotSupported)
+            {
+                Assert.Contains("option present: True. Server supports encryption: False.",
+                    Assert.Single(listener.Messages));
+            }
+            else
+            {
+                Assert.Empty(listener.Messages);
+            }
+        }
 
         /// <summary>
         /// The error number the server returns for the rejected isolation-level reset batch.

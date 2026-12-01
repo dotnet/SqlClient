@@ -288,6 +288,32 @@ With `Optional`, the client sends `ENCRYPT_OFF` in PRELOGIN. Only a server reply
 `ENCRYPT_REQ` upgrades the session to full encryption; `ENCRYPT_ON` leaves the client option
 `OFF`, so no TLS handshake runs and the mode is `None`.
 
+**Diagnosing an Optional connection without TLS.**
+
+With `Encrypt=Optional`, a PRELOGIN response that omits the encryption option also
+leaves the connection without TLS. For an open connection, read
+`connection.EncryptionInfo.NegotiatedEncryptionMode` to distinguish `None`,
+`LoginOnly`, `Full`, and `Strict`. `LoginOnly` describes TLS during login, not
+full-session encryption. A `null` mode means the outcome was not recorded; it does
+not mean `None`.
+
+When the existing `Microsoft.Data.SqlClient.EventSource` Trace keyword (`2`) is
+enabled at Informational level, `ConsumePreLoginHandshake` emits a
+`No TLS was negotiated` trace for its no-TLS path. The message includes the parser
+object ID and two PRELOGIN facts:
+
+| Encryption option present | Server supports encryption | Interpretation |
+| --- | --- | --- |
+| `False` | `False` | The response omitted the encryption option. |
+| `True` | `False` | The response explicitly reported `ENCRYPT_NOT_SUP`. |
+| `True` | `True` | The response included an encryption option other than `ENCRYPT_NOT_SUP`, but negotiation did not select TLS. |
+
+This trace describes one physical PRELOGIN attempt, not successful login or the
+state of a later retry or routed connection. It is not emitted for login-only,
+full-session, or Strict TLS paths. It does not change negotiation, connection
+acceptance, or the default tracing configuration, and contains no endpoint,
+connection string, or certificate data.
+
 **Failure path.** Each value is recorded as soon as it is known for the attempt; the requested
 settings are never used as substitutes for an unknown value. The mode is recorded when it is
 selected, before any TLS handshake: for `Strict` (TDS 8) immediately before the TLS-first
