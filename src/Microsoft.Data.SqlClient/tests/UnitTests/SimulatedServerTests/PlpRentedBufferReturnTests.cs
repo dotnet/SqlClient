@@ -76,16 +76,21 @@ public sealed class PlpRentedBufferReturnTests
         using CharPoolListener listener = new(RentedBufferLength);
 
         // Act
-        string actual;
+        bool hasRow;
+        string? actual = null;
         listener.Start();
         using (SqlDataReader reader = await command.ExecuteReaderAsync())
         {
-            Assert.True(await reader.ReadAsync());
-            actual = reader.GetString(0);
+            hasRow = await reader.ReadAsync();
+            if (hasRow)
+            {
+                actual = reader.GetString(0);
+            }
         }
         listener.Stop();
 
         // Assert
+        Assert.True(hasRow);
         Assert.Equal(expected, actual);
         // More than one rental shows that the read was replayed, so the test covers the wait.
         Assert.True(listener.Rented > 1, $"The read was not replayed, rented {listener.Rented}.");
@@ -114,16 +119,21 @@ public sealed class PlpRentedBufferReturnTests
         using CharPoolListener listener = new(RentedBufferLength);
 
         // Act
-        string actual;
+        bool hasRow;
+        string? actual = null;
         listener.Start();
         using (SqlDataReader reader = command.ExecuteReader())
         {
-            Assert.True(reader.Read());
-            actual = reader.GetString(0);
+            hasRow = reader.Read();
+            if (hasRow)
+            {
+                actual = reader.GetString(0);
+            }
         }
         listener.Stop();
 
         // Assert
+        Assert.True(hasRow);
         Assert.Equal(expected, actual);
         Assert.Equal(1, listener.Rented);
         Assert.Equal(1, listener.Returned);
@@ -249,12 +259,22 @@ public sealed class PlpRentedBufferReturnTests
             WriteUInt(destination, 0);
         }
 
+        /// <summary>
+        /// Writes a 16-bit value in little-endian byte order, as TDS requires.
+        /// </summary>
+        /// <param name="destination">The stream to write to.</param>
+        /// <param name="value">The value to write.</param>
         private static void WriteUShort(Stream destination, ushort value)
         {
             destination.WriteByte((byte)value);
             destination.WriteByte((byte)(value >> 8));
         }
 
+        /// <summary>
+        /// Writes a 32-bit value in little-endian byte order, as TDS requires.
+        /// </summary>
+        /// <param name="destination">The stream to write to.</param>
+        /// <param name="value">The value to write.</param>
         private static void WriteUInt(Stream destination, uint value)
         {
             WriteUShort(destination, (ushort)value);
@@ -293,8 +313,15 @@ public sealed class PlpRentedBufferReturnTests
         /// </summary>
         internal int Returned => Volatile.Read(ref _returned);
 
+        /// <summary>
+        /// Starts counting. Events before this call are ignored, so that opening the connection
+        /// and creating the command do not affect the counts.
+        /// </summary>
         internal void Start() => _listening = true;
 
+        /// <summary>
+        /// Stops counting. Events after this call are ignored.
+        /// </summary>
         internal void Stop() => _listening = false;
 
         /// <inheritdoc/>
