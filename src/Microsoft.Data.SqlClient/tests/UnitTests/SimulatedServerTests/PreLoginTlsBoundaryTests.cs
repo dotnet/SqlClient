@@ -2,8 +2,6 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
-#if NET
-
 using System;
 using System.IO;
 using System.Net;
@@ -15,39 +13,125 @@ using Xunit;
 namespace Microsoft.Data.SqlClient.UnitTests.SimulatedServerTests;
 
 /// <summary>
-/// Verifies that managed SNI rejects unread TDS data at the transition from pre-login to TLS.
+/// Verifies that unread TDS data is rejected at the transition from pre-login to TLS.
 /// </summary>
 [Collection(SimulatedServerTestCollection.Name)]
 public sealed class PreLoginTlsBoundaryTests
 {
+    #if NET
     /// <summary>
-    /// A response packet followed by extra buffered data is rejected before the client starts TLS.
+    /// With managed SNI, a response packet followed by extra buffered data is rejected before the
+    /// client starts TLS, for both packet processing implementations.
     /// </summary>
-    [Fact]
-    public void Open_WithBufferedDataAfterPreLoginResponse_RejectsBeforeTls()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Open_ManagedSniBufferedDataAfterPreLoginResponse_RejectsBeforeTls(
+        bool useCompatibilityProcessSni)
     {
-        using LocalAppContextSwitchesHelper switches = new() { UseManagedNetworking = true };
+        // Arrange
+        using LocalAppContextSwitchesHelper switches = new()
+        {
+            UseManagedNetworking = true,
+            UseCompatibilityProcessSni = useCompatibilityProcessSni
+        };
         using PreLoginBoundaryServer server = new();
         using SqlConnection connection = CreateConnection(server);
 
+        // Act
         InvalidOperationException error = Assert.Throws<InvalidOperationException>(connection.Open);
+
+        // Assert
         Assert.Contains("Error state: 18", error.Message);
         Assert.False(server.ClientSentDataAfterPreLogin.GetAwaiter().GetResult());
     }
 
     /// <summary>
-    /// An async response packet followed by extra buffered data is rejected before the client starts TLS.
+    /// With managed SNI, an async response packet followed by extra buffered data is rejected
+    /// before the client starts TLS, for both packet processing implementations.
     /// </summary>
-    [Fact]
-    public async Task OpenAsync_WithBufferedDataAfterPreLoginResponse_RejectsBeforeTls()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task OpenAsync_ManagedSniBufferedDataAfterPreLoginResponse_RejectsBeforeTls(
+        bool useCompatibilityProcessSni)
     {
-        using LocalAppContextSwitchesHelper switches = new() { UseManagedNetworking = true };
+        // Arrange
+        using LocalAppContextSwitchesHelper switches = new()
+        {
+            UseManagedNetworking = true,
+            UseCompatibilityProcessSni = useCompatibilityProcessSni
+        };
         using PreLoginBoundaryServer server = new();
         using SqlConnection connection = CreateConnection(server);
 
+        // Act
         InvalidOperationException error = await Assert.ThrowsAsync<InvalidOperationException>(
             () => connection.OpenAsync());
 
+        // Assert
+        Assert.Contains("Error state: 18", error.Message);
+        Assert.False(await server.ClientSentDataAfterPreLogin);
+    }
+    #endif
+
+    /// <summary>
+    /// With native SNI, a response packet followed by extra buffered data is rejected before the
+    /// client starts TLS, for both packet processing implementations.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    [PlatformSpecific(TestPlatforms.Windows)]
+    public void Open_NativeSniBufferedDataAfterPreLoginResponse_RejectsBeforeTls(
+        bool useCompatibilityProcessSni)
+    {
+        // Arrange
+        using LocalAppContextSwitchesHelper switches = new()
+        {
+            #if NET
+            UseManagedNetworking = false,
+            #endif
+            UseCompatibilityProcessSni = useCompatibilityProcessSni
+        };
+        using PreLoginBoundaryServer server = new();
+        using SqlConnection connection = CreateConnection(server);
+
+        // Act
+        InvalidOperationException error = Assert.Throws<InvalidOperationException>(connection.Open);
+
+        // Assert
+        Assert.Contains("Error state: 18", error.Message);
+        Assert.False(server.ClientSentDataAfterPreLogin.GetAwaiter().GetResult());
+    }
+
+    /// <summary>
+    /// With native SNI, an async response packet followed by extra buffered data is rejected
+    /// before the client starts TLS, for both packet processing implementations.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    [PlatformSpecific(TestPlatforms.Windows)]
+    public async Task OpenAsync_NativeSniBufferedDataAfterPreLoginResponse_RejectsBeforeTls(
+        bool useCompatibilityProcessSni)
+    {
+        // Arrange
+        using LocalAppContextSwitchesHelper switches = new()
+        {
+            #if NET
+            UseManagedNetworking = false,
+            #endif
+            UseCompatibilityProcessSni = useCompatibilityProcessSni
+        };
+        using PreLoginBoundaryServer server = new();
+        using SqlConnection connection = CreateConnection(server);
+
+        // Act
+        InvalidOperationException error = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => connection.OpenAsync());
+
+        // Assert
         Assert.Contains("Error state: 18", error.Message);
         Assert.False(await server.ClientSentDataAfterPreLogin);
     }
@@ -138,5 +222,3 @@ public sealed class PreLoginTlsBoundaryTests
         }
     }
 }
-
-#endif

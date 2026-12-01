@@ -1418,7 +1418,12 @@ namespace Microsoft.Data.SqlClient.Parser
 
         internal void EnsureNoUnreadDataBeforeTls()
         {
-            if (_inBytesUsed != _inBytesRead || _inBytesPacket != 0 || _partialHeaderBytesRead != 0)
+            // The packet multiplexer can hold data received after the pre-login response in
+            // _partialPacket, so it must be rejected along with the active buffer state.
+            if (_inBytesUsed != _inBytesRead ||
+                _inBytesPacket != 0 ||
+                _partialHeaderBytesRead != 0 ||
+                _partialPacket != null)
             {
                 throw SQL.ParsingError(ParsingErrorState.CorruptedTdsStream);
             }
