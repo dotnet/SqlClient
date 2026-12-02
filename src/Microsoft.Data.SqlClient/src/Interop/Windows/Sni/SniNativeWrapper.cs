@@ -23,6 +23,12 @@ namespace Microsoft.Data.SqlClient
     {
         #region Member Variables
 
+        /// <summary>
+        /// Win32 <c>ERROR_PROC_NOT_FOUND</c>, returned instead of calling an export that the loaded
+        /// SNI library does not provide.
+        /// </summary>
+        internal const uint ErrorProcNotFound = 127;
+
         private const int SniIpv6AddrStringBufferLength = 48;
 
         #if NET
@@ -43,7 +49,25 @@ namespace Microsoft.Data.SqlClient
 
         private static int s_sniMaxComposedSpnLength = -1;
 
+        // The SNI library is loaded once per process, so a missing export stays missing. Each flag
+        // is set the first time its P/Invoke throws EntryPointNotFoundException; later calls return
+        // ErrorProcNotFound directly instead of throwing and catching on every login.
+        private static volatile bool s_certValidationInfoExportMissing;
+        private static volatile bool s_serverCertificateExportMissing;
+
         #endregion
+
+        /// <summary>
+        /// Gets a value indicating whether <c>SNIGetCertValidationInfoWrapper</c> was found to be
+        /// missing from the loaded SNI library.
+        /// </summary>
+        internal static bool IsCertValidationInfoExportMissing => s_certValidationInfoExportMissing;
+
+        /// <summary>
+        /// Gets a value indicating whether <c>SNIGetServerCertificateWrapper</c> was found to be
+        /// missing from the loaded SNI library.
+        /// </summary>
+        internal static bool IsServerCertificateExportMissing => s_serverCertificateExportMissing;
 
         internal static int SniMaxComposedSpnLength
         {
@@ -90,6 +114,39 @@ namespace Microsoft.Data.SqlClient
         internal static uint SniClose(IntPtr pConn) =>
             s_nativeMethods.SniClose(pConn);
 
+        /// <summary>
+        /// Queries native SNI for the certificate validation details of the most recent client TLS
+        /// handshake on <paramref name="pConn"/>.
+        /// </summary>
+        /// <param name="pConn">The SNI connection handle.</param>
+        /// <param name="pInfo">Receives the details. Fields are valid only when their availability flag is set.</param>
+        /// <returns>
+        /// <c>ERROR_SUCCESS</c> (0) if <paramref name="pInfo"/> was filled, a Win32 error code from
+        /// native SNI otherwise, or <see cref="ErrorProcNotFound"/> if the loaded SNI library does
+        /// not export the function.
+        /// </returns>
+        internal static uint SniGetCertValidationInfo(SNIHandle pConn, ref SniCertValidationInfo pInfo)
+        {
+            if (s_certValidationInfoExportMissing)
+            {
+                return ErrorProcNotFound;
+            }
+
+            try
+            {
+                return s_nativeMethods.SniGetCertValidationInfo(pConn, ref pInfo);
+            }
+            catch (EntryPointNotFoundException)
+            {
+                s_certValidationInfoExportMissing = true;
+                SqlClientEventSource.Log.TryAdvancedTraceEvent(
+                    "<sc.SniNativeWrapper.SniGetCertValidationInfo|ADV> " +
+                    "SNIGetCertValidationInfoWrapper is not exported by the loaded SNI library; " +
+                    "handshake details are unavailable.");
+                return ErrorProcNotFound;
+            }
+        }
+
         internal static uint SniGetConnectionId(SNIHandle pConn, ref Guid connId) =>
             s_nativeMethods.SniGetInfoWrapper(pConn, QueryType.SNI_QUERY_CONN_CONNID, out connId);
 
@@ -116,6 +173,61 @@ namespace Microsoft.Data.SqlClient
 
         internal static uint SniGetProviderNumber(SNIHandle pConn, ref Provider provNum) =>
             s_nativeMethods.SniGetInfoWrapper(pConn, QueryType.SNI_QUERY_CONN_PROVIDERNUM, out provNum);
+
+        #nullable enable
+        /// <summary>
+        /// Copies the DER encoding of the server certificate presented during the most recent client
+        /// TLS handshake on <paramref name="pConn"/> into <paramref name="certificate"/>.
+        /// </summary>
+        /// <param name="pConn">The SNI connection handle.</param>
+        /// <param name="certificate">
+        /// The destination buffer, or <see langword="null"/> to request only the size.
+        /// </param>
+        /// <param name="certificateLength">
+        /// The number of bytes of <paramref name="certificate"/> native SNI may write; 0 when
+        /// <paramref name="certificate"/> is <see langword="null"/>.
+        /// </param>
+        /// <param name="certificateSize">Receives the size, in bytes, of the certificate.</param>
+        /// <returns>
+        /// <c>ERROR_SUCCESS</c> (0) if the certificate was copied,
+        /// <c>ERROR_INSUFFICIENT_BUFFER</c> (122) if <paramref name="certificate"/> is too small
+        /// (including the size query), <c>ERROR_NOT_FOUND</c> (1168) if no certificate was captured,
+        /// another Win32 error code from native SNI, or <see cref="ErrorProcNotFound"/> if the loaded
+        /// SNI library does not export the function.
+        /// </returns>
+        internal static uint SniGetServerCertificate(
+            SNIHandle pConn,
+            byte[]? certificate,
+            uint certificateLength,
+            out uint certificateSize)
+        {
+            Debug.Assert(
+                certificate is null ? certificateLength == 0 : certificateLength <= (uint)certificate.Length,
+                "certificateLength must not exceed the buffer.");
+
+            certificateSize = 0;
+            if (s_serverCertificateExportMissing)
+            {
+                return ErrorProcNotFound;
+            }
+
+            try
+            {
+                // A null buffer is marshaled as a null pointer, which native SNI treats as a size query.
+                return s_nativeMethods.SniGetServerCertificate(pConn, certificate, certificateLength, out certificateSize);
+            }
+            catch (EntryPointNotFoundException)
+            {
+                s_serverCertificateExportMissing = true;
+                SqlClientEventSource.Log.TryAdvancedTraceEvent(
+                    "<sc.SniNativeWrapper.SniGetServerCertificate|ADV> " +
+                    "SNIGetServerCertificateWrapper is not exported by the loaded SNI library; " +
+                    "the presented certificate is unavailable.");
+                certificateSize = 0;
+                return ErrorProcNotFound;
+            }
+        }
+        #nullable restore
 
         internal static uint SniInitialize() =>
             s_nativeMethods.SniInitialize(IntPtr.Zero);
@@ -373,110 +485,10 @@ namespace Microsoft.Data.SqlClient
             return returnValue;
         }
 
-        #nullable enable
-
-        /// <summary>
-        /// Win32 <c>ERROR_PROC_NOT_FOUND</c>, returned instead of calling an export that the loaded
-        /// SNI library does not provide.
-        /// </summary>
-        internal const uint ErrorProcNotFound = 127;
-
-        // The SNI library is loaded once per process, so a missing export stays missing. Each flag
-        // is set the first time its P/Invoke throws EntryPointNotFoundException; later calls return
-        // ErrorProcNotFound directly instead of throwing and catching on every login.
-        private static volatile bool s_certValidationInfoExportMissing;
-        private static volatile bool s_serverCertificateExportMissing;
-
-        /// <summary>
-        /// Gets a value indicating whether <c>SNIGetCertValidationInfoWrapper</c> was found to be
-        /// missing from the loaded SNI library.
-        /// </summary>
-        internal static bool IsCertValidationInfoExportMissing => s_certValidationInfoExportMissing;
-
-        /// <summary>
-        /// Gets a value indicating whether <c>SNIGetServerCertificateWrapper</c> was found to be
-        /// missing from the loaded SNI library.
-        /// </summary>
-        internal static bool IsServerCertificateExportMissing => s_serverCertificateExportMissing;
-
-        /// <summary>
-        /// Queries native SNI for the certificate validation details of the most recent client TLS
-        /// handshake on <paramref name="pConn"/>.
-        /// </summary>
-        /// <param name="pConn">The SNI connection handle.</param>
-        /// <param name="pInfo">Receives the details. Fields are valid only when their availability flag is set.</param>
-        /// <returns>
-        /// <c>ERROR_SUCCESS</c> (0) if <paramref name="pInfo"/> was filled, a Win32 error code from
-        /// native SNI otherwise, or <see cref="ErrorProcNotFound"/> if the loaded SNI library does
-        /// not export the function.
-        /// </returns>
-        internal static uint SniGetCertValidationInfo(SNIHandle pConn, ref SniCertValidationInfo pInfo)
-        {
-            if (s_certValidationInfoExportMissing)
-            {
-                return ErrorProcNotFound;
-            }
-
-            try
-            {
-                return s_nativeMethods.SniGetCertValidationInfo(pConn, ref pInfo);
-            }
-            catch (EntryPointNotFoundException)
-            {
-                s_certValidationInfoExportMissing = true;
-                SqlClientEventSource.Log.TryAdvancedTraceEvent(
-                    "<sc.SniNativeWrapper.SniGetCertValidationInfo|ADV> " +
-                    "SNIGetCertValidationInfoWrapper is not exported by the loaded SNI library; " +
-                    "handshake details are unavailable.");
-                return ErrorProcNotFound;
-            }
-        }
-
-        /// <summary>
-        /// Copies the DER encoding of the server certificate presented during the most recent client
-        /// TLS handshake on <paramref name="pConn"/> into <paramref name="certificate"/>.
-        /// </summary>
-        /// <param name="pConn">The SNI connection handle.</param>
-        /// <param name="certificate">
-        /// The destination buffer. An empty buffer requests only the size.
-        /// </param>
-        /// <param name="certificateSize">Receives the size, in bytes, of the certificate.</param>
-        /// <returns>
-        /// <c>ERROR_SUCCESS</c> (0) if the certificate was copied,
-        /// <c>ERROR_INSUFFICIENT_BUFFER</c> (122) if <paramref name="certificate"/> is too small
-        /// (including the size query), <c>ERROR_NOT_FOUND</c> (1168) if no certificate was captured,
-        /// another Win32 error code from native SNI, or <see cref="ErrorProcNotFound"/> if the loaded
-        /// SNI library does not export the function.
-        /// </returns>
-        internal static unsafe uint SniGetServerCertificate(SNIHandle pConn, Span<byte> certificate, out uint certificateSize)
-        {
-            certificateSize = 0;
-            if (s_serverCertificateExportMissing)
-            {
-                return ErrorProcNotFound;
-            }
-
-            try
-            {
-                // An empty span pins to a null pointer, which native SNI treats as a size query.
-                fixed (byte* pCertificate = certificate)
-                {
-                    return s_nativeMethods.SniGetServerCertificate(pConn, pCertificate, (uint)certificate.Length, out certificateSize);
-                }
-            }
-            catch (EntryPointNotFoundException)
-            {
-                s_serverCertificateExportMissing = true;
-                SqlClientEventSource.Log.TryAdvancedTraceEvent(
-                    "<sc.SniNativeWrapper.SniGetServerCertificate|ADV> " +
-                    "SNIGetServerCertificateWrapper is not exported by the loaded SNI library; " +
-                    "the presented certificate is unavailable.");
-                certificateSize = 0;
-                return ErrorProcNotFound;
-            }
-        }
-
-        #nullable restore
+        internal static uint SniWritePacket(SNIHandle pConn, SNIPacket packet, bool sync) =>
+            sync
+                ? s_nativeMethods.SniWriteSyncOverAsync(pConn, packet)
+                : s_nativeMethods.SniWriteAsyncWrapper(pConn, packet);
 
         /// <summary>
         /// Maps native SNI <c>SP_PROT_*</c> protocol bits to <see cref="System.Security.Authentication.SslProtocols"/>.
@@ -531,11 +543,6 @@ namespace Microsoft.Data.SqlClient
 #pragma warning restore CA5398 // Avoid hardcoded SslProtocols values
             return pProtocolVersion;
         }
-
-        internal static uint SniWritePacket(SNIHandle pConn, SNIPacket packet, bool sync) =>
-            sync
-                ? s_nativeMethods.SniWriteSyncOverAsync(pConn, packet)
-                : s_nativeMethods.SniWriteAsyncWrapper(pConn, packet);
 
 #endregion
 

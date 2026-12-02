@@ -2,7 +2,6 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
-using System;
 using System.Runtime.InteropServices;
 
 #nullable enable
@@ -40,39 +39,5 @@ namespace Interop.Windows.Sni
 
         /// <summary>Out: IANA identifier of the negotiated TLS cipher suite.</summary>
         public uint dwCipherSuite;
-    }
-
-    /// <summary>
-    /// Availability flags reported in <see cref="SniCertValidationInfo.dwAvailable"/>.
-    /// </summary>
-    [Flags]
-    internal enum SniCertInfoAvailability : uint
-    {
-        None = 0x0,
-        AttemptStarted = 0x1,
-        Protocol = 0x2,
-        Certificate = 0x4,
-        ValidationErrors = 0x8,
-        ChainStatus = 0x10,
-        HandshakeCompleted = 0x20,
-
-        /// <summary>
-        /// <see cref="SniCertValidationInfo.dwChainStatus"/> reflects only a leaf validity-period check
-        /// for a pinned certificate; no chain was built, so the chain status is not reported.
-        /// </summary>
-        ChainStatusLeafTimeOnly = 0x40,
-        CipherSuite = 0x80,
-    }
-
-    /// <summary>
-    /// Validation mode reported in <see cref="SniCertValidationInfo.dwValidationMode"/>.
-    /// </summary>
-    internal enum SniCertValidationMode : uint
-    {
-        Unknown = 0,
-        NotValidated = 1,
-        SchannelAutomatic = 2,
-        ChainPolicy = 3,
-        PinnedCertificate = 4,
     }
 }

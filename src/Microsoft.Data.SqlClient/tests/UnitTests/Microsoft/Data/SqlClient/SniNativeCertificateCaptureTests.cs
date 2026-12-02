@@ -578,7 +578,7 @@ namespace Microsoft.Data.SqlClient.UnitTests
                     info = Build(available: 0x2 | 0x4 | 0x8 | CipherSuiteAvailable, mode: 3, protocol: TlsClient12, errors: 4, chain: 0, cipherSuite: 0xC030);
                     return 0;
                 },
-                (SNIHandle? _, Span<byte> buffer, out uint size) =>
+                (SNIHandle? _, byte[]? buffer, uint length, out uint size) =>
                 {
                     size = 0;
                     return SniNativeWrapper.ErrorProcNotFound;
@@ -610,9 +610,9 @@ namespace Microsoft.Data.SqlClient.UnitTests
                     info = Build(available: 0x4 | 0x8, mode: 3, protocol: 0, errors: 4, chain: 0);
                     return 0;
                 },
-                (SNIHandle? _, Span<byte> buffer, out uint certificateSize) =>
+                (SNIHandle? _, byte[]? buffer, uint length, out uint certificateSize) =>
                 {
-                    reads.Add(buffer.Length);
+                    reads.Add((int)length);
                     certificateSize = size;
                     return result;
                 });
@@ -661,7 +661,7 @@ namespace Microsoft.Data.SqlClient.UnitTests
                     info = Build(available: 0x4 | 0x8, mode: 3, protocol: 0, errors: 4, chain: 0);
                     return 0;
                 },
-                (SNIHandle? _, Span<byte> buffer, out uint certificateSize) =>
+                (SNIHandle? _, byte[]? buffer, uint length, out uint certificateSize) =>
                 {
                     if (calls++ == 0)
                     {
@@ -669,8 +669,9 @@ namespace Microsoft.Data.SqlClient.UnitTests
                         return SniNativeCertificateCapture.ERROR_INSUFFICIENT_BUFFER;
                     }
 
-                    Assert.Equal(100, buffer.Length);
-                    buffer.Fill(0xAB);
+                    Assert.NotNull(buffer);
+                    Assert.Equal(100u, length);
+                    buffer.AsSpan(0, (int)length).Fill(0xAB);
                     certificateSize = written;
                     return result;
                 });
@@ -718,7 +719,7 @@ namespace Microsoft.Data.SqlClient.UnitTests
                     info = Build(available: 0x4 | 0x8, mode: 3, protocol: 0, errors: 4, chain: 0);
                     return 0;
                 },
-                (SNIHandle? _, Span<byte> buffer, out uint size) =>
+                (SNIHandle? _, byte[]? buffer, uint length, out uint size) =>
                 {
                     certificateCalls++;
                     throw new InvalidOperationException("boom");
@@ -854,7 +855,7 @@ namespace Microsoft.Data.SqlClient.UnitTests
             Enumerable.Range(0, 600).Select(i => (byte)(seed + i)).ToArray();
 
         /// <summary>
-        /// Emulates <c>SNIGetServerCertificateWrapper</c>: a buffer that is empty or too small yields
+        /// Emulates <c>SNIGetServerCertificateWrapper</c>: a buffer that is null or too small yields
         /// <c>ERROR_INSUFFICIENT_BUFFER</c> with the required size; otherwise the certificate is copied.
         /// </summary>
         private sealed class FakeCertificateQuery
@@ -866,9 +867,10 @@ namespace Microsoft.Data.SqlClient.UnitTests
 
             internal List<int> BufferLengths { get; } = new List<int>();
 
-            internal uint Query(SNIHandle? handle, Span<byte> buffer, out uint certificateSize)
+            internal uint Query(SNIHandle? handle, byte[]? buffer, uint length, out uint certificateSize)
             {
-                BufferLengths.Add(buffer.Length);
+                Assert.True(buffer is null ? length == 0 : length <= (uint)buffer.Length);
+                BufferLengths.Add((int)length);
                 if (_certificate is null)
                 {
                     certificateSize = 0;
@@ -876,12 +878,12 @@ namespace Microsoft.Data.SqlClient.UnitTests
                 }
 
                 certificateSize = (uint)_certificate.Length;
-                if (buffer.Length < _certificate.Length)
+                if (buffer is null || length < (uint)_certificate.Length)
                 {
                     return SniNativeCertificateCapture.ERROR_INSUFFICIENT_BUFFER;
                 }
 
-                _certificate.CopyTo(buffer);
+                _certificate.CopyTo(buffer, 0);
                 return SniNativeCertificateCapture.ERROR_SUCCESS;
             }
         }

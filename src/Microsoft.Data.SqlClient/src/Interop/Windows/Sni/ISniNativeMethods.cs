@@ -71,7 +71,7 @@ namespace Interop.Windows.Sni
         /// <exception cref="EntryPointNotFoundException">
         /// The loaded SNI library does not export the function.
         /// </exception>
-        unsafe uint SniGetServerCertificate(SNIHandle pConn, byte* pbCertificate, uint cbCertificate, out uint pcbCertificate);
+        uint SniGetServerCertificate(SNIHandle pConn, byte[] pbCertificate, uint cbCertificate, out uint pcbCertificate);
 
         uint SniGetPeerAddrStrWrapper(SNIHandle pConn, int bufferSize, StringBuilder addrBuffer, out uint addrLength);
 

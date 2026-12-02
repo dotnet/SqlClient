@@ -51,7 +51,7 @@ namespace Interop.Windows.Sni
         public void SniGetLastError(out SniError pLastError) =>
             SNIGetLastError(out pLastError);
 
-        public unsafe uint SniGetServerCertificate(SNIHandle pConn, byte* pbCertificate, uint cbCertificate, out uint pcbCertificate) =>
+        public uint SniGetServerCertificate(SNIHandle pConn, byte[] pbCertificate, uint cbCertificate, out uint pcbCertificate) =>
             SNIGetServerCertificateWrapper(pConn, pbCertificate, cbCertificate, out pcbCertificate);
 
         public uint SniGetPeerAddrStrWrapper(
@@ -207,9 +207,9 @@ namespace Interop.Windows.Sni
             ref SniCertValidationInfo pInfo);
 
         [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-        private static extern unsafe uint SNIGetServerCertificateWrapper(
+        private static extern uint SNIGetServerCertificateWrapper(
             [In] SNIHandle pConn,
-            byte* pbCertificate,
+            [Out, MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 2)] byte[] pbCertificate,
             uint cbCertificate,
             out uint pcbCertificate);
 
