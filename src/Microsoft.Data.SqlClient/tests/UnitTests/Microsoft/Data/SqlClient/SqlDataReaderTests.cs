@@ -9,6 +9,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Data.SqlClient.Parser;
+using Microsoft.Data.SqlClient.Tests.Common;
 using Microsoft.Data.SqlClient.UnitTests.Utilities;
 using Microsoft.SqlServer.TDS.Servers;
 using Xunit;
@@ -98,15 +99,29 @@ public class SqlDataReaderTests
     public async Task ReadAsync_FragmentedLegacyLob_ResumesValue(byte type)
     {
         // Arrange
+        using LocalAppContextSwitchesHelper switches = new()
+        {
+            UseCompatibilityProcessSni = false,
+            UseCompatibilityAsyncBehaviour = false
+        };
         byte[] payload = CreatePayload(type, 8193)!;
-        using ManualResetEventSlim release = new();
+        using ManualResetEventSlim releasePrefix = new();
+        using ManualResetEventSlim releaseRemainder = new();
         TaskCompletionSource<bool> prefixWritten = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource<bool> middleWritten = new(TaskCreationOptions.RunContinuationsAsynchronously);
         using TdsServer server = CreateServer(type, payload, () =>
         {
             prefixWritten.TrySetResult(true);
-            if (!release.Wait(TimeSpan.FromSeconds(10)))
+            if (!releasePrefix.Wait(TimeSpan.FromSeconds(10)))
             {
                 throw new TimeoutException("Payload gate was not released.");
+            }
+        }, () =>
+        {
+            middleWritten.TrySetResult(true);
+            if (!releaseRemainder.Wait(TimeSpan.FromSeconds(10)))
+            {
+                throw new TimeoutException("Payload remainder gate was not released.");
             }
         });
         server.Start();
@@ -121,18 +136,31 @@ public class SqlDataReaderTests
             // Act
             Task<bool> read = reader.ReadAsync();
             Assert.False(read.IsCompleted);
-            release.Set();
+            TdsParserStateObject state = connection.Parser._physicalStateObj;
+            TaskCompletionSource<object> firstPendingRead = state._networkPacketTaskSource;
+            releasePrefix.Set();
+            await middleWritten.Task;
+
+            // Wait for replay to consume the second packet and pend again before allowing continuation.
+            Assert.True(SpinWait.SpinUntil(() =>
+                state.GetSnapshotStatuses().CanContinue &&
+                state._networkPacketTaskSource != null &&
+                state._networkPacketTaskSource != firstPendingRead &&
+                !state._networkPacketTaskSource.Task.IsCompleted, TimeSpan.FromSeconds(3)));
+            releaseRemainder.Set();
 
             // Assert
             Assert.True(await read);
             AssertValue(reader, type, payload);
             Assert.Equal(42, reader.GetInt32(1));
             Assert.False(await reader.ReadAsync());
+            Assert.False(await reader.NextResultAsync());
         }
         finally
         {
             // Cleanup
-            release.Set();
+            releasePrefix.Set();
+            releaseRemainder.Set();
         }
     }
 
@@ -240,11 +268,12 @@ public class SqlDataReaderTests
     /// <param name="type">Legacy LOB wire type.</param>
     /// <param name="payload">Encoded value.</param>
     /// <param name="onPrefixWritten">Optional gate after a payload prefix has reached the transport.</param>
+    /// <param name="onMiddleWritten">Optional gate after a second payload packet has reached the transport.</param>
     /// <returns>The configured server.</returns>
-    private static TdsServer CreateServer(byte type, byte[]? payload, Action? onPrefixWritten = null)
+    private static TdsServer CreateServer(byte type, byte[]? payload, Action? onPrefixWritten = null, Action? onMiddleWritten = null)
     {
         TdsServerArguments arguments = new() { PacketSize = 4096 };
-        return new TdsServer(new ValueMaterializationServer(arguments, type, payload, onPrefixWritten), arguments);
+        return new TdsServer(new ValueMaterializationServer(arguments, type, payload, onPrefixWritten, onMiddleWritten), arguments);
     }
 
     /// <summary>Uses an isolated, unpooled loopback session and bounded network timeouts.</summary>

@@ -19,13 +19,15 @@ internal sealed class ValueMaterializationServer : QueryEngine
     private readonly byte _type;
     private readonly byte[]? _payload;
     private readonly Action? _onPrefixWritten;
+    private readonly Action? _onMiddleWritten;
 
-    internal ValueMaterializationServer(TdsServerArguments arguments, byte type, byte[]? payload, Action? onPrefixWritten = null)
+    internal ValueMaterializationServer(TdsServerArguments arguments, byte type, byte[]? payload, Action? onPrefixWritten = null, Action? onMiddleWritten = null)
         : base(arguments)
     {
         _type = type;
         _payload = payload;
         _onPrefixWritten = onPrefixWritten;
+        _onMiddleWritten = onMiddleWritten;
     }
 
     /// <summary>Replaces SELECT payload with a LOB and an integer sentinel to check value boundaries.</summary>
@@ -38,7 +40,7 @@ internal sealed class ValueMaterializationServer : QueryEngine
         if (batchRequest.Text == "SELECT payload")
         {
             response[0].Clear();
-            response[0].Add(new ValueToken(_type, _payload, _onPrefixWritten));
+            response[0].Add(new ValueToken(_type, _payload, _onPrefixWritten, _onMiddleWritten));
         }
         return response;
     }
@@ -49,12 +51,14 @@ internal sealed class ValueMaterializationServer : QueryEngine
         private readonly byte _type;
         private readonly byte[]? _payload;
         private readonly Action? _onPrefixWritten;
+        private readonly Action? _onMiddleWritten;
 
-        internal ValueToken(byte type, byte[]? payload, Action? onPrefixWritten)
+        internal ValueToken(byte type, byte[]? payload, Action? onPrefixWritten, Action? onMiddleWritten)
         {
             _type = type;
             _payload = payload;
             _onPrefixWritten = onPrefixWritten;
+            _onMiddleWritten = onMiddleWritten;
         }
 
         public override bool Inflate(Stream source) => throw new NotSupportedException();
@@ -92,7 +96,10 @@ internal sealed class ValueMaterializationServer : QueryEngine
                 int prefixLength = Math.Min(4096, _payload.Length);
                 writer.Write(_payload, 0, prefixLength);
                 _onPrefixWritten?.Invoke();
-                writer.Write(_payload, prefixLength, _payload.Length - prefixLength);
+                int middleLength = Math.Min(4096, _payload.Length - prefixLength);
+                writer.Write(_payload, prefixLength, middleLength);
+                _onMiddleWritten?.Invoke();
+                writer.Write(_payload, prefixLength + middleLength, _payload.Length - prefixLength - middleLength);
             }
             writer.Write(42);
             writer.Write((byte)0xFD); // DONE

@@ -111,6 +111,9 @@ packet-boundary, and large multipacket values, including asynchronous continuati
 streaming, and cleanup after a pre-cancelled read. `TdsParserStateObjectTests` checks that truncated
 non-PLP values do not allocate their full declared length before failing. Buffer growth follows
 received payload; packet boundaries are not value-size limits. These tests need no SQL Server.
+The fragmented async cases disable both compatibility switches in a restoring scope and gate a
+later packet after replay begins, exercising retained-buffer continuation while checking the full
+value and following sentinel. The ordinary async theory retains default-mode coverage.
 
 ## CI Platform Coverage
 

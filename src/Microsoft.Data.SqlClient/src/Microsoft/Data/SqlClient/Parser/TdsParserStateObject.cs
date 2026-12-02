@@ -1734,7 +1734,7 @@ namespace Microsoft.Data.SqlClient.Parser
                     {
                         if (result == TdsOperationStatus.NeedMoreData && canContinue)
                         {
-                            SetSnapshotStorage(buf);
+                            SetSnapshotStorage(buf, length);
                         }
                         value = null;
                         return result;
@@ -4447,10 +4447,10 @@ namespace Microsoft.Data.SqlClient.Parser
             return (canContinue, isStarting, isContinuing);
         }
 
-        internal int GetSnapshotStorageLength<T>()
+        internal int GetSnapshotStorageLength()
         {
             Debug.Assert(_snapshot != null && _snapshot.ContinueEnabled, "should not access snapshot accessor functions without first checking that the snapshot is available");
-            return (_snapshot?._storage as IList<T>)?.Count ?? 0;
+            return _snapshot?._storageLength ?? 0;
         }
 
         internal object TryTakeSnapshotStorage()
@@ -4461,16 +4461,18 @@ namespace Microsoft.Data.SqlClient.Parser
             {
                 buffer = _snapshot._storage;
                 _snapshot._storage = null;
+                _snapshot._storageLength = 0;
             }
             return buffer;
         }
 
-        internal void SetSnapshotStorage(object buffer)
+        internal void SetSnapshotStorage(object buffer, int length = 0)
         {
             Debug.Assert(_snapshot != null, "should not access snapshot accessor functions without first checking that the snapshot is available");
             if (_snapshot != null)
             {
                 _snapshot._storage = buffer;
+                _snapshot._storageLength = length;
             }
         }
 
@@ -5006,6 +5008,7 @@ namespace Microsoft.Data.SqlClient.Parser
             private StateObjectData _continueStateData;
 
             internal object _storage;
+            internal int _storageLength;
             internal bool _continueRequested;
 
             private PacketData _lastPacket;
@@ -5364,6 +5367,7 @@ namespace Microsoft.Data.SqlClient.Parser
             private void ClearState()
             {
                 _storage = null;
+                _storageLength = 0;
                 _continueRequested = false;
                 _replayStateData.Clear(_stateObj);
                 _continueStateData?.Clear(_stateObj, trackStack: false);

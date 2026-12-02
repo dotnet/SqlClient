@@ -6345,7 +6345,7 @@ namespace Microsoft.Data.SqlClient.Parser
             {
                 if (stateObj.IsSnapshotContinuing())
                 {
-                    length = (ulong)stateObj.GetSnapshotStorageLength<byte>();
+                    length = (ulong)stateObj.GetSnapshotStorageLength();
                     isNull = length == 0;
                     return TdsOperationStatus.Done;
                 }
@@ -9005,7 +9005,7 @@ namespace Microsoft.Data.SqlClient.Parser
                     {
                         if (stateObj.IsSnapshotContinuing())
                         {
-                            tokenLength = stateObj.GetSnapshotStorageLength<byte>();
+                            tokenLength = stateObj.GetSnapshotStorageLength();
                             Debug.Assert(tokenLength != 0, "stored buffer length on continue must contain the length of the data required for the token");
                         }
                         else
