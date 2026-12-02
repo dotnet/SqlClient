@@ -1680,6 +1680,11 @@ namespace Microsoft.Data.SqlClient.Parser
         {
             Debug.Assert(_syncOverAsync || !_asyncReadWithoutSnapshot, "This method is not safe to call when doing sync over async");
 
+            if (!isPlp && length < 0)
+            {
+                throw SQL.ParsingErrorLength(ParsingErrorState.CorruptedTdsStream, length);
+            }
+
             byte[] buf = null;
             RequestContinue(true);
             (bool canContinue, bool _, bool isContinuing) = GetSnapshotStatuses();

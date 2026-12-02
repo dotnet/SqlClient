@@ -8924,6 +8924,10 @@ namespace Microsoft.Data.SqlClient.Parser
                     length = 0;
                     return result;
                 }
+                if (intLength < 0)
+                {
+                    throw SQL.ParsingErrorLength(ParsingErrorState.CorruptedTdsStream, intLength);
+                }
                 length = (ulong)intLength;
                 return TdsOperationStatus.Done;
             }

@@ -20,14 +20,16 @@ internal sealed class ValueMaterializationServer : QueryEngine
     private readonly byte[]? _payload;
     private readonly Action? _onPrefixWritten;
     private readonly Action? _onMiddleWritten;
+    private readonly int? _declaredLength;
 
-    internal ValueMaterializationServer(TdsServerArguments arguments, byte type, byte[]? payload, Action? onPrefixWritten = null, Action? onMiddleWritten = null)
+    internal ValueMaterializationServer(TdsServerArguments arguments, byte type, byte[]? payload, Action? onPrefixWritten = null, Action? onMiddleWritten = null, int? declaredLength = null)
         : base(arguments)
     {
         _type = type;
         _payload = payload;
         _onPrefixWritten = onPrefixWritten;
         _onMiddleWritten = onMiddleWritten;
+        _declaredLength = declaredLength;
     }
 
     /// <summary>Replaces SELECT payload with a LOB and an integer sentinel to check value boundaries.</summary>
@@ -40,7 +42,7 @@ internal sealed class ValueMaterializationServer : QueryEngine
         if (batchRequest.Text == "SELECT payload")
         {
             response[0].Clear();
-            response[0].Add(new ValueToken(_type, _payload, _onPrefixWritten, _onMiddleWritten));
+            response[0].Add(new ValueToken(_type, _payload, _onPrefixWritten, _onMiddleWritten, _declaredLength));
         }
         return response;
     }
@@ -52,13 +54,15 @@ internal sealed class ValueMaterializationServer : QueryEngine
         private readonly byte[]? _payload;
         private readonly Action? _onPrefixWritten;
         private readonly Action? _onMiddleWritten;
+        private readonly int? _declaredLength;
 
-        internal ValueToken(byte type, byte[]? payload, Action? onPrefixWritten, Action? onMiddleWritten)
+        internal ValueToken(byte type, byte[]? payload, Action? onPrefixWritten, Action? onMiddleWritten, int? declaredLength)
         {
             _type = type;
             _payload = payload;
             _onPrefixWritten = onPrefixWritten;
             _onMiddleWritten = onMiddleWritten;
+            _declaredLength = declaredLength;
         }
 
         public override bool Inflate(Stream source) => throw new NotSupportedException();
@@ -92,7 +96,7 @@ internal sealed class ValueMaterializationServer : QueryEngine
             {
                 writer.Write((byte)0);
                 writer.Write(0L); // Timestamp
-                writer.Write(_payload.Length);
+                writer.Write(_declaredLength ?? _payload.Length);
                 int prefixLength = Math.Min(4096, _payload.Length);
                 writer.Write(_payload, 0, prefixLength);
                 _onPrefixWritten?.Invoke();

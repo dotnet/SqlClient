@@ -43,6 +43,23 @@ public class TdsParserStateObjectTests
         Assert.True(allocated < 1024 * 1024, $"Truncated value allocated {allocated} bytes.");
     }
 
+    /// <summary>A negative non-PLP length is malformed TDS data and cannot represent an empty value.</summary>
+    [Fact]
+    public void TryReadByteArrayWithContinue_NegativeLength_ThrowsParsingError()
+    {
+        // Arrange
+        TdsParserStateObject state = new TdsParser(false, false)._physicalStateObj;
+
+        // Act
+        Exception? error = Record.Exception(() => state.TryReadByteArrayWithContinue(-1, false, out _));
+        state.Dispose();
+
+        // Assert
+        InvalidOperationException exception = Assert.IsType<InvalidOperationException>(error);
+        Assert.Contains("Error state: 18", exception.Message);
+        Assert.Contains("Length: -1", exception.Message);
+    }
+
     /// <summary>Encoded legacy text must use the same bounded buffering as binary values.</summary>
     [Fact]
     public void TryReadStringWithEncoding_TruncatedValue_DoesNotAllocateDeclaredLength()

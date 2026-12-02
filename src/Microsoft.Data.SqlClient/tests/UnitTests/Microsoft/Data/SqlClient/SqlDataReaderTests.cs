@@ -91,6 +91,57 @@ public class SqlDataReaderTests
         Assert.Equal(1, await command.ExecuteScalarAsync());
     }
 
+    /// <summary>A malformed negative image length is rejected instead of exposing an empty value.</summary>
+    [Fact]
+    public void Read_NegativeLegacyLobLength_ThrowsParsingError()
+    {
+        // Arrange
+        using LocalAppContextSwitchesHelper switches = new()
+        {
+            UseCompatibilityProcessSni = false,
+            UseCompatibilityAsyncBehaviour = false
+        };
+        using TdsServer server = CreateServer(TdsEnums.SQLIMAGE, Array.Empty<byte>(), declaredLength: -1);
+        server.Start();
+        using SqlConnection connection = CreateConnection(server);
+        connection.Open();
+        using SqlCommand command = new("SELECT payload", connection);
+        using SqlDataReader reader = command.ExecuteReader();
+
+        // Act
+        Assert.True(reader.Read());
+        InvalidOperationException exception = Assert.Throws<InvalidOperationException>(() => reader.GetValue(0));
+
+        // Assert
+        Assert.Contains("Error state: 18", exception.Message);
+        Assert.Contains("Length: -1", exception.Message);
+    }
+
+    /// <summary>An asynchronous malformed image length is rejected by the same parser guard.</summary>
+    [Fact]
+    public async Task ReadAsync_NegativeLegacyLobLength_ThrowsParsingError()
+    {
+        // Arrange
+        using LocalAppContextSwitchesHelper switches = new()
+        {
+            UseCompatibilityProcessSni = false,
+            UseCompatibilityAsyncBehaviour = false
+        };
+        using TdsServer server = CreateServer(TdsEnums.SQLIMAGE, Array.Empty<byte>(), declaredLength: -1);
+        server.Start();
+        using SqlConnection connection = CreateConnection(server);
+        await connection.OpenAsync();
+        using SqlCommand command = new("SELECT payload", connection);
+        using SqlDataReader reader = await command.ExecuteReaderAsync();
+
+        // Act
+        InvalidOperationException exception = await Assert.ThrowsAsync<InvalidOperationException>(() => reader.ReadAsync());
+
+        // Assert
+        Assert.Contains("Error state: 18", exception.Message);
+        Assert.Contains("Length: -1", exception.Message);
+    }
+
     /// <summary>A pending asynchronous value read resumes from a retained, partially filled buffer.</summary>
     [Theory]
     [InlineData(TdsEnums.SQLIMAGE)]
@@ -270,10 +321,10 @@ public class SqlDataReaderTests
     /// <param name="onPrefixWritten">Optional gate after a payload prefix has reached the transport.</param>
     /// <param name="onMiddleWritten">Optional gate after a second payload packet has reached the transport.</param>
     /// <returns>The configured server.</returns>
-    private static TdsServer CreateServer(byte type, byte[]? payload, Action? onPrefixWritten = null, Action? onMiddleWritten = null)
+    private static TdsServer CreateServer(byte type, byte[]? payload, Action? onPrefixWritten = null, Action? onMiddleWritten = null, int? declaredLength = null)
     {
         TdsServerArguments arguments = new() { PacketSize = 4096 };
-        return new TdsServer(new ValueMaterializationServer(arguments, type, payload, onPrefixWritten, onMiddleWritten), arguments);
+        return new TdsServer(new ValueMaterializationServer(arguments, type, payload, onPrefixWritten, onMiddleWritten, declaredLength), arguments);
     }
 
     /// <summary>Uses an isolated, unpooled loopback session and bounded network timeouts.</summary>

@@ -114,6 +114,8 @@ received payload; packet boundaries are not value-size limits. These tests need 
 The fragmented async cases disable both compatibility switches in a restoring scope and gate a
 later packet after replay begins, exercising retained-buffer continuation while checking the full
 value and following sentinel. The ordinary async theory retains default-mode coverage.
+Malformed negative legacy value lengths are rejected as corrupted TDS data in both synchronous
+and asynchronous reader paths, while zero-length values remain valid.
 
 ## CI Platform Coverage
 
