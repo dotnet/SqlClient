@@ -69,12 +69,34 @@ Keep retry/error/partner assertions explicit; transport attempt counts are not p
 
 The simulator runs blocking handlers on dedicated workers. Fault budgets are reserved before
 response processing, and disposal must finish owned workers and report unexpected handler failures.
+The scheduler-sensitive `SsrpClientTests` share the nonparallel `SimulatedServerTestCollection`.
+Their UDP response assertions must not compete with unrelated blocking collections for thread-pool
+completion workers during the transport's one-second receive timeout. This isolation does not change
+the exclusive scheduler used by the regression or increase production timeouts.
 Transport initialization and socket closure share a lock so shutdown cannot invalidate a
 `TcpClient` while its worker acquires the stream or initializes the parser. The worker-drain
 wait stays outside that lock, allowing a stopped worker to finish its cleanup.
 Negative TLS scenarios can set `TdsServerArguments.ExpectTlsHandshakeFailure` to explicitly expect
 authentication failure during TLS negotiation. Missing certificates/private keys and exceptions from
-protocol handlers still fail disposal; the default remains strict. Assert the expected client failure
+protocol handlers still fail disposal; the default remains strict. I/O exceptions are tolerated only
+when identified at the physical transport boundary, not merely by their exception type. Handler and
+log-writer I/O failures (including failures while logging another error) are reported during disposal.
+Connection-close logging failures are recorded even after the session leaves the active collection.
+Derived simulators can call `AbortConnection(session)` from a pre-login handler and return an empty
+response to reset only that physical socket. This does not join the worker or stop the listener;
+normal session cleanup still runs, and unexpected handler failures after the abort remain errors.
+Retry regressions intentionally abort the first pre-login session and gate the second distinct
+`SessionID` before replying; assert the phase-specific pre-login/login counts and pending open
+before releasing the gate. Use an explicit configurable network-error retry policy and assert
+its retry event; `ConnectRetryCount` does not retry a pre-login reset. Keep `Open` and
+`OpenAsync` coverage in separate theories, with each varying only `MultiSubnetFailover`.
+Pool-wait regressions
+explicitly select the legacy wait-budget policy, hold the occupied slot beyond that budget,
+and verify actual pool-wait admission before release; elapsed time or transport counts alone are
+not evidence of successful pool waiting.
+Pool-wait test teardown shuts down the pool, boundedly drains and observes both callers,
+and returns late successful checkouts before clearing the pool or disposing caller owners.
+Assert the expected client failure
 as well, and keep success controls so simulator setup errors cannot masquerade as certificate rejection.
 `ServerLifecycleTests` covers these contracts. Validate changes on both supported frameworks and
 on native and managed SNI, including broader simulator consumers before removing a flaky trait.
@@ -247,7 +269,7 @@ big-endian runtime (for example, s390x). Passing on x64 verifies only the little
 
 | Category      | Why it is excluded by default                                                       |
 |---------------|-------------------------------------------------------------------------------------|
-| `failing`     | Known failing tests.                                                                |
+| `failing`     | Known failing tests or tests excluded on the current platform by `PlatformSpecific`. |
 | `flaky`       | Intermittently failing tests.                                                       |
 | `interactive` | Tests that require user interaction or external setup not suitable for normal runs. |
 
@@ -255,21 +277,50 @@ Unsigned runs also exclude `category=signed`, unless `TestFilters=none` is speci
 `TestFilters` expression replaces the default `failing`, `flaky`, and `interactive` exclusions, so include
 any you still want to exclude. Trait keys must match the source: use lowercase `category` and uppercase `Set`.
 
-Examples:
+### PlatformSpecific does not automatically skip tests
+
+The `Microsoft.DotNet.XUnitExtensions` version used here implements
+`[PlatformSpecific]` through traits. For example,
+`[PlatformSpecific(TestPlatforms.Windows)]` adds `category=failing` during discovery
+on Linux/macOS, rather than marking the test skipped. On Windows it adds no
+`failing` trait of its own. The attribute relies on the runner filtering out
+`category=failing`; without that filter, the test can execute on an unsupported
+platform.
+
+This is particularly important for quarantined tests. A Windows-only test marked
+`[Trait("category", "flaky")]` has both category values, `flaky` and `failing`,
+on Linux/macOS. `category=flaky` selects it despite the platform restriction.
+Use `category=flaky&category!=failing` to run eligible quarantined tests while
+preserving platform exclusions. Otherwise, an unsupported operation can fail
+with `PlatformNotSupportedException` and look like a driver regression.
+
+Regular runs use `category!=failing&category!=flaky&category!=interactive`.
+Custom filters replace these exclusions, so retain `category!=failing` even when
+selecting a single test by name, unless deliberately investigating an excluded
+test on an appropriate platform. `TestFilters=none` removes the trait-based
+platform guard too. Test-set restrictions do not restore it.
+
+This mechanism differs from `ConditionalFact` conditions that actually skip tests.
+Filtered-out tests are not executed or reported as skipped, and a generated
+`failing` trait does not by itself indicate a product defect.
+
+### Filter examples
 
 Run a single test by fully-qualified name:
 
 ```bash
-dotnet build -t:TestSqlClientUnit -p:TestFramework=net10.0 -p:TestFilters=FullyQualifiedName=Namespace.ClassName.MethodName
+dotnet build -t:TestSqlClientUnit -p:TestFramework=net10.0 \
+  '-p:TestFilters=category!=failing&FullyQualifiedName=Namespace.ClassName.MethodName'
 ```
 
 Run only flaky tests while investigating quarantine failures:
 
 ```bash
-dotnet build -t:TestSqlClientManual -p:TestFramework=net10.0 -p:TestFilters=category=flaky
+dotnet build -t:TestSqlClientManual -p:TestFramework=net10.0 \
+  '-p:TestFilters=category=flaky&category!=failing'
 ```
 
-Disable the default filter:
+Disable the default filter, including trait-based platform exclusions, for deliberate investigation:
 
 ```bash
 dotnet build -t:TestSqlClientFunctional -p:TestFramework=net10.0 -p:TestFilters=none
@@ -417,6 +468,11 @@ Microsoft Entra authentication through Azure Arc.
 | `AliasName`                      | Optional SQL Server alias used by alias-related tests.                                      | Feature-specific tests only.                                                           |
 
 ## Manual Test Sets
+
+Async command tests may have reader continuations running concurrently. Serialize writes to
+shared execution traces without holding the trace lock across database operations or awaits.
+`DDAsyncTest.RecordProcess_ConcurrentReaders_SerializesWrites` gates a collection insertion to
+verify this ownership rule without requiring SQL Server.
 
 Manual tests are grouped using `[Trait("Set", "...")]` attributes so large runs can be partitioned.
 All sets are compiled; `build.proj` converts `TestSet` into a runtime filter and combines it with `TestFilters`.
