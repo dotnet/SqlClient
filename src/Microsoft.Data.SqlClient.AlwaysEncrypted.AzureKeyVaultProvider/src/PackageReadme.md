@@ -66,6 +66,27 @@ SqlConnection.RegisterColumnEncryptionKeyStoreProviders(
     });
 ```
 
+### Configure trusted key endpoints
+
+The default provider requires HTTPS for Azure Key Vault and Managed HSM domains. It accepts the
+domain itself and its DNS subdomains, not other hosts whose names merely end in the same characters.
+DNS matching ignores case and one terminal dot, and treats Unicode and punycode names equivalently.
+
+The constructors that take endpoint strings **replace** the default allowlist. Supply a bare domain
+such as `keys.example.com` for that domain and all its subdomains, `.keys.example.com` for subdomains
+only, or an IP address for that address alone. Choose the narrowest domain you control. These are
+host rules, not exact origins: they do not pin a port or require HTTPS for non-Azure hosts. Use HTTPS
+for private vaults as well. A custom entry cannot waive the HTTPS requirement for Azure domains.
+
+When migrating, replace wildcards, URLs, host:port strings, and entries with surrounding spaces
+with the intended host rule. Such entries grant no trust; SqlClient tracing identifies their array
+indices. If you need to restrict the scheme or port of a private endpoint, enforce that separately
+rather than stripping it from a URL and assuming the same restriction still applies.
+
+The constructor snapshots its input. Editing that array or the public `TrustedEndPoints` field does
+not update a running provider. To change the list, construct a new provider and use it in the
+appropriate registration scope. See the [custom endpoint example](https://github.com/dotnet/SqlClient/blob/main/doc/samples/AzureKeyVaultProvider_TrustedEndpoints.cs).
+
 ### Use with a Connection
 
 Enable Always Encrypted in your connection string:
