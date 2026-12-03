@@ -141,10 +141,14 @@ public override void Open()
 | `<seealso>` | Related members |
 
 ### Implementation and Internal Members
+These rules cover members that are not public API. Public members of public types, including
+overrides and interface implementations, are documented in the XML files under `doc/snippets/`
+and referenced with `<include>`; do not add inline docs or `<inheritdoc/>` to them.
+
 - Give every new member an XML doc block, including `internal` and `private` members, P/Invoke
   declarations (arguments and return values), and each enum value. Do this even when neighboring
   existing members are undocumented.
-- Use `<inheritdoc/>` on overrides and interface implementations instead of copying text.
+- Use `<inheritdoc/>` on these overrides and interface implementations instead of copying text.
 - Add `<param>` docs whenever a value's meaning is not obvious, especially when an earlier step
   has changed it (for example a setting after server negotiation).
 - State limits with value and unit (for example "64 KiB (65,536 bytes)"), why the limit exists,

@@ -88,10 +88,12 @@ The general rule we follow is "_use Visual Studio defaults_".
    alphabetically within each of those groups. Constructor parameters may keep a logical order.
 1. Put each top-level type in its own file, named for the type. Do not add unrelated nested types
    to a helper class to avoid creating a file.
-1. Enable nullable context for all new code: `#nullable enable` at the top of new files, and
-   `#nullable enable`/`#nullable restore` around new members added to existing files, whether or
-   not they use `?` today. Annotate members that may be null with `?` and do not use `!` to
-   silence warnings. (Reference assemblies under `ref/` do not use nullable annotations; see
+1. Enable nullable context for all new code, whether or not it uses `?` today. New files start
+   with `#nullable enable`. In an existing file where the surrounding code has nullable disabled,
+   put `#nullable enable` before the new members and return to the prior context afterwards
+   with an explicit `#nullable disable` (`#nullable restore` restores the project default, not
+   the file's previous state). Add no directives where nullable is already enabled. Annotate
+   members that may be null with `?` and do not use `!` to silence warnings. (Reference assemblies under `ref/` do not use nullable annotations; see
    `.github/instructions/api-design.instructions.md`.)
 1. Use the narrowest visibility possible. Members of `internal` or `private` types are not
    `public` unless they implement an interface, override a public virtual member, or must be
