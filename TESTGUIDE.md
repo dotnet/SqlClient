@@ -108,9 +108,10 @@ the negative cases; explicit certificate pinning and `TrustServerCertificate` pr
 
 `SqlDataReaderTests` covers legacy `image`, `text`, and `ntext` materialization with null, empty,
 packet-boundary, and large multipacket values, including asynchronous continuation, sequential
-streaming, and cleanup after a pre-cancelled read. `TdsParserStateObjectTests` checks that truncated
-non-PLP values do not allocate their full declared length before failing. Buffer growth follows
-received payload; packet boundaries are not value-size limits. These tests need no SQL Server.
+streaming, and cleanup after a pre-cancelled read. `TdsParserStateObjectTests` checks that valid
+non-PLP values use an exact-size materialization buffer and that malformed negative lengths are
+rejected before allocation. Packet boundaries are not value-size limits. These tests need no
+SQL Server.
 The fragmented async cases disable both compatibility switches in a restoring scope and gate a
 later packet after replay begins, exercising retained-buffer continuation while checking the full
 value and following sentinel. The ordinary async theory retains default-mode coverage.

@@ -6345,7 +6345,7 @@ namespace Microsoft.Data.SqlClient.Parser
             {
                 if (stateObj.IsSnapshotContinuing())
                 {
-                    length = (ulong)stateObj.GetSnapshotStorageLength();
+                    length = (ulong)stateObj.GetSnapshotStorageLength<byte>();
                     isNull = length == 0;
                     return TdsOperationStatus.Done;
                 }
@@ -8926,6 +8926,9 @@ namespace Microsoft.Data.SqlClient.Parser
                 }
                 if (intLength < 0)
                 {
+                    // Length is encoded as an unsigned 32-bit value but consumed through signed
+                    // allocation APIs. Reject the upper half here so the maximum accepted value
+                    // remains int.MaxValue rather than wrapping into a small or negative length.
                     throw SQL.ParsingErrorLength(ParsingErrorState.CorruptedTdsStream, intLength);
                 }
                 length = (ulong)intLength;
@@ -9009,7 +9012,7 @@ namespace Microsoft.Data.SqlClient.Parser
                     {
                         if (stateObj.IsSnapshotContinuing())
                         {
-                            tokenLength = stateObj.GetSnapshotStorageLength();
+                            tokenLength = stateObj.GetSnapshotStorageLength<byte>();
                             Debug.Assert(tokenLength != 0, "stored buffer length on continue must contain the length of the data required for the token");
                         }
                         else

@@ -1708,11 +1708,9 @@ namespace Microsoft.Data.SqlClient.Parser
                 int startOffset = 0;
                 if (canContinue)
                 {
-                    // During continuation, the stored buffer contains only payload received before
-                    // the pend. Its capacity is not the declared TDS value length.
                     buf = TryTakeSnapshotStorage() as byte[];
                     Debug.Assert(buf != null || !isContinuing, "if continuing stored buffer must be present to contain previous data to continue from");
-                    Debug.Assert(buf == null || buf.Length <= length, "stored buffer cannot exceed the value length");
+                    Debug.Assert(buf == null || buf.Length == length, "stored buffer length must be null or must have been created with the correct length");
 
                     if (buf != null)
                     {
@@ -1720,36 +1718,27 @@ namespace Microsoft.Data.SqlClient.Parser
                     }
                 }
 
-                buf ??= Array.Empty<byte>();
-                while (startOffset < length)
+                // Keep the established single-allocation/copy behavior for valid non-PLP values.
+                // The signed length check above caps the wire's unsigned 32-bit length at int.MaxValue
+                // and avoids repeated allocations and copies on this performance-sensitive path.
+                if (buf == null || buf.Length < length)
                 {
-                    // Do not size from the declared length: a truncated response must fail without
-                    // allocating the potentially much larger value. Grow only for payload already
-                    // available, geometrically to keep multipacket copying bounded.
-                    TdsOperationStatus result = TryPrepareBuffer();
-                    if (result == TdsOperationStatus.Done)
-                    {
-                        int bytesToRead = Math.Min(length - startOffset, Math.Min(_inBytesPacket, _inBytesRead - _inBytesUsed));
-                        int required = startOffset + bytesToRead;
-                        if (buf.Length < required)
-                        {
-                            int capacity = (int)Math.Min(length, Math.Max(required, (long)buf.Length * 2));
-                            Array.Resize(ref buf, capacity);
-                        }
+                    buf = new byte[length];
+                }
 
-                        result = TryReadByteArray(buf.AsSpan(startOffset), bytesToRead, out int bytesRead, 0, canContinue);
-                        startOffset += bytesRead;
-                    }
+                TdsOperationStatus result = TryReadByteArray(buf, length, out _, startOffset, canContinue);
 
-                    if (result != TdsOperationStatus.Done)
+                if (result != TdsOperationStatus.Done)
+                {
+                    if (result == TdsOperationStatus.NeedMoreData)
                     {
-                        if (result == TdsOperationStatus.NeedMoreData && canContinue)
+                        if (canContinue)
                         {
-                            SetSnapshotStorage(buf, length);
+                            SetSnapshotStorage(buf);
                         }
-                        value = null;
-                        return result;
                     }
+                    value = null;
+                    return result;
                 }
 
                 AssertValidState();
@@ -2104,9 +2093,7 @@ namespace Microsoft.Data.SqlClient.Parser
             byte[] buf;
             int offset = 0;
 
-            // A continuation must retain the replayed partial-value state even when the current
-            // packet happens to contain enough bytes for the remaining request.
-            if (IsSnapshotContinuing() || (cBytes > _inBytesRead - _inBytesUsed) || (_inBytesPacket < cBytes))
+            if (((_inBytesUsed + cBytes) > _inBytesRead) || (_inBytesPacket < cBytes))
             {
                 TdsOperationStatus result = TryReadByteArrayWithContinue(cBytes, isPlp: false, out buf);
                 if (result != TdsOperationStatus.Done)
@@ -2163,7 +2150,7 @@ namespace Microsoft.Data.SqlClient.Parser
             byte[] buf = null;
             int offset = 0;
             RequestContinue(true);
-            (bool canContinue, _, _) = GetSnapshotStatuses();
+            (bool canContinue, bool isStarting, bool isContinuing) = GetSnapshotStatuses();
 
             if (isPlp)
             {
@@ -2179,13 +2166,37 @@ namespace Microsoft.Data.SqlClient.Parser
             }
             else
             {
-                // Route continuations through the shared path so encoded values resume from the
-                // retained partial buffer instead of decoding only the current packet.
-                if (IsSnapshotContinuing() || (length > _inBytesRead - _inBytesUsed) || (_inBytesPacket < length))
+                if (((_inBytesUsed + length) > _inBytesRead) || (_inBytesPacket < length))
                 {
-                    TdsOperationStatus result = TryReadByteArrayWithContinue(length, isPlp: false, out buf);
+                    int startOffset = 0;
+                    if (canContinue)
+                    {
+                        buf = TryTakeSnapshotStorage() as byte[];
+                        Debug.Assert(buf != null || !isContinuing, "if continuing stored buffer must be present to contain previous data to continue from");
+                        Debug.Assert(buf == null || buf.Length == length, "stored buffer length must be null or must have been created with the correct length");
+
+                        if (buf != null)
+                        {
+                            startOffset = GetSnapshotTotalSize();
+                        }
+                    }
+
+                    if (buf == null || buf.Length < length)
+                    {
+                        buf = new byte[length];
+                    }
+
+                    TdsOperationStatus result = TryReadByteArray(buf, length, out _, startOffset, canContinue);
+
                     if (result != TdsOperationStatus.Done)
                     {
+                        if (result == TdsOperationStatus.NeedMoreData)
+                        {
+                            if (canContinue)
+                            {
+                                SetSnapshotStorage(buf);
+                            }
+                        }
                         value = null;
                         return result;
                     }
@@ -4462,10 +4473,10 @@ namespace Microsoft.Data.SqlClient.Parser
             return (canContinue, isStarting, isContinuing);
         }
 
-        internal int GetSnapshotStorageLength()
+        internal int GetSnapshotStorageLength<T>()
         {
             Debug.Assert(_snapshot != null && _snapshot.ContinueEnabled, "should not access snapshot accessor functions without first checking that the snapshot is available");
-            return _snapshot?._storageLength ?? 0;
+            return (_snapshot?._storage as IList<T>)?.Count ?? 0;
         }
 
         internal object TryTakeSnapshotStorage()
@@ -4476,20 +4487,16 @@ namespace Microsoft.Data.SqlClient.Parser
             {
                 buffer = _snapshot._storage;
                 _snapshot._storage = null;
-                // The length belongs to the storage being taken and must not describe
-                // whichever value is stored by a later continuation.
-                _snapshot._storageLength = 0;
             }
             return buffer;
         }
 
-        internal void SetSnapshotStorage(object buffer, int length = 0)
+        internal void SetSnapshotStorage(object buffer)
         {
             Debug.Assert(_snapshot != null, "should not access snapshot accessor functions without first checking that the snapshot is available");
             if (_snapshot != null)
             {
                 _snapshot._storage = buffer;
-                _snapshot._storageLength = length;
             }
         }
 
@@ -5025,9 +5032,6 @@ namespace Microsoft.Data.SqlClient.Parser
             private StateObjectData _continueStateData;
 
             internal object _storage;
-            // Buffer capacity is only the allocated portion of an incrementally received value.
-            // Preserve the declared length separately for parser continuation lookups.
-            internal int _storageLength;
             internal bool _continueRequested;
 
             private PacketData _lastPacket;
@@ -5386,7 +5390,6 @@ namespace Microsoft.Data.SqlClient.Parser
             private void ClearState()
             {
                 _storage = null;
-                _storageLength = 0;
                 _continueRequested = false;
                 _replayStateData.Clear(_stateObj);
                 _continueStateData?.Clear(_stateObj, trackStack: false);
