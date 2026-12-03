@@ -29,8 +29,10 @@ namespace Microsoft.Data.SqlClient.Parser
 
         private readonly Dictionary<IntPtr, SNIPacket> _pendingWritePackets = new Dictionary<IntPtr, SNIPacket>(); // Stores write packets that have been sent to SNI, but have not yet finished writing (i.e. we are waiting for SNI's callback)
 
+#nullable enable
         // Reads the TLS handshake details native SNI recorded for _sessionHandle.
         private readonly SniNativeCertificateCapture _certificateCapture = new SniNativeCertificateCapture();
+#nullable restore
 
         internal TdsParserStateObjectNative(TdsParser parser, TdsParserStateObject physicalConnection, bool async)
             : base(parser, physicalConnection, async)

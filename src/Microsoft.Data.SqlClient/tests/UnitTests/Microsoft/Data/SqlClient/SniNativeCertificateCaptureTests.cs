@@ -107,8 +107,8 @@ namespace Microsoft.Data.SqlClient.UnitTests
         #region Availability
 
         /// <summary>Provides every combination of the eight availability flags.</summary>
-        public static IEnumerable<object[]> AvailabilityCombinations() =>
-            Enumerable.Range(0, 0x100).Select(i => new object[] { (uint)i });
+        public static TheoryData<uint> AvailabilityCombinations =>
+            new(Enumerable.Range(0, 0x100).Select(i => (uint)i));
 
         /// <summary>Verifies only fields whose availability flag is set are reported.</summary>
         [Theory]
@@ -262,25 +262,26 @@ namespace Microsoft.Data.SqlClient.UnitTests
         }
 
         /// <summary>Provides every known chain status flag, all of them combined, and unknown bits.</summary>
-        public static IEnumerable<object[]> ChainStatusValues()
+        public static TheoryData<uint> ChainStatusValues
         {
-            foreach (X509ChainStatusFlags flag in Enum.GetValues(typeof(X509ChainStatusFlags)))
+            get
             {
-                yield return new object[] { (uint)flag };
+                TheoryData<uint> data = new();
+                uint all = 0;
+                foreach (X509ChainStatusFlags flag in Enum.GetValues(typeof(X509ChainStatusFlags)))
+                {
+                    data.Add((uint)flag);
+                    all |= (uint)flag;
+                }
+
+                data.Add(all);
+
+                // Unknown future CERT_TRUST bits are preserved, alone and combined with known ones.
+                data.Add(0x40000000u);
+                data.Add(0x80000000u | (uint)X509ChainStatusFlags.Revoked);
+                data.Add(all | 0xC0000000u);
+                return data;
             }
-
-            uint all = 0;
-            foreach (X509ChainStatusFlags flag in Enum.GetValues(typeof(X509ChainStatusFlags)))
-            {
-                all |= (uint)flag;
-            }
-
-            yield return new object[] { all };
-
-            // Unknown future CERT_TRUST bits are preserved, alone and combined with known ones.
-            yield return new object[] { 0x40000000u };
-            yield return new object[] { 0x80000000u | (uint)X509ChainStatusFlags.Revoked };
-            yield return new object[] { all | 0xC0000000u };
         }
 
         /// <summary>Verifies chain status bits, including unknown ones, are preserved.</summary>

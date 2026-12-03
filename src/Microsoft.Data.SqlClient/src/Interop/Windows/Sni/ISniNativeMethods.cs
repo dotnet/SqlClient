@@ -20,6 +20,7 @@ namespace Interop.Windows.Sni
 
         uint SniClose(IntPtr pConn);
 
+        #nullable enable
         /// <summary>
         /// Calls <c>SNIGetCertValidationInfoWrapper</c>: reads the certificate validation details
         /// native SNI recorded for the most recent client TLS handshake on a connection.
@@ -38,6 +39,7 @@ namespace Interop.Windows.Sni
         /// The loaded SNI library does not export the function.
         /// </exception>
         uint SniGetCertValidationInfo(SNIHandle pConn, ref SniCertValidationInfo pInfo);
+        #nullable restore
 
         uint SniGetMaxComposedSpnLength();
 
@@ -51,6 +53,7 @@ namespace Interop.Windows.Sni
 
         void SniGetLastError(out SniError pLastError);
 
+        #nullable enable
         /// <summary>
         /// Calls <c>SNIGetServerCertificateWrapper</c>: copies the DER encoding of the leaf
         /// certificate the server presented during the most recent client TLS handshake on a
@@ -71,7 +74,8 @@ namespace Interop.Windows.Sni
         /// <exception cref="EntryPointNotFoundException">
         /// The loaded SNI library does not export the function.
         /// </exception>
-        uint SniGetServerCertificate(SNIHandle pConn, byte[] pbCertificate, uint cbCertificate, out uint pcbCertificate);
+        uint SniGetServerCertificate(SNIHandle pConn, byte[]? pbCertificate, uint cbCertificate, out uint pcbCertificate);
+        #nullable restore
 
         uint SniGetPeerAddrStrWrapper(SNIHandle pConn, int bufferSize, StringBuilder addrBuffer, out uint addrLength);
 

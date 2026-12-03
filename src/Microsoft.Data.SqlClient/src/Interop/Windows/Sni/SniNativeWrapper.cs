@@ -23,11 +23,13 @@ namespace Microsoft.Data.SqlClient
     {
         #region Member Variables
 
+        #nullable enable
         /// <summary>
         /// Win32 <c>ERROR_PROC_NOT_FOUND</c>, returned instead of calling an export that the loaded
         /// SNI library does not provide.
         /// </summary>
         internal const uint ErrorProcNotFound = 127;
+        #nullable restore
 
         private const int SniIpv6AddrStringBufferLength = 48;
 
@@ -49,9 +51,10 @@ namespace Microsoft.Data.SqlClient
 
         private static int s_sniMaxComposedSpnLength = -1;
 
+        #nullable enable
         // The SNI library is loaded once per process, so a missing export stays missing. Each flag
         // is set the first time its P/Invoke throws EntryPointNotFoundException; later calls return
-        // ErrorProcNotFound directly instead of throwing and catching on every login.
+        // ErrorProcNotFound directly instead of throwing and catching on every call.
         private static volatile bool s_certValidationInfoExportMissing;
         private static volatile bool s_serverCertificateExportMissing;
 
@@ -68,6 +71,7 @@ namespace Microsoft.Data.SqlClient
         /// missing from the loaded SNI library.
         /// </summary>
         internal static bool IsServerCertificateExportMissing => s_serverCertificateExportMissing;
+        #nullable restore
 
         internal static int SniMaxComposedSpnLength
         {
@@ -114,12 +118,13 @@ namespace Microsoft.Data.SqlClient
         internal static uint SniClose(IntPtr pConn) =>
             s_nativeMethods.SniClose(pConn);
 
+        #nullable enable
         /// <summary>
         /// Queries native SNI for the certificate validation details of the most recent client TLS
         /// handshake on <paramref name="pConn"/>.
         /// </summary>
         /// <param name="pConn">The SNI connection handle.</param>
-        /// <param name="pInfo">Receives the details. Fields are valid only when their availability flag is set.</param>
+        /// <param name="pInfo">Receives the details. A field's value has been set and should be inspected only when its availability flag is set.</param>
         /// <returns>
         /// <c>ERROR_SUCCESS</c> (0) if <paramref name="pInfo"/> was filled, a Win32 error code from
         /// native SNI otherwise, or <see cref="ErrorProcNotFound"/> if the loaded SNI library does
@@ -146,6 +151,7 @@ namespace Microsoft.Data.SqlClient
                 return ErrorProcNotFound;
             }
         }
+        #nullable restore
 
         internal static uint SniGetConnectionId(SNIHandle pConn, ref Guid connId) =>
             s_nativeMethods.SniGetInfoWrapper(pConn, QueryType.SNI_QUERY_CONN_CONNID, out connId);

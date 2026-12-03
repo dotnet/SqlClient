@@ -4,6 +4,8 @@
 
 using System;
 
+#nullable enable
+
 namespace Interop.Windows.Sni
 {
     /// <summary>
@@ -20,7 +22,10 @@ namespace Interop.Windows.Sni
         /// <summary>A client TLS handshake was started on the connection.</summary>
         AttemptStarted = 0x1,
 
-        /// <summary><see cref="SniCertValidationInfo.dwProtocol"/> is valid.</summary>
+        /// <summary>
+        /// The <see cref="SniCertValidationInfo.dwProtocol"/> field's value has been set and should be
+        /// inspected.
+        /// </summary>
         Protocol = 0x2,
 
         /// <summary>
@@ -30,13 +35,14 @@ namespace Interop.Windows.Sni
         Certificate = 0x4,
 
         /// <summary>
-        /// <see cref="SniCertValidationInfo.dwValidationErrors"/> is valid: certificate validation was
-        /// evaluated.
+        /// The <see cref="SniCertValidationInfo.dwValidationErrors"/> field's value has been set and
+        /// should be inspected: certificate validation was evaluated.
         /// </summary>
         ValidationErrors = 0x8,
 
         /// <summary>
-        /// <see cref="SniCertValidationInfo.dwChainStatus"/> is valid: a chain status was obtained.
+        /// The <see cref="SniCertValidationInfo.dwChainStatus"/> field's value has been set and should
+        /// be inspected: a chain status was obtained.
         /// </summary>
         ChainStatus = 0x10,
 
@@ -49,7 +55,10 @@ namespace Interop.Windows.Sni
         /// </summary>
         ChainStatusLeafTimeOnly = 0x40,
 
-        /// <summary><see cref="SniCertValidationInfo.dwCipherSuite"/> is valid.</summary>
+        /// <summary>
+        /// The <see cref="SniCertValidationInfo.dwCipherSuite"/> field's value has been set and should
+        /// be inspected.
+        /// </summary>
         CipherSuite = 0x80,
     }
 }

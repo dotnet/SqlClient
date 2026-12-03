@@ -149,11 +149,13 @@ internal sealed class SniNativeCertificateCapture
                 ? new ReadOnlyMemory<byte>(buffer, 0, size)
                 : null;
 
-            // The accumulator stores its own copy, so the pooled buffer can be returned.
+            // The accumulator makes its own copy of the DER bytes, so no ownership of derBytes
+            // changes here.
             Apply(info, derBytes, accumulator);
         }
         finally
         {
+            // We never relinquish ownership of buffer, so we must always return it to the pool.
             ArrayPool<byte>.Shared.Return(buffer);
         }
     }
