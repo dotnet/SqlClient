@@ -280,6 +280,10 @@ different conventions.
     TCP or TLS listener.
 15. **Names reflect behavior:** Test names, summaries, and comments describe current behavior,
     not the history of how the design changed during review.
+16. **Fallback-only coverage:** When CI can only exercise a fallback path (for example the
+    referenced native package lacks a new export), say so in the test summary and the PR, and do
+    not count it as coverage of the new path. Rerun the tests against a build that has the
+    feature before the feature is considered complete.
 
 ### Test Documentation Requirements
 

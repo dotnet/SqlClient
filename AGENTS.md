@@ -106,7 +106,7 @@ manual and functional tests, even when nearby older tests use different conventi
    outcomes, and ensure the assertions would detect a regression. Check test results to confirm the
    intended tests actually ran; skipped tests and zero matches do not establish coverage.
 10. Also apply the guide's rules for per-property tests, positive assertions, enum coverage,
-    setting matrices, reuse of `TdsServer`, and behavior-based names.
+    setting matrices, reuse of `TdsServer`, behavior-based names, and fallback-only coverage.
 
 ### Bug Fix Workflow
 

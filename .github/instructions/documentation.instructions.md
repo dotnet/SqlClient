@@ -1,5 +1,5 @@
 ---
-applyTo: "doc/**,**/samples/**"
+applyTo: "doc/**,**/samples/**,src/**/*.cs"
 ---
 # Documentation and Samples Guide
 
@@ -141,7 +141,9 @@ public override void Open()
 | `<seealso>` | Related members |
 
 ### Implementation and Internal Members
-- Give every new member an XML doc block, including `internal` and `private` members.
+- Give every new member an XML doc block, including `internal` and `private` members, P/Invoke
+  declarations (arguments and return values), and each enum value. Do this even when neighboring
+  existing members are undocumented.
 - Use `<inheritdoc/>` on overrides and interface implementations instead of copying text.
 - Add `<param>` docs whenever a value's meaning is not obvious, especially when an earlier step
   has changed it (for example a setting after server negotiation).
@@ -149,6 +151,14 @@ public override void Open()
   and how the value was chosen.
 - When code or a test block is limited to one framework or OS, add a comment saying why (for
   example "BinaryFormatter exists only on .NET Framework").
+- Add "what and why" comments to multi-step method bodies, to members that exist for a non-obvious
+  reason (for example a flag that avoids a repeated throwing P/Invoke), and to parameters a
+  signature requires but the method ignores (name them `_` where the language allows).
+- Word flags and states precisely: "the field has been set and should be inspected", not "is
+  valid". Describe what the code guarantees, not assumptions about its callers (for example, do
+  not say "during login" in a general native wrapper).
+- Where pooled or rented buffers are copied, passed, or returned, comment who owns the buffer at
+  that point (for example "the accumulator copies the bytes, so ownership does not change here").
 
 ### Cross-References (`cref`)
 

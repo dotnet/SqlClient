@@ -37,14 +37,17 @@ The general rule we follow is "_use Visual Studio defaults_".
    public`).
 1. Namespace imports should be specified at the top of the file, *outside* of `namespace`
    declarations, and should be sorted alphabetically, with the exception of `System.*` namespaces,
-   which are to be placed on top of all others.
+   which are to be placed on top of all others. Conditional (`#if`) imports form a separate block
+   after the unconditional imports.
 1. Avoid more than one empty line at any time. For example, do not have two blank lines between
    members of a type.
 1. Avoid spurious free spaces. For example avoid `if (someVar == 0)...`, where the dots mark the
    spurious free spaces. Consider enabling "View White Space (Ctrl+R, Ctrl+W)" or "Edit -> Advanced
    -> View White Space" if using Visual Studio to aid detection.
 1. If a file happens to differ in style from these guidelines (e.g. private members are named
-   `m_member` rather than `_member`), the existing style in that file takes precedence.
+   `m_member` rather than `_member`), the existing style in that file takes precedence. Code added
+   to such a file still follows the structural rules below (member order, nullable context,
+   documentation) rather than copying older patterns around it.
 1. We only use `var` when it's obvious what the variable type is (e.g. `var stream = new
    FileStream(...)` not `var stream = OpenStandardInput()`).
 1. We use language keywords instead of BCL types (e.g. `int, string, float` instead of `Int32,
@@ -79,16 +82,20 @@ The general rule we follow is "_use Visual Studio defaults_".
 1. Prefer a `using` declaration (`using var x = ...;`) over a `using` block when nothing in the
    enclosing scope runs after the block.
 1. Use auto-properties instead of a backing field when the accessors contain no logic.
-1. Order members within a type as: fields, constructors, properties, then methods. Static members
-   precede instance members in each group. Sort properties and methods alphabetically within their
-   group. Constructor parameters may keep a logical order.
+1. Order members within a type as: fields (`const`, then `static readonly`, then others),
+   constructors, properties, methods, then nested types. Static members precede instance members,
+   and more visible members precede less visible ones (`public`, `protected`, `private`). Sort
+   alphabetically within each of those groups. Constructor parameters may keep a logical order.
 1. Put each top-level type in its own file, named for the type. Do not add unrelated nested types
    to a helper class to avoid creating a file.
-1. New implementation files use `#nullable enable`. Annotate members that may be null with `?` and
-   do not use `!` to silence warnings. (Reference assemblies under `ref/` do not use nullable
-   annotations; see `.github/instructions/api-design.instructions.md`.)
+1. Enable nullable context for all new code: `#nullable enable` at the top of new files, and
+   `#nullable enable`/`#nullable restore` around new members added to existing files, whether or
+   not they use `?` today. Annotate members that may be null with `?` and do not use `!` to
+   silence warnings. (Reference assemblies under `ref/` do not use nullable annotations; see
+   `.github/instructions/api-design.instructions.md`.)
 1. Use the narrowest visibility possible. Members of `internal` or `private` types are not
-   `public` unless they implement an interface or override a public virtual member.
+   `public` unless they implement an interface, override a public virtual member, or must be
+   public for reflection, serialization, or interop (for example a deserialization constructor).
 1. Name types and members for what they are now, not how a value was obtained or how the code
    evolved (for example `chain`, not `callbackChain`). Rename a type when its contents no longer
    match its name, and name related pairs consistently (for example a mutable `FooAccumulator`

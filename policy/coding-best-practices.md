@@ -42,14 +42,20 @@ and the codebase evolves.
 - Catch only the specific exception types the called API documents, and only
   where the code can recover.  Before adding a `try`/`catch`, name what can
   actually throw; if nothing can, do not add it.
+- The exception is a documented recovery boundary around code whose exception
+  types cannot be enumerated, such as user callbacks.  There, use an exception
+  filter that excludes fatal exceptions (for example
+  `ADP.IsCatchableExceptionType`), and trace what was caught.
 - Best-effort and diagnostic code must not hide fatal exceptions.
 
 ## Type Safety
 
-- Keep strong types end to end.  On .NET, never cast a BCL type such as
-  `SslProtocols` or `TlsCipherSuite` to `int` or another primitive.  When a
-  type is missing on .NET Framework, confine the primitive and its conversion
-  to that `#if NETFRAMEWORK` branch.
+- Keep strong types end to end.  On .NET, do not round-trip a BCL type such as
+  `SslProtocols` or `TlsCipherSuite` through `int` or another primitive inside
+  the driver.  When a type is missing on .NET Framework, confine the primitive
+  and its conversion to that `#if NETFRAMEWORK` branch.  Where a public API or
+  interop contract requires a primitive, convert once at that boundary and keep
+  the strong type everywhere else.
 - Declare parameters with the most specific type the caller must supply (for
   example `SslStream`, not `object`).  The caller performs any runtime type
   check.
@@ -71,6 +77,14 @@ and the codebase evolves.
   are read.
 - Record a value as soon as it is known, and never erase a value that is still
   correct because a later step failed.
+- Check each precondition once, in one documented place.  Downstream code
+  relies on that invariant instead of repeating the check.
+- Let the sole consumer of an object create and own it.  Do not add a global
+  singleton or shared static state for it; a constructor used only by tests is
+  documented as such.
+- Do not add versioning, size headers, or compatibility paths for formats or
+  versions that have never shipped.  A changed native interop layout gets a new
+  export rather than a versioned struct.
 
 ## Async, Concurrency & Thread Safety (if applicable)
 
