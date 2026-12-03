@@ -120,6 +120,7 @@ namespace Microsoft.Data.SqlClient
         public AttestationInfo(byte[] attestationInfo)
         {
             int offset = 0;
+            EnclaveHelpers.ValidateBufferRange(attestationInfo, offset, 4 * sizeof(uint));
 
             TotalSize = BitConverter.ToUInt32(attestationInfo, offset);
             offset += sizeof(uint);
@@ -133,16 +134,23 @@ namespace Microsoft.Data.SqlClient
             int enclaveReportSize = BitConverter.ToInt32(attestationInfo, offset);
             offset += sizeof(uint);
 
+            if (identitySize < 0 || healthReportSize < 0 || enclaveReportSize < 0)
+            {
+                throw new ArgumentException(Strings.Data_InvalidOffsetLength);
+            }
+
+            // Reserve the session size, session id and both Diffie-Hellman length fields.
+            EnclaveHelpers.ValidateBufferRange(attestationInfo, offset,
+                (long)identitySize + healthReportSize + enclaveReportSize + sizeof(uint) + sizeof(long) + 2 * sizeof(int));
+
             byte[] identityBuffer = EnclaveHelpers.TakeBytesAndAdvance(attestationInfo, ref offset, identitySize);
             Identity = new EnclavePublicKey(identityBuffer);
 
             byte[] healthReportBuffer = EnclaveHelpers.TakeBytesAndAdvance(attestationInfo, ref offset, healthReportSize);
             HealthReport = new HealthReport(healthReportBuffer);
 
-            byte[] enclaveReportBuffer = new byte[enclaveReportSize];
-            Buffer.BlockCopy(attestationInfo, offset, enclaveReportBuffer, 0, enclaveReportSize);
+            byte[] enclaveReportBuffer = EnclaveHelpers.TakeBytesAndAdvance(attestationInfo, ref offset, enclaveReportSize);
             EnclaveReportPackage = new EnclaveReportPackage(enclaveReportBuffer);
-            offset += EnclaveReportPackage.GetSizeInPayload();
 
             uint secureSessionInfoResponseSize = BitConverter.ToUInt32(attestationInfo, offset);
             offset += sizeof(uint);
@@ -201,6 +209,24 @@ namespace Microsoft.Data.SqlClient
             Size = payload.Length;
 
             int offset = 0;
+            EnclaveHelpers.ValidateBufferRange(payload, offset, EnclaveReportPackageHeader.SizeInPayload);
+            uint signedStatementSize = BitConverter.ToUInt32(payload, 3 * sizeof(uint));
+            uint signatureSizeInHeader = BitConverter.ToUInt32(payload, 4 * sizeof(uint));
+            long packageSize = (long)EnclaveReportPackageHeader.SizeInPayload + signedStatementSize + signatureSizeInHeader;
+            EnclaveHelpers.ValidateBufferRange(payload, offset, packageSize);
+
+            if (signedStatementSize < EnclaveReport.SizeInPayload ||
+                BitConverter.ToUInt32(payload, 0) != packageSize)
+            {
+                throw new ArgumentException(Strings.VerifyEnclaveReportFormatFailed);
+            }
+
+            uint reportSize = BitConverter.ToUInt32(payload, EnclaveReportPackageHeader.SizeInPayload);
+            if (reportSize < EnclaveReport.SizeInPayload || reportSize > signedStatementSize)
+            {
+                throw new ArgumentException(Strings.VerifyEnclaveReportFormatFailed);
+            }
+
             byte[] headerBuffer = EnclaveHelpers.TakeBytesAndAdvance(payload, ref offset, EnclaveReportPackageHeader.SizeInPayload);
             PackageHeader = new EnclaveReportPackageHeader(headerBuffer);
 
@@ -462,8 +488,22 @@ namespace Microsoft.Data.SqlClient
 
     internal static class EnclaveHelpers
     {
+        internal static void ValidateBufferRange(byte[] input, int offset, long count)
+        {
+            if (input == null)
+            {
+                throw new ArgumentNullException(nameof(input));
+            }
+
+            if (offset < 0 || offset > input.Length || count < 0 || count > input.Length - offset)
+            {
+                throw new ArgumentException(Strings.Data_InvalidOffsetLength);
+            }
+        }
+
         public static byte[] TakeBytesAndAdvance(byte[] input, ref int offset, int count)
         {
+            ValidateBufferRange(input, offset, count);
             byte[] output = new byte[count];
             Buffer.BlockCopy(input, offset, output, 0, count);
             offset += count;

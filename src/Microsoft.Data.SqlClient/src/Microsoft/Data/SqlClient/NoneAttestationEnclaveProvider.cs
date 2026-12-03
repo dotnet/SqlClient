@@ -11,7 +11,6 @@ namespace Microsoft.Data.SqlClient
 {
     internal class NoneAttestationEnclaveProvider : EnclaveProviderBase
     {
-        private static readonly int EnclaveSessionHandleSize = 8;
         private const int DiffieHellmanKeySize = 384;
         private const int NoneAttestationProtocolId = (int)SqlConnectionAttestationProtocol.None;
 
@@ -47,38 +46,23 @@ namespace Microsoft.Data.SqlClient
                 {
                     // Read AttestationInfo
                     int attestationInfoOffset = 0;
+                    EnclaveHelpers.ValidateBufferRange(attestationInfo, attestationInfoOffset, 4 * sizeof(uint) + sizeof(long));
                     uint sizeOfTrustedModuleAttestationInfoBuffer = BitConverter.ToUInt32(attestationInfo, attestationInfoOffset);
                     attestationInfoOffset += sizeof(UInt32);
-                    int sizeOfTrustedModuleAttestationInfoBufferInt = checked((int)sizeOfTrustedModuleAttestationInfoBuffer);
                     Debug.Assert(sizeOfTrustedModuleAttestationInfoBuffer == 0);
 
                     // read secure session info
                     uint sizeOfSecureSessionInfoResponse = BitConverter.ToUInt32(attestationInfo, attestationInfoOffset);
                     attestationInfoOffset += sizeof(UInt32);
 
-                    byte[] enclaveSessionHandle = new byte[EnclaveSessionHandleSize];
-                    Buffer.BlockCopy(attestationInfo, attestationInfoOffset, enclaveSessionHandle, 0, EnclaveSessionHandleSize);
-                    attestationInfoOffset += EnclaveSessionHandleSize;
+                    long sessionId = BitConverter.ToInt64(attestationInfo, attestationInfoOffset);
+                    attestationInfoOffset += sizeof(long);
 
-                    uint sizeOfTrustedModuleDHPublicKeyBuffer = BitConverter.ToUInt32(attestationInfo, attestationInfoOffset);
-                    attestationInfoOffset += sizeof(UInt32);
-                    uint sizeOfTrustedModuleDHPublicKeySignatureBuffer = BitConverter.ToUInt32(attestationInfo, attestationInfoOffset);
-                    attestationInfoOffset += sizeof(UInt32);
-                    int sizeOfTrustedModuleDHPublicKeyBufferInt = checked((int)sizeOfTrustedModuleDHPublicKeyBuffer);
-
-                    byte[] trustedModuleDHPublicKey = new byte[sizeOfTrustedModuleDHPublicKeyBuffer];
-                    Buffer.BlockCopy(attestationInfo, attestationInfoOffset, trustedModuleDHPublicKey, 0,
-                        sizeOfTrustedModuleDHPublicKeyBufferInt);
-                    attestationInfoOffset += sizeOfTrustedModuleDHPublicKeyBufferInt;
-
-                    byte[] trustedModuleDHPublicKeySignature = new byte[sizeOfTrustedModuleDHPublicKeySignatureBuffer];
-                    Buffer.BlockCopy(attestationInfo, attestationInfoOffset, trustedModuleDHPublicKeySignature, 0,
-                        checked((int)sizeOfTrustedModuleDHPublicKeySignatureBuffer));
+                    var enclaveDHInfo = new EnclaveDiffieHellmanInfo(attestationInfo, attestationInfoOffset);
 
                     byte[] sharedSecret;
-                    using ECDiffieHellman ecdh = KeyConverter.CreateECDiffieHellmanFromPublicKeyBlob(trustedModuleDHPublicKey);
+                    using ECDiffieHellman ecdh = KeyConverter.CreateECDiffieHellmanFromPublicKeyBlob(enclaveDHInfo.PublicKey);
                     sharedSecret = KeyConverter.DeriveKey(clientDHKey, ecdh.PublicKey);
-                    long sessionId = BitConverter.ToInt64(enclaveSessionHandle, 0);
                     sqlEnclaveSession = AddEnclaveSessionToCache(enclaveSessionParameters, sharedSecret, sessionId, out counter);
 
                     if (sqlEnclaveSession is null)
