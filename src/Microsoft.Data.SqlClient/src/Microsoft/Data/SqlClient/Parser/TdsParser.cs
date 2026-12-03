@@ -1278,6 +1278,7 @@ namespace Microsoft.Data.SqlClient.Parser
             int offset = 0;
             int option = payload[offset++];
             bool serverSupportsEncryption = false;
+            bool encryptionOptionPresent = false;
             bool terminatorFound = false;
 
             // The number of response bytes described by the option tokens, option headers and
@@ -1310,6 +1311,7 @@ namespace Microsoft.Data.SqlClient.Parser
                         break;
 
                     case (int)PreLoginOptions.ENCRYPT:
+                        encryptionOptionPresent = true;
                         if (tlsFirst)
                         {
                             // Can skip/ignore this option's value if we are doing TDS 8.
@@ -1424,6 +1426,11 @@ namespace Microsoft.Data.SqlClient.Parser
             }
             else if (encrypt != SqlConnectionEncryptOption.Strict)
             {
+                SqlClientEventSource.Log.TryTraceEvent(
+                    "<sc.TdsParser.ConsumePreLoginHandshake|INFO> {0}, " +
+                    "No TLS was negotiated. PreLogin encryption option present: {1}. Server supports encryption: {2}.",
+                    ObjectID, encryptionOptionPresent, serverSupportsEncryption);
+
                 // No TLS on this connection: either the server does not support encryption with
                 // Encrypt=Optional, or the client OS does not support encryption. In Strict mode TLS
                 // was already established (and recorded) before pre-login.
@@ -6305,7 +6312,10 @@ namespace Microsoft.Data.SqlClient.Parser
                 // an expression.
                 if ((reader.TableNames != null) && (col.tableNum > 0))
                 {
-                    Debug.Assert(reader.TableNames.Length >= col.tableNum, "invalid tableNames array!");
+                    if (col.tableNum > reader.TableNames.Length)
+                    {
+                        throw SQL.ParsingErrorValue(ParsingErrorState.CorruptedTdsStream, col.tableNum);
+                    }
                     col.tableName = reader.TableNames[col.tableNum - 1];
                 }
 
