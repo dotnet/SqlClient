@@ -6795,17 +6795,6 @@ namespace Microsoft.Data.SqlClient.Parser
                     value.SetToString(stringValue);
                     break;
 
-                case TdsEnums.SQLJSON:
-                    encoding = s_utf8EncodingWithoutBom;
-                    string jsonStringValue;
-                    result = stateObj.TryReadStringWithEncoding(length, encoding, isPlp, out jsonStringValue);
-                    if (result != TdsOperationStatus.Done)
-                    {
-                        return result;
-                    }
-                    value.SetToJson(jsonStringValue);
-                    break;
-
                 case TdsEnums.SQLNCHAR:
                 case TdsEnums.SQLNVARCHAR:
                 case TdsEnums.SQLNTEXT:
@@ -7292,12 +7281,20 @@ namespace Microsoft.Data.SqlClient.Parser
                 case TdsEnums.SQLNCHAR:
                 case TdsEnums.SQLNVARCHAR:
                 case TdsEnums.SQLNTEXT:
-                case TdsEnums.SQLJSON:
                     result = TryReadSqlStringValue(value, tdsType, length, md.Encoding, isPlp, stateObj);
                     if (result != TdsOperationStatus.Done)
                     {
                         return result;
                     }
+                    break;
+
+                case TdsEnums.SQLJSON:
+                    result = stateObj.TryReadByteArrayWithContinue(length, isPlp, out byte[] utf8Json);
+                    if (result != TdsOperationStatus.Done)
+                    {
+                        return result;
+                    }
+                    value.SetToJson(utf8Json);
                     break;
 
                 case TdsEnums.SQLXMLTYPE:
