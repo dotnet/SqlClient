@@ -93,7 +93,8 @@ The general rule we follow is "_use Visual Studio defaults_".
    put `#nullable enable` before the new members and return to the prior context afterwards
    with an explicit `#nullable disable` (`#nullable restore` restores the project default, not
    the file's previous state). Add no directives where nullable is already enabled. Annotate
-   members that may be null with `?` and do not use `!` to silence warnings. (Reference assemblies under `ref/` do not use nullable annotations; see
+   members that may be null with `?` and do not use `!` to silence warnings. (Reference
+   assemblies under `ref/` do not use nullable annotations; see
    `.github/instructions/api-design.instructions.md`.)
 1. Use the narrowest visibility possible. Members of `internal` or `private` types are not
    `public` unless they implement an interface, override a public virtual member, or must be
