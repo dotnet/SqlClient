@@ -1403,19 +1403,26 @@ namespace Microsoft.Data.SqlClient.Parser
                 throw SQL.ParsingErrorLength(ParsingErrorState.CorruptedTdsStream, payload.Length);
             }
 
-            if (_encryptionOption == EncryptionOptions.ON ||
-                _encryptionOption == EncryptionOptions.LOGIN)
-            {
-                if (!serverSupportsEncryption)
-                {
-                    _physicalStateObj.AddError(new SqlError(TdsEnums.ENCRYPTION_NOT_SUPPORTED, (byte)0x00, TdsEnums.FATAL_ERROR_CLASS, _server, SQLMessage.EncryptionNotSupportedByServer(), "", 0));
-                    _physicalStateObj.Dispose();
-                    ThrowExceptionAndWarning(_physicalStateObj);
-                }
+            bool tlsNegotiated = _encryptionOption == EncryptionOptions.ON ||
+                _encryptionOption == EncryptionOptions.LOGIN;
+            bool validateServerCertificate = !trustServerCert && !string.IsNullOrEmpty(serverCertificateFilename);
 
-                // Validate Certificate if Trust Server Certificate=false and Encryption forced (EncryptionOptions.ON) from Server.
+            // An explicit pin requires TLS, even when Encrypt=Optional. Strict already
+            // validated the certificate in its TLS-first handshake.
+            if ((tlsNegotiated && !serverSupportsEncryption) ||
+                (!tlsFirst && !tlsNegotiated && validateServerCertificate))
+            {
+                _physicalStateObj.AddError(new SqlError(TdsEnums.ENCRYPTION_NOT_SUPPORTED, (byte)0x00, TdsEnums.FATAL_ERROR_CLASS, _server, SQLMessage.EncryptionNotSupportedByServer(), "", 0));
+                _physicalStateObj.Dispose();
+                ThrowExceptionAndWarning(_physicalStateObj);
+            }
+
+            if (tlsNegotiated)
+            {
+                // Configured pins apply to login-only TLS as well as full-session TLS.
                 bool shouldValidateServerCert = (_encryptionOption == EncryptionOptions.ON && !trustServerCert) ||
-                    (_connHandler.IsAccessTokenProvided && !trustServerCert);
+                    (_connHandler.IsAccessTokenProvided && !trustServerCert) ||
+                    validateServerCertificate;
 
                 uint info = (shouldValidateServerCert ? TdsEnums.SNI_SSL_VALIDATE_CERTIFICATE : 0)
                     | TdsEnums.SNI_SSL_USE_SCHANNEL_CACHE;

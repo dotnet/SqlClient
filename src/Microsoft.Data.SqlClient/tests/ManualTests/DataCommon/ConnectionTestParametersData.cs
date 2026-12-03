@@ -5,6 +5,7 @@
 using System.Collections.Generic;
 using System.IO;
 using Microsoft.SqlServer.TDS.PreLogin;
+using Xunit;
 
 namespace Microsoft.Data.SqlClient.ManualTesting.Tests.DataCommon
 {
@@ -19,12 +20,16 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests.DataCommon
         public static ConnectionTestParametersData Data { get; } = new ConnectionTestParametersData();
         public List<ConnectionTestParameters> ConnectionTestParametersList { get; set; }
 
-        public static IEnumerable<object[]> GetConnectionTestParameters()
+        /// <summary>Provides TLS negotiation and certificate-validation cases for the simulated server.</summary>
+        /// <returns>The connection inputs and expected open outcomes.</returns>
+        public static TheoryData<ConnectionTestParameters> GetConnectionTestParameters()
         {
-            for (int i = 0; i < Data.ConnectionTestParametersList.Count; i++)
+            TheoryData<ConnectionTestParameters> data = new();
+            foreach (ConnectionTestParameters parameters in Data.ConnectionTestParametersList)
             {
-                yield return new object[] { Data.ConnectionTestParametersList[i] };
+                data.Add(parameters);
             }
+            return data;
         }
 
         public ConnectionTestParametersData()
@@ -49,6 +54,16 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests.DataCommon
                 new(TDSPreLoginTokenEncryptionType.Off, SqlConnectionEncryptOption.Mandatory, true, s_fullPathToCer, _empty, true),
                 new(TDSPreLoginTokenEncryptionType.Off, SqlConnectionEncryptOption.Mandatory, false, _empty, s_hostName, false),
                 new(TDSPreLoginTokenEncryptionType.Off, SqlConnectionEncryptOption.Mandatory, true, _empty, s_hostName, true),
+
+                // Explicit pins also apply to Optional login-only TLS.
+                new(TDSPreLoginTokenEncryptionType.Off, SqlConnectionEncryptOption.Optional, false, s_fullPathToCer, _empty, true),
+                new(TDSPreLoginTokenEncryptionType.Off, SqlConnectionEncryptOption.Optional, true, s_fullPathToCer, _empty, true),
+                new(TDSPreLoginTokenEncryptionType.Off, SqlConnectionEncryptOption.Optional, false, s_mismatchedcert, _empty, false),
+                new(TDSPreLoginTokenEncryptionType.Off, SqlConnectionEncryptOption.Optional, true, s_mismatchedcert, _empty, true),
+
+                // Without TLS a pin cannot be validated, unless validation is explicitly bypassed.
+                new(TDSPreLoginTokenEncryptionType.NotSupported, SqlConnectionEncryptOption.Optional, false, s_fullPathToCer, _empty, false),
+                new(TDSPreLoginTokenEncryptionType.NotSupported, SqlConnectionEncryptOption.Optional, true, s_fullPathToCer, _empty, true),
 
                 // TDSPreLoginTokenEncryptionType.On
                 new(TDSPreLoginTokenEncryptionType.On, SqlConnectionEncryptOption.Optional, false, _empty, _empty, false),
