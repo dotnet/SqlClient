@@ -226,8 +226,8 @@ jobs:
           arguments: >-
             -t:TestSqlClientManual
             -p:Configuration=${{ parameters.buildConfiguration }}
-            -p:BuildNumber='$(Build.BuildNumber)'
-            -p:BuildSuffix='${{ parameters.buildSuffix }}'
+            -p:BuildNumber=$(Build.BuildNumber)
+            -p:BuildSuffix=${{ parameters.buildSuffix }}
             -p:TestFramework=${{ parameters.platformDotnet }}
             -p:TestSet=${{ parameters.testSet }}
             -p:TestResultsFolderPath="${{ variables.testResultsPath }}"
