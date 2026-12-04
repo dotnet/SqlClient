@@ -63,6 +63,34 @@ internal static class SqlServerEncoding
     internal static Encoding GetSqlServerEncoding(int codePage) =>
         s_encodings.GetOrAdd(codePage, static cp => CreateEncoding(cp));
 
+    /// <summary>
+    /// Finds the longest character prefix that fits the byte limit of a legacy code page.
+    /// </summary>
+    internal static int GetCharCountForByteLimit(Encoding encoding, string value, int byteLimit)
+    {
+        if (byteLimit <= 0 || encoding.GetByteCount(value) <= byteLimit)
+        {
+            return value.Length;
+        }
+
+        int low = 0;
+        int high = value.Length - 1;
+        while (low < high)
+        {
+            int middle = low + (high - low + 1) / 2;
+            if (encoding.GetByteCount(value, 0, middle) <= byteLimit)
+            {
+                low = middle;
+            }
+            else
+            {
+                high = middle - 1;
+            }
+        }
+
+        return low > 0 && char.IsSurrogatePair(value[low - 1], value[low]) ? low - 1 : low;
+    }
+
     private static Encoding CreateEncoding(int codePage)
     {
         Encoding encoding = Encoding.GetEncoding(codePage);

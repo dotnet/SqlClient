@@ -110,6 +110,29 @@ public class SqlServerEncodingTests
     }
 
     /// <summary>
+    /// Verifies byte limits preserve whole CP932 mappings and UTF-16 surrogate pairs.
+    /// </summary>
+    [Theory]
+    [InlineData("\u3099", 20, 1)]
+    [InlineData("\u309A", 2, 1)]
+    [InlineData("\u3099", 1, 0)]
+    [InlineData("a\u3099\u309A", 4, 2)]
+    [InlineData("a\uD83D\uDE00", 2, 1)]
+    [InlineData("\u3099\u309A", -1, 2)]
+    public void GetCharCountForByteLimit_Cp932Value_ReturnsWholeCharacterPrefix(
+        string value, int byteLimit, int expected)
+    {
+        // Arrange
+        Encoding encoding = SqlServerEncoding.GetSqlServerEncoding(932);
+
+        // Act
+        int actual = SqlServerEncoding.GetCharCountForByteLimit(encoding, value, byteLimit);
+
+        // Assert
+        Assert.Equal(expected, actual);
+    }
+
+    /// <summary>
     /// Code pages and the number of BMP characters that SQL Server encodes with a best fit .NET
     /// lacks.
     /// </summary>

@@ -252,7 +252,8 @@ namespace Microsoft.Data.SqlClient.Parser
             {
                 if (_encoder == null)
                 {
-                    _encoder = _stateObj.Parser._defaultEncoding.GetEncoder();
+                    _encoder = SqlServerEncoding.ForWrite(_stateObj.Parser._defaultEncoding)
+                        .GetEncoder();
                 }
                 byte[] bytes = new byte[_encoder.GetByteCount(buffer, bufferOffset, length, false)];
                 _encoder.GetBytes(buffer, bufferOffset, length, bytes, 0, false);
@@ -346,16 +347,7 @@ namespace Microsoft.Data.SqlClient.Parser
             // ANSI types must convert to byte[] because that's the tool we have.
             if (MetaDataUtilsSmi.IsAnsiType(_metaData.SqlDbType))
             {
-                byte[] bytes;
-                // Optimize for common case of writing entire string
-                if (offset == 0 && value.Length <= length)
-                {
-                    bytes = _stateObj.Parser._defaultEncoding.GetBytes(value);
-                }
-                else
-                {
-                    bytes = _stateObj.Parser._defaultEncoding.GetBytes(value, offset, length);
-                }
+                byte[] bytes = EncodeString(value, offset, length);
                 SetBytes(0, bytes, 0, bytes.Length);
                 SetBytesLength(bytes.Length);
             }
@@ -367,16 +359,7 @@ namespace Microsoft.Data.SqlClient.Parser
 
                 if (length * ADP.CharSize > TdsEnums.TYPE_SIZE_LIMIT)
                 { // send as varchar for length greater than 4000
-                    byte[] bytes;
-                    // Optimize for common case of writing entire string
-                    if (offset == 0 && value.Length <= length)
-                    {
-                        bytes = _stateObj.Parser._defaultEncoding.GetBytes(value);
-                    }
-                    else
-                    {
-                        bytes = _stateObj.Parser._defaultEncoding.GetBytes(value, offset, length);
-                    }
+                    byte[] bytes = EncodeString(value, offset, length);
                     _stateObj.Parser.WriteSqlVariantHeader(9 + bytes.Length, TdsEnums.SQLBIGVARCHAR, 7, _stateObj);
                     _stateObj.Parser.WriteUnsignedInt(collation._info, _stateObj); // propbytes: collation.Info
                     _stateObj.WriteByte(collation._sortId); // propbytes: collation.SortId
@@ -750,6 +733,14 @@ namespace Microsoft.Data.SqlClient.Parser
         #endregion
 
         #region private methods
+        private byte[] EncodeString(string value, int offset, int length)
+        {
+            Encoding encoding = SqlServerEncoding.ForWrite(_stateObj.Parser._defaultEncoding);
+            return offset == 0 && value.Length <= length
+                ? encoding.GetBytes(value)
+                : encoding.GetBytes(value, offset, length);
+        }
+
         [Conditional("DEBUG")]
         private void CheckSettingOffset(long offset)
         {
