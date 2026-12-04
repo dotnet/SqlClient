@@ -1905,9 +1905,12 @@ namespace Microsoft.Data.SqlClient
                             .GetResult();
                     }
 
+                    // Sync execution keeps the full timeout after preparation, as before.
+                    int executionTimeout = isAsync
+                        ? TdsParserStaticMethods.GetRemainingTimeout(timeout, preparationStart)
+                        : timeout;
                     reader = RunExecuteReaderTds(
-                        cmdBehavior, runBehavior, returnStream, isAsync,
-                        TdsParserStaticMethods.GetRemainingTimeout(timeout, preparationStart),
+                        cmdBehavior, runBehavior, returnStream, isAsync, executionTimeout,
                         out Task writeTask, asyncWrite, isRetry, reader);
                     if (writeTask is not null)
                     {
