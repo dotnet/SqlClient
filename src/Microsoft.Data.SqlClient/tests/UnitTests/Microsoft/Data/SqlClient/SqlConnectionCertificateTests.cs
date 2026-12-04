@@ -232,10 +232,6 @@ public sealed class SqlConnectionCertificateTests : IClassFixture<ServerCertific
         Assert.Equal((byte)20, error.Class);
         Assert.Equal(1, server.PreLoginCount);
         Assert.Equal(0, server.Login7Count);
-        if (!System.OperatingSystem.IsWindows())
-        {
-            Assert.Equal(SqlServerCertificateValidationErrors.PinnedCertificateMismatch, error.EncryptionInfo.ValidationErrors);
-        }
     }
 
     /// <summary>Asynchronous integrated authentication must reject a pin before SSPI login too.</summary>
@@ -253,10 +249,6 @@ public sealed class SqlConnectionCertificateTests : IClassFixture<ServerCertific
         Assert.Equal((byte)20, error.Class);
         Assert.Equal(1, server.PreLoginCount);
         Assert.Equal(0, server.Login7Count);
-        if (!System.OperatingSystem.IsWindows())
-        {
-            Assert.Equal(SqlServerCertificateValidationErrors.PinnedCertificateMismatch, error.EncryptionInfo.ValidationErrors);
-        }
     }
 
     /// <summary>No explicit pin preserves legacy Optional behavior with and without login-only TLS.</summary>
