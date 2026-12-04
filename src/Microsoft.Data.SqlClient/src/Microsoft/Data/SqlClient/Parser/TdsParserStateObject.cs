@@ -603,7 +603,18 @@ namespace Microsoft.Data.SqlClient.Parser
 
         internal abstract uint SniGetConnectionId(ref Guid clientConnectionId);
 
-        internal abstract uint WaitForSSLHandShakeToComplete(out SslProtocols protocolVersion);
+        /// <summary>
+        /// Waits for the TLS handshake started by <see cref="EnableSsl"/> to complete.
+        /// </summary>
+        /// <param name="protocolVersion">The negotiated TLS protocol, if reported.</param>
+        /// <param name="encryptionInfo">
+        /// Receives what the completed handshake observed, including when it fails, from transports
+        /// that record it only once the handshake completes; <see langword="null"/> to record nothing.
+        /// </param>
+        /// <returns>The SNI error code.</returns>
+#nullable enable
+        internal abstract uint WaitForSSLHandShakeToComplete(out SslProtocols protocolVersion, Connection.EncryptionInfoAccumulator? encryptionInfo);
+#nullable restore
 
         internal abstract uint DisableSsl();
 
@@ -1680,6 +1691,13 @@ namespace Microsoft.Data.SqlClient.Parser
         {
             Debug.Assert(_syncOverAsync || !_asyncReadWithoutSnapshot, "This method is not safe to call when doing sync over async");
 
+            // Legacy non-PLP lengths are 32-bit protocol values. A malformed 0xFFFFFFFF reaches
+            // here as -1, which must not be treated as an empty value and leave bytes unconsumed.
+            if (!isPlp && length < 0)
+            {
+                throw SQL.ParsingErrorLength(ParsingErrorState.CorruptedTdsStream, length);
+            }
+
             byte[] buf = null;
             RequestContinue(true);
             (bool canContinue, bool _, bool isContinuing) = GetSnapshotStatuses();
@@ -1711,6 +1729,9 @@ namespace Microsoft.Data.SqlClient.Parser
                     }
                 }
 
+                // Keep the established single-allocation/copy behavior for valid non-PLP values.
+                // The signed length check above caps the wire's unsigned 32-bit length at int.MaxValue
+                // and avoids repeated allocations and copies on this performance-sensitive path.
                 if (buf == null || buf.Length < length)
                 {
                     buf = new byte[length];
