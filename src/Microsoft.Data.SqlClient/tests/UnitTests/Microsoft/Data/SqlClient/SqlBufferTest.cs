@@ -4,6 +4,7 @@
 
 using System;
 using System.Data.SqlTypes;
+using System.Text;
 using Xunit;
 
 namespace Microsoft.Data.SqlClient.UnitTests;
@@ -19,6 +20,40 @@ namespace Microsoft.Data.SqlClient.UnitTests;
 public sealed class SqlBufferTest
 {
     private readonly SqlBuffer _target = new();
+
+    /// <summary>A caller modifying its JSON bytes cannot change later text or byte reads.</summary>
+    [Fact]
+    public void GetJsonBytes_ModifiedResult_PreservesJsonValue()
+    {
+        // Arrange
+        const string Json = "[\"\u754C\"]";
+        byte[] expected = Encoding.UTF8.GetBytes(Json);
+        _target.SetToJson(expected);
+
+        // Act
+        byte[] bytes = _target.GetJsonBytes();
+        bytes[0] = 0;
+        string text = _target.SqlString.Value;
+        byte[] afterTextRead = _target.GetJsonBytes();
+
+        // Assert
+        Assert.Equal(Json, text);
+        Assert.Equal(expected, afterTextRead);
+    }
+
+    /// <summary>SQL NULL is not returned as an empty JSON document or byte array.</summary>
+    [Fact]
+    public void GetJsonBytes_SqlNull_ThrowsSqlNullValueException()
+    {
+        // Arrange
+        _target.SetToNullOfType(SqlBuffer.StorageType.Json);
+
+        // Act
+        Action read = () => _target.GetJsonBytes();
+
+        // Assert
+        Assert.Throws<SqlNullValueException>(read);
+    }
 
     /// <summary>
     /// Verifies that if a SqlBuffer is directly assigned the value of SqlGuid.Null, accessing its Guid property
