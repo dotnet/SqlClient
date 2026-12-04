@@ -5568,7 +5568,10 @@ namespace Microsoft.Data.SqlClient.Parser
                 // an expression.
                 if ((reader.TableNames != null) && (col.tableNum > 0))
                 {
-                    Debug.Assert(reader.TableNames.Length >= col.tableNum, "invalid tableNames array!");
+                    if (col.tableNum > reader.TableNames.Length)
+                    {
+                        throw SQL.ParsingErrorValue(ParsingErrorState.CorruptedTdsStream, col.tableNum);
+                    }
                     col.tableName = reader.TableNames[col.tableNum - 1];
                 }
 
