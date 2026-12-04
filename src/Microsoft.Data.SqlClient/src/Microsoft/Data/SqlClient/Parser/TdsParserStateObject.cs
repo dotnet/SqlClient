@@ -1691,6 +1691,13 @@ namespace Microsoft.Data.SqlClient.Parser
         {
             Debug.Assert(_syncOverAsync || !_asyncReadWithoutSnapshot, "This method is not safe to call when doing sync over async");
 
+            // Legacy non-PLP lengths are 32-bit protocol values. A malformed 0xFFFFFFFF reaches
+            // here as -1, which must not be treated as an empty value and leave bytes unconsumed.
+            if (!isPlp && length < 0)
+            {
+                throw SQL.ParsingErrorLength(ParsingErrorState.CorruptedTdsStream, length);
+            }
+
             byte[] buf = null;
             RequestContinue(true);
             (bool canContinue, bool _, bool isContinuing) = GetSnapshotStatuses();
@@ -1722,6 +1729,9 @@ namespace Microsoft.Data.SqlClient.Parser
                     }
                 }
 
+                // Keep the established single-allocation/copy behavior for valid non-PLP values.
+                // The signed length check above caps the wire's unsigned 32-bit length at int.MaxValue
+                // and avoids repeated allocations and copies on this performance-sensitive path.
                 if (buf == null || buf.Length < length)
                 {
                     buf = new byte[length];
