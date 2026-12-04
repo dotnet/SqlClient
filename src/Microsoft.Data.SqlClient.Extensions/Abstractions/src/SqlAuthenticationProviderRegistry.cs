@@ -35,6 +35,9 @@ internal sealed class SqlAuthenticationProviderRegistry
     /// <summary>Identifies the thread running bootstrap, or zero; guarded by <see cref="_sync"/>.</summary>
     private int _bootstrapThreadId;
 
+    /// <summary>Indicates bootstrap is in Azure discovery, which other threads wait for; guarded by <see cref="_sync"/>.</summary>
+    private bool _bootstrapDiscovering;
+
     /// <summary>Longest time a non-bootstrapping thread waits for bootstrap to finish.</summary>
     private static readonly TimeSpan s_bootstrapWaitLimit = TimeSpan.FromSeconds(30);
 
@@ -424,10 +427,16 @@ internal sealed class SqlAuthenticationProviderRegistry
                 {
                     return;
                 }
-                // Other threads wait so they observe the discovered providers instead of none.
+                // Configuration and initializer callbacks may wait on other threads that use the
+                // registry, so only Azure discovery, which runs no application callbacks, is awaited.
+                if (!_bootstrapDiscovering)
+                {
+                    return;
+                }
+                // Wait so this caller observes the discovered providers instead of none.
                 WaitForBootstrap();
                 _bootstrapFailure?.Throw();
-                // Completed, or timed out because a callback may be waiting on this thread.
+                // Completed, or timed out waiting for discovery.
                 if (_bootstrapCompleted || _bootstrapInProgress)
                 {
                     return;
@@ -455,6 +464,10 @@ internal sealed class SqlAuthenticationProviderRegistry
             }
             if (AuthenticationFeatureSwitches.EnableAzureExtensionDiscovery)
             {
+                lock (_sync)
+                {
+                    _bootstrapDiscovering = true;
+                }
                 LoadAzureExtension(loadAzureAssembly ?? LoadAzureExtensionAssembly);
             }
             lock (_sync)
@@ -477,6 +490,7 @@ internal sealed class SqlAuthenticationProviderRegistry
             {
                 _bootstrapInProgress = false;
                 _bootstrapThreadId = 0;
+                _bootstrapDiscovering = false;
                 Monitor.PulseAll(_sync);
             }
         }
@@ -485,8 +499,8 @@ internal sealed class SqlAuthenticationProviderRegistry
 
     /// <summary>Waits, with the lock held, until bootstrap ends or the wait limit elapses.</summary>
     /// <remarks>
-    /// The limit bounds the delay if a configured initializer or callback blocks on a different
-    /// thread that needs registry bootstrap; callers then proceed with the published state.
+    /// The limit is a safeguard against an unexpectedly stuck discovery; callers then proceed with
+    /// the published state.
     /// </remarks>
     private void WaitForBootstrap()
     {
@@ -498,8 +512,7 @@ internal sealed class SqlAuthenticationProviderRegistry
             {
                 SqlClientEventSource.Log.TryTraceEvent(
                     "Timed out waiting for authentication bootstrap to finish; continuing with " +
-                    "the providers registered so far. A configured initializer or provider " +
-                    "callback may be waiting on this thread.");
+                    "the providers registered so far.");
                 return;
             }
         }
