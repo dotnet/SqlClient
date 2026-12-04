@@ -61,10 +61,12 @@ namespace Microsoft.Data.SqlClient.AlwaysEncrypted.AzureKeyVaultProvider
         private SemaphoreSlim _cacheSemaphore = new(1, 1);
 
         /// <summary>
-        /// List of Trusted Endpoints
-        /// 
+        /// A copy of the configured endpoints. Changing this array does not change which key paths
+        /// this provider trusts. Construct a new provider to change its policy.
         /// </summary>
         public readonly string[] TrustedEndPoints;
+
+        private readonly TrustedEndpointPolicy _trustedEndpointPolicy;
 
         /// <summary>
         /// A cache of column encryption keys (once they are decrypted). This is useful for rapidly decrypting multiple data values.
@@ -108,7 +110,8 @@ namespace Microsoft.Data.SqlClient.AlwaysEncrypted.AzureKeyVaultProvider
         /// Constructor that takes an implementation of Token Credential that is capable of providing an OAuth Token and a trusted endpoint. 
         /// </summary>
         /// <param name="tokenCredential">Instance of an implementation of Token Credential that is capable of providing an OAuth Token.</param>
-        /// <param name="trustedEndPoint">TrustedEndpoint is used to validate the master key path.</param>
+        /// <param name="trustedEndPoint">A DNS name (including subdomains), a leading-dot DNS suffix
+        /// (subdomains only), or an exact IP address. This replaces the default allowlist.</param>
         public SqlColumnEncryptionAzureKeyVaultProvider(TokenCredential tokenCredential, string trustedEndPoint) :
             this(tokenCredential, new[] { trustedEndPoint })
         { }
@@ -118,17 +121,32 @@ namespace Microsoft.Data.SqlClient.AlwaysEncrypted.AzureKeyVaultProvider
         /// and an array of trusted endpoints.
         /// </summary>
         /// <param name="tokenCredential">Instance of an implementation of Token Credential that is capable of providing an OAuth Token</param>
-        /// <param name="trustedEndpoints">TrustedEndpoints are used to validate the master key path</param>
+        /// <param name="trustedEndpoints">Hosts that replace the default allowlist. Bare DNS names
+        /// include subdomains; leading-dot names exclude the apex. IP addresses match exactly.
+        /// URLs and host:port strings are not host entries and do not grant trust.</param>
+        /// <remarks>Built-in Azure vault and Managed HSM domains always require HTTPS. Host entries
+        /// do not restrict ports. The provider snapshots the list at construction.</remarks>
         public SqlColumnEncryptionAzureKeyVaultProvider(TokenCredential tokenCredential, string[] trustedEndpoints)
         {
             using var _ = SqlClientEventScope.Create(nameof(SqlColumnEncryptionAzureKeyVaultProvider));
             ValidateNotNull(tokenCredential, nameof(tokenCredential));
             ValidateNotNull(trustedEndpoints, nameof(trustedEndpoints));
             ValidateNotEmpty(trustedEndpoints, nameof(trustedEndpoints));
-            ValidateNotNullOrWhitespaceForEach(trustedEndpoints, nameof(trustedEndpoints));
+            TrustedEndPoints = (string[])trustedEndpoints.Clone();
+            ValidateNotNullOrWhitespaceForEach(TrustedEndPoints, nameof(trustedEndpoints));
+
+            if (ReferenceEquals(trustedEndpoints, Constants.AzureKeyVaultPublicDomainNames))
+            {
+                _trustedEndpointPolicy = TrustedEndpointPolicy.AzureDomains;
+            }
+            else
+            {
+                _trustedEndpointPolicy = new TrustedEndpointPolicy(TrustedEndPoints);
+                SqlClientEventSource.Log.TryTraceEvent(
+                    "Custom DNS endpoints trust subdomains and do not restrict the port.");
+            }
 
             KeyCryptographer = new AzureSqlKeyCryptographer(tokenCredential);
-            TrustedEndPoints = trustedEndpoints;
         }
         #endregion
 
@@ -619,20 +637,14 @@ namespace Microsoft.Data.SqlClient.AlwaysEncrypted.AzureKeyVaultProvider
                 throw ADP.InvalidAKVUrl(masterKeyPath);
             }
 
-            // A valid URI.
-            // Check if it is pointing to trusted endpoint.
-            foreach (string trustedEndPoint in TrustedEndPoints)
+            if (_trustedEndpointPolicy.Allows(parsedUri))
             {
-                if (parsedUri.Host.EndsWith(trustedEndPoint, StringComparison.OrdinalIgnoreCase))
-                {
-                    SqlClientEventSource.Log.TryTraceEvent("Azure Key Vault URI validated successfully.");
-                    return;
-                }
+                SqlClientEventSource.Log.TryTraceEvent("Azure Key Vault URI validated successfully.");
+                return;
             }
 
-            // Return an error indicating that the AKV url is invalid.
-            SqlClientEventSource.Log.TryTraceEvent("Master Key Path could not be validated as it does not end with trusted endpoints: {0}", masterKeyPath);
-            throw ADP.InvalidAKVUrlTrustedEndpoints(masterKeyPath, string.Join(", ", TrustedEndPoints));
+            SqlClientEventSource.Log.TryTraceEvent("Azure Key Vault URI rejected by the endpoint policy.");
+            throw ADP.InvalidAKVUrlTrustedEndpoints(masterKeyPath, _trustedEndpointPolicy.ToString());
         }
 
         private void ValidateSignature(string masterKeyPath, byte[] message, byte[] signature)

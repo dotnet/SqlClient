@@ -48,6 +48,47 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests.AlwaysEncrypted
             Assert.Equal(s_columnEncryptionKey, decryptedCek);
         }
 
+        /// <summary>A provider keeps its vault access after its input allowlist is changed.</summary>
+        [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.IsAKVSetupAvailable))]
+        public void EncryptColumnEncryptionKey_EndpointArrayChanged_RoundTrips()
+        {
+            // Arrange
+            string keyPath = _fixture.GeneratedKeyUri;
+            string[] endpoints = { new Uri(keyPath).Host };
+            var provider = new SqlColumnEncryptionAzureKeyVaultProvider(
+                DataTestUtility.GetTokenCredential(), endpoints);
+            endpoints[0] = "changed.invalid";
+
+            // Act
+            byte[] encrypted = provider.EncryptColumnEncryptionKey(
+                keyPath, EncryptionAlgorithm, s_columnEncryptionKey);
+            byte[] decrypted = provider.DecryptColumnEncryptionKey(keyPath, EncryptionAlgorithm, encrypted);
+
+            // Assert
+            Assert.Equal(s_columnEncryptionKey, decrypted);
+        }
+
+        /// <summary>Asynchronous key operations also use the original vault policy.</summary>
+        [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.IsAKVSetupAvailable))]
+        public async Task EncryptColumnEncryptionKeyAsync_EndpointArrayChanged_RoundTrips()
+        {
+            // Arrange
+            string keyPath = _fixture.GeneratedKeyUri;
+            string[] endpoints = { new Uri(keyPath).Host };
+            var provider = new SqlColumnEncryptionAzureKeyVaultProvider(
+                DataTestUtility.GetTokenCredential(), endpoints);
+            endpoints[0] = "changed.invalid";
+
+            // Act
+            byte[] encrypted = await provider.EncryptColumnEncryptionKeyAsync(
+                keyPath, EncryptionAlgorithm, s_columnEncryptionKey);
+            byte[] decrypted = await provider.DecryptColumnEncryptionKeyAsync(
+                keyPath, EncryptionAlgorithm, encrypted);
+
+            // Assert
+            Assert.Equal(s_columnEncryptionKey, decrypted);
+        }
+
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.IsAKVSetupAvailable))]
         public void TokenCredentialRotationTest()
         {
