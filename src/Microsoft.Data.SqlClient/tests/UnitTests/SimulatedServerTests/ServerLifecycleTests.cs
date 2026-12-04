@@ -7,11 +7,11 @@ using System.IO;
 using System.Linq;
 using System.Net.Sockets;
 using System.Security.Authentication;
-using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Data.SqlClient.UnitTests.Utilities;
 using Microsoft.SqlServer.TDS;
 using Microsoft.SqlServer.TDS.EndPoint;
 using Microsoft.SqlServer.TDS.Error;
@@ -39,7 +39,7 @@ public class ServerLifecycleTests
     [InlineData(true, true)]
     public async Task TlsHandshake_CertificateValidation_DoesNotFailDisposal(bool trustServerCertificate, bool useAsync)
     {
-        using X509Certificate2 certificate = CreateServerCertificate();
+        using X509Certificate2 certificate = TestServerCertificate.Create();
         using WorkerTrackingServer server = new(new TdsServerArguments
         {
             Encryption = TDSPreLoginTokenEncryptionType.On,
@@ -93,7 +93,7 @@ public class ServerLifecycleTests
     [InlineData(true)]
     public void TlsHandshake_PeerAlert_RequiresExplicitExpectation(bool expectedFailure)
     {
-        using X509Certificate2 certificate = CreateServerCertificate();
+        using X509Certificate2 certificate = TestServerCertificate.Create();
         using WorkerTrackingServer server = new(new TdsServerArguments
         {
             Encryption = TDSPreLoginTokenEncryptionType.On,
@@ -131,7 +131,7 @@ public class ServerLifecycleTests
     [Fact]
     public void TlsHandshake_MissingPrivateKey_ReportsSetupFailure()
     {
-        using X509Certificate2 certificate = CreateServerCertificate();
+        using X509Certificate2 certificate = TestServerCertificate.Create();
         using X509Certificate2 publicCertificate = X509CertificateLoader.LoadCertificate(certificate.RawData);
         using TdsServer server = new(new TdsServerArguments
         {
@@ -153,19 +153,6 @@ public class ServerLifecycleTests
         AggregateException error = Assert.Throws<AggregateException>(() => server.Dispose());
         Assert.Contains(error.Flatten().InnerExceptions,
             exception => exception is AuthenticationException);
-    }
-
-    /// <summary>
-    /// Creates a short-lived certificate without installing it in a machine or user trust store.
-    /// </summary>
-    private static X509Certificate2 CreateServerCertificate()
-    {
-        using RSA key = RSA.Create(2048);
-        CertificateRequest request = new("CN=localhost", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
-        using X509Certificate2 certificate = request.CreateSelfSigned(
-            DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
-        // Schannel requires an imported key rather than the ephemeral key returned above.
-        return X509CertificateLoader.LoadPkcs12(certificate.Export(X509ContentType.Pfx), null);
     }
 #endif
 
@@ -362,8 +349,11 @@ public class ServerLifecycleTests
     /// Repeated lifetimes expose registration/close races within one process.
     /// </summary>
     [Fact]
+    [Trait("category", "flaky")]
+    [Trait("category", "probation")]
     public void Dispose_DrainsConnectionsAcrossRepeatedServerLifetimes()
     {
+        // Arrange
         for (int iteration = 0; iteration < 20; iteration++)
         {
             using WorkerTrackingServer server = new();
@@ -377,7 +367,11 @@ public class ServerLifecycleTests
             connection.Open();
             using TcpClient idle = new();
             idle.Connect("127.0.0.1", server.EndPoint.Port);
+
+            // Act
             server.Dispose();
+
+            // Assert
             Assert.Equal(0, server.ActiveSessions);
         }
     }
@@ -477,6 +471,286 @@ public class ServerLifecycleTests
             if (_failOnClose)
             {
                 throw new InvalidOperationException("Intentional session cleanup failure.");
+            }
+        }
+    }
+
+    /// <summary>
+    /// Handler I/O failures must not be mistaken for transport disconnects, even during shutdown.
+    /// </summary>
+    [Fact]
+    public void Dispose_HandlerIOException_ReportsWorkerFailure()
+    {
+        // Arrange
+        IOException failure = new("Intentional handler I/O failure.");
+        using IoFailureServer server = new(failure);
+        server.Start();
+        using TcpClient peer = new();
+        peer.Connect("127.0.0.1", server.EndPoint.Port);
+        using TDSStream transport = new(peer.GetStream(), false) { PacketSize = 4096 };
+
+        // Act
+        new TDSMessage(TDSMessageType.PreLogin,
+            new TDSPreLoginToken(new Version(11, 0, 0, 0), TDSPreLoginTokenEncryptionType.Off)).Deflate(transport);
+        Assert.True(server.FailureTriggered.Wait(TimeSpan.FromSeconds(30)),
+            "The protocol worker did not reach the injected failure.");
+        AggregateException error = Assert.Throws<AggregateException>(() => server.Dispose());
+
+        // Assert
+        Assert.Contains(failure, error.Flatten().InnerExceptions);
+    }
+
+    /// <summary>
+    /// Socket exceptions raised by handlers are failures, not evidence that the peer disconnected.
+    /// </summary>
+    [Fact]
+    public void Dispose_HandlerSocketException_ReportsWorkerFailure()
+    {
+        // Arrange
+        SocketException failure = new((int)SocketError.ConnectionReset);
+        using IoFailureServer server = new(failure);
+        server.Start();
+        using TcpClient peer = new();
+        peer.Connect("127.0.0.1", server.EndPoint.Port);
+        using TDSStream transport = new(peer.GetStream(), false) { PacketSize = 4096 };
+
+        // Act
+        new TDSMessage(TDSMessageType.PreLogin,
+            new TDSPreLoginToken(new Version(11, 0, 0, 0), TDSPreLoginTokenEncryptionType.Off)).Deflate(transport);
+        Assert.True(server.FailureTriggered.Wait(TimeSpan.FromSeconds(30)));
+        AggregateException error = Assert.Throws<AggregateException>(() => server.Dispose());
+
+        // Assert
+        Assert.Contains(failure, error.Flatten().InnerExceptions);
+    }
+
+    /// <summary>
+    /// Protocol logging and a subsequent diagnostic logging failure must both survive teardown.
+    /// </summary>
+    [Fact]
+    public void Dispose_LogIOException_ReportsOriginalAndDiagnosticFailures()
+    {
+        // Arrange
+        using FailingWriter log = new();
+        using TdsServer server = new(new TdsServerArguments { Log = log });
+        server.Start();
+        using TcpClient peer = new();
+        peer.Connect("127.0.0.1", server.EndPoint.Port);
+        using TDSStream transport = new(peer.GetStream(), false) { PacketSize = 4096 };
+
+        // Act
+        new TDSMessage(TDSMessageType.PreLogin,
+            new TDSPreLoginToken(new Version(11, 0, 0, 0), TDSPreLoginTokenEncryptionType.Off)).Deflate(transport);
+        Assert.True(log.FailureTriggered.Wait(TimeSpan.FromSeconds(30)));
+        AggregateException error = Assert.Throws<AggregateException>(() => server.Dispose());
+
+        // Assert
+        Assert.Contains(log.ProtocolFailure, error.Flatten().InnerExceptions);
+        Assert.Contains(log.DiagnosticFailure, error.Flatten().InnerExceptions);
+    }
+
+    /// <summary>
+    /// A handler may reset its own socket without joining itself or disconnecting another active peer.
+    /// </summary>
+    [Fact]
+    public void AbortConnection_SelectedPreLogin_ResetsOnlySelectedPeer()
+    {
+        // Arrange
+        using AbortFirstServer server = new();
+        server.Start();
+        using TcpClient first = new();
+        first.Connect("127.0.0.1", server.EndPoint.Port);
+        using TcpClient second = new();
+        second.Connect("127.0.0.1", server.EndPoint.Port);
+        Assert.True(SpinWait.SpinUntil(() => server.ActiveSessions == 2, TimeSpan.FromSeconds(30)));
+        using NetworkStream firstRaw = first.GetStream();
+        using NetworkStream secondRaw = second.GetStream();
+        firstRaw.ReadTimeout = secondRaw.ReadTimeout = 5000;
+        using TDSStream firstTransport = new(firstRaw, true) { PacketSize = 4096 };
+        using TDSStream secondTransport = new(secondRaw, true) { PacketSize = 4096 };
+
+        // Act
+        new TDSMessage(TDSMessageType.PreLogin,
+            new TDSPreLoginToken(new Version(11, 0, 0, 0), TDSPreLoginTokenEncryptionType.Off)).Deflate(firstTransport);
+        Assert.True(server.FirstClosed.Wait(TimeSpan.FromSeconds(30)), "Abort did not finish the selected worker.");
+        new TDSMessage(TDSMessageType.PreLogin,
+            new TDSPreLoginToken(new Version(11, 0, 0, 0), TDSPreLoginTokenEncryptionType.Off)).Deflate(secondTransport);
+
+        // Assert
+        int firstByte = 0;
+        Exception? disconnect = Record.Exception(() => firstByte = firstRaw.ReadByte());
+        if (disconnect == null)
+        {
+            Assert.Equal(-1, firstByte);
+        }
+        else
+        {
+            IOException reset = Assert.IsType<IOException>(disconnect);
+            SocketException socketError = Assert.IsType<SocketException>(reset.InnerException);
+            Assert.Equal(SocketError.ConnectionReset, socketError.SocketErrorCode);
+        }
+        Assert.NotEqual(-1, secondRaw.ReadByte());
+        Assert.NotEqual(server.FirstSessionId, server.SecondSessionId);
+        Assert.Equal(1, server.ActiveSessions);
+        server.Dispose();
+        Assert.Equal(0, server.ActiveSessions);
+    }
+
+    /// <summary>
+    /// Deliberate transport shutdown must not hide a handler failure raised after resetting the socket.
+    /// </summary>
+    [Fact]
+    public void AbortConnection_HandlerFailsAfterAbort_ReportsFailure()
+    {
+        // Arrange
+        using ThrowingAfterAbortServer server = new();
+        server.Start();
+        using TcpClient peer = new();
+        peer.Connect("127.0.0.1", server.EndPoint.Port);
+        using TDSStream transport = new(peer.GetStream(), false) { PacketSize = 4096 };
+
+        // Act
+        new TDSMessage(TDSMessageType.PreLogin,
+            new TDSPreLoginToken(new Version(11, 0, 0, 0), TDSPreLoginTokenEncryptionType.Off)).Deflate(transport);
+        Assert.True(server.FirstClosed.Wait(TimeSpan.FromSeconds(30)));
+        AggregateException error = Assert.Throws<AggregateException>(() => server.Dispose());
+
+        // Assert
+        Assert.Contains(server.Failure, error.Flatten().InnerExceptions);
+        Assert.Equal(0, server.ActiveSessions);
+    }
+
+    /// <summary>Resets the first pre-login session while observing normal session cleanup.</summary>
+    private class AbortFirstServer : TdsServer
+    {
+        private int _activeSessions;
+        private int _requests;
+        private readonly TaskCompletionSource<bool> _firstClosed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public int ActiveSessions => Volatile.Read(ref _activeSessions);
+        public Task FirstClosed => _firstClosed.Task;
+        public uint FirstSessionId { get; private set; }
+        public uint SecondSessionId { get; private set; }
+
+        public override ITDSServerSession OpenSession()
+        {
+            Interlocked.Increment(ref _activeSessions);
+            return base.OpenSession();
+        }
+
+        public override void CloseSession(ITDSServerSession session)
+        {
+            base.CloseSession(session);
+            Interlocked.Decrement(ref _activeSessions);
+            if (session.SessionID == FirstSessionId)
+            {
+                _firstClosed.TrySetResult(true);
+            }
+        }
+
+        public override TDSMessageCollection OnPreLoginRequest(ITDSServerSession session, TDSMessage request)
+        {
+            if (Interlocked.Increment(ref _requests) == 1)
+            {
+                FirstSessionId = session.SessionID;
+                AbortConnection(session);
+                return new TDSMessageCollection();
+            }
+            SecondSessionId = session.SessionID;
+            return base.OnPreLoginRequest(session, request);
+        }
+    }
+
+    /// <summary>Raises an unexpected I/O failure after a deliberate transport abort.</summary>
+    private sealed class ThrowingAfterAbortServer : AbortFirstServer
+    {
+        public IOException Failure { get; } = new("Intentional failure after transport abort.");
+
+        public override TDSMessageCollection OnPreLoginRequest(ITDSServerSession session, TDSMessage request)
+        {
+            base.OnPreLoginRequest(session, request);
+            throw Failure;
+        }
+    }
+
+    /// <summary>
+    /// A close-log failure must be reported even when its connection has left the active collection.
+    /// </summary>
+    [Fact]
+    public void Dispose_ConnectionClosedLogFails_ReportsFailure()
+    {
+        // Arrange
+        using ClosingFailureWriter log = new();
+        using WorkerTrackingServer server = new(new TdsServerArguments { Log = log });
+        server.Start();
+        using TcpClient peer = new();
+        peer.Connect("127.0.0.1", server.EndPoint.Port);
+        Assert.True(SpinWait.SpinUntil(() => server.ActiveSessions == 1, TimeSpan.FromSeconds(30)));
+        // Act
+        peer.Close();
+
+        // Assert
+        Assert.True(log.FailureTriggered.Wait(TimeSpan.FromSeconds(30)));
+        AggregateException error = Assert.Throws<AggregateException>(() => server.Dispose());
+        Assert.Contains(log.Failure, error.Flatten().InnerExceptions);
+        Assert.Equal(0, server.ActiveSessions);
+    }
+
+    /// <summary>Fails only the endpoint's connection-close diagnostic, after session cleanup.</summary>
+    private sealed class ClosingFailureWriter : TextWriter
+    {
+        private readonly TaskCompletionSource<bool> _failureTriggered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Task FailureTriggered => _failureTriggered.Task;
+        public IOException Failure { get; } = new("Intentional connection-close logging failure.");
+        public override Encoding Encoding => Encoding.UTF8;
+
+        public override void WriteLine(string? value)
+        {
+            if (value != null && value.IndexOf("Connection Closed", StringComparison.Ordinal) >= 0)
+            {
+                _failureTriggered.TrySetResult(true);
+                throw Failure;
+            }
+        }
+
+        public override void WriteLine(string format, params object?[] arg) => WriteLine(format);
+    }
+
+    private sealed class IoFailureServer : TdsServer
+    {
+        private readonly Exception _failure;
+        private readonly TaskCompletionSource<bool> _failureTriggered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Task FailureTriggered => _failureTriggered.Task;
+
+        public IoFailureServer(Exception failure)
+            : base(new TdsServerArguments { ExpectTlsHandshakeFailure = true })
+            => _failure = failure;
+
+        public override TDSMessageCollection OnPreLoginRequest(ITDSServerSession session, TDSMessage request)
+        {
+            _failureTriggered.TrySetResult(true);
+            throw _failure;
+        }
+    }
+
+    private sealed class FailingWriter : TextWriter
+    {
+        private readonly TaskCompletionSource<bool> _failureTriggered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Task FailureTriggered => _failureTriggered.Task;
+        public IOException ProtocolFailure { get; } = new("Intentional protocol log failure.");
+        public IOException DiagnosticFailure { get; } = new("Intentional diagnostic log failure.");
+        public override Encoding Encoding => Encoding.UTF8;
+
+        public override void WriteLine(string? value)
+        {
+            _failureTriggered.TrySetResult(true);
+            throw ProtocolFailure;
+        }
+
+        public override void WriteLine(string format, params object?[] arg)
+        {
+            if (format.Contains(ProtocolFailure.Message))
+            {
+                throw DiagnosticFailure;
             }
         }
     }

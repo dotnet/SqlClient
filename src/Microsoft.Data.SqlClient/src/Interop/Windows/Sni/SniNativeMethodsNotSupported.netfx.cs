@@ -34,6 +34,11 @@ namespace Interop.Windows.Sni
         public uint SniClose(IntPtr pConn) =>
             throw ADP.SNIPlatformNotSupported(_architecture);
 
+        #nullable enable
+        public uint SniGetCertValidationInfo(SNIHandle pConn, ref SniCertValidationInfo pInfo) =>
+            throw ADP.SNIPlatformNotSupported(_architecture);
+        #nullable restore
+
         public uint SniGetMaxComposedSpnLength() =>
             throw ADP.SNIPlatformNotSupported(_architecture);
 
@@ -51,6 +56,11 @@ namespace Interop.Windows.Sni
 
         public void SniGetLastError(out SniError pLastError) =>
             throw ADP.SNIPlatformNotSupported(_architecture);
+
+        #nullable enable
+        public uint SniGetServerCertificate(SNIHandle pConn, byte[]? pbCertificate, uint cbCertificate, out uint pcbCertificate) =>
+            throw ADP.SNIPlatformNotSupported(_architecture);
+        #nullable restore
 
         public uint SniGetPeerAddrStrWrapper(
             SNIHandle pConn,
