@@ -5,10 +5,12 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using Microsoft.SqlServer.TDS;
 using Microsoft.SqlServer.TDS.ColMetadata;
 using Microsoft.SqlServer.TDS.Done;
 using Microsoft.SqlServer.TDS.FeatureExtAck;
+using Microsoft.SqlServer.TDS.Row;
 using Microsoft.SqlServer.TDS.Servers;
 using Microsoft.SqlServer.TDS.SessionState;
 using Xunit;
@@ -1007,6 +1009,149 @@ public class TdsTokenBoundsTests : IDisposable
             destination.WriteByte(0x00); // 100 >> 8
 
             // No data bytes — the bounds check fires before attempting to read
+        }
+    }
+
+    // ──────────────────────────────────────────────────────────────────────────
+    // Test 12: COLINFO table numbers must refer to a TABNAME entry
+    // ──────────────────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// Verifies that <c>TryProcessColInfo</c> rejects a COLINFO table number that does not
+    /// refer to an entry in the preceding TABNAME token, reporting a corrupted stream rather
+    /// than indexing past the table name array.
+    /// </summary>
+    [Fact]
+    public void ExecuteReader_ColInfoTableNumberBeyondTableNames_ThrowsParsingError()
+    {
+        // Arrange
+        _server.OnSQLBatchCompleted = response => SetBrowseModeResult(response, tableNumber: 2);
+        using SqlConnection connection = new(_connectionString);
+        connection.Open();
+        using SqlCommand command = connection.CreateCommand();
+        command.CommandText = "BROWSE_MODE_QUERY";
+
+        // Act
+        Exception ex = Assert.ThrowsAny<InvalidOperationException>(() => command.ExecuteReader());
+
+        // Assert
+        Assert.Contains("Error state: 18", ex.Message); // CorruptedTdsStream
+        Assert.Contains("Value: 2", ex.Message);
+    }
+
+    /// <summary>
+    /// Verifies that the asynchronous reader path rejects a COLINFO table number that does
+    /// not refer to an entry in the preceding TABNAME token.
+    /// </summary>
+    [Fact]
+    public async Task ExecuteReaderAsync_ColInfoTableNumberBeyondTableNames_ThrowsParsingError()
+    {
+        // Arrange
+        _server.OnSQLBatchCompleted = response => SetBrowseModeResult(response, tableNumber: 2);
+        using SqlConnection connection = new(_connectionString);
+        await connection.OpenAsync();
+        using SqlCommand command = connection.CreateCommand();
+        command.CommandText = "BROWSE_MODE_QUERY";
+
+        // Act
+        Exception ex = await Assert.ThrowsAnyAsync<InvalidOperationException>(() => command.ExecuteReaderAsync());
+
+        // Assert
+        Assert.Contains("Error state: 18", ex.Message); // CorruptedTdsStream
+        Assert.Contains("Value: 2", ex.Message);
+    }
+
+    /// <summary>
+    /// Verifies that a COLINFO table number referring to a TABNAME entry continues to be
+    /// accepted, so valid browse-mode metadata still produces readable rows.
+    /// </summary>
+    [Fact]
+    public void ExecuteReader_ColInfoTableNumberWithinTableNames_ReadsRow()
+    {
+        // Arrange
+        _server.OnSQLBatchCompleted = response => SetBrowseModeResult(response, tableNumber: 1);
+        using SqlConnection connection = new(_connectionString);
+        connection.Open();
+        using SqlCommand command = connection.CreateCommand();
+        command.CommandText = "BROWSE_MODE_QUERY";
+
+        // Act
+        using SqlDataReader reader = command.ExecuteReader();
+        bool hasRow = reader.Read();
+
+        // Assert
+        Assert.True(hasRow);
+        Assert.Equal(42, reader.GetInt32(0));
+    }
+
+    /// <summary>
+    /// Replaces a batch response with a one-column result set carrying browse-mode metadata:
+    /// a TABNAME token with a single table, followed by a COLINFO token for the column.
+    /// </summary>
+    /// <param name="response">The response to replace.</param>
+    /// <param name="tableNumber">The 1-based table number written for the column.</param>
+    private static void SetBrowseModeResult(TDSMessage response, byte tableNumber)
+    {
+        response.Clear();
+        TDSColMetadataToken metadata = new();
+        metadata.Columns.Add(new TDSColumnData { DataType = TDSDataType.Int4, Name = "value" });
+        response.Add(metadata);
+        response.Add(new SingleTableNameToken("t"));
+        response.Add(new SingleColumnInfoToken(tableNumber));
+        TDSRowToken row = new(metadata);
+        row.Data.Add(42);
+        response.Add(row);
+        response.Add(new TDSDoneToken(TDSDoneTokenStatusType.Final | TDSDoneTokenStatusType.Count, TDSDoneTokenCommandType.Select, 1));
+    }
+
+    /// <summary>
+    /// Writes a TABNAME token (0xA4) describing one single-part table name.
+    /// Wire format: [0xA4][uint16 length][byte parts=1][uint16 nameChars][UTF-16 name]
+    /// </summary>
+    private sealed class SingleTableNameToken : TDSPacketToken
+    {
+        private readonly string _name;
+
+        public SingleTableNameToken(string name)
+        {
+            _name = name;
+        }
+
+        public override bool Inflate(Stream source) => throw new NotSupportedException();
+
+        public override void Deflate(Stream destination)
+        {
+            byte[] name = System.Text.Encoding.Unicode.GetBytes(_name);
+            destination.WriteByte((byte)TDSTokenType.TableName);
+            destination.Write(BitConverter.GetBytes((ushort)(1 + 2 + name.Length)), 0, 2);
+            destination.WriteByte(1);
+            destination.Write(BitConverter.GetBytes((ushort)_name.Length), 0, 2);
+            destination.Write(name, 0, name.Length);
+        }
+    }
+
+    /// <summary>
+    /// Writes a COLINFO token (0xA5) for a single column with the given table number.
+    /// Wire format: [0xA5][uint16 length=3][byte column=1][byte table][byte status=0]
+    /// </summary>
+    private sealed class SingleColumnInfoToken : TDSPacketToken
+    {
+        private readonly byte _tableNumber;
+
+        public SingleColumnInfoToken(byte tableNumber)
+        {
+            _tableNumber = tableNumber;
+        }
+
+        public override bool Inflate(Stream source) => throw new NotSupportedException();
+
+        public override void Deflate(Stream destination)
+        {
+            destination.WriteByte((byte)TDSTokenType.ColumnInfo);
+            destination.Write(BitConverter.GetBytes((ushort)3), 0, 2);
+            destination.WriteByte(1);
+            destination.WriteByte(_tableNumber);
+            destination.WriteByte(0);
         }
     }
 
