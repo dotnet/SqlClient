@@ -2116,17 +2116,23 @@ namespace Microsoft.Data.SqlClient
             }
         }
 
-        internal MetaType GetAnsiTypeForWrite(MetaType type, Encoding encoding)
+        internal static Encoding GetAnsiPromotionEncoding(MetaType type, Encoding encoding)
         {
-            if (encoding == null || encoding.IsSingleByte || type.IsLong ||
-                type.SqlDbType is not (SqlDbType.VarChar or SqlDbType.Char) ||
-                Direction == ParameterDirection.Output || IsNull || CoercedValueIsDataFeed)
+            if (type.IsLong || encoding == null || encoding.IsSingleByte ||
+                type.SqlDbType is not (SqlDbType.VarChar or SqlDbType.Char))
             {
-                return type;
+                return null;
             }
 
             Encoding writeEncoding = SqlServerEncoding.ForWrite(encoding);
-            if (ReferenceEquals(writeEncoding, encoding))
+            return ReferenceEquals(writeEncoding, encoding) ? null : writeEncoding;
+        }
+
+        internal MetaType GetAnsiTypeForWrite(MetaType type, Encoding encoding)
+        {
+            Encoding writeEncoding = GetAnsiPromotionEncoding(type, encoding);
+            if (writeEncoding == null ||
+                Direction == ParameterDirection.Output || IsNull || CoercedValueIsDataFeed)
             {
                 return type;
             }

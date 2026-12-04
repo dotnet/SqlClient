@@ -7,6 +7,7 @@ using System.Collections.Generic;
 using System.Data;
 using System.IO;
 using System.Reflection;
+using System.Text;
 using System.Threading.Tasks;
 using Microsoft.Data.SqlClient.Connection;
 using Microsoft.Data.SqlClient.Parser;
@@ -25,6 +26,41 @@ public class SqlCommandTests
 {
     private const string CanceledExecutionConnectionString =
         "Data Source=async-ae-unit-test;Column Encryption Setting=Enabled";
+
+    /// <summary>
+    /// Verifies a prepared varchar declaration is rebuilt when a best fit expands past 8,000 bytes.
+    /// </summary>
+    [Fact]
+    public void BuildParamList_PreparedAnsiValueCrossesByteLimit_RebuildsDeclaration()
+    {
+        // Arrange
+        using LocalAppContextSwitchesHelper switches = new();
+        switches.UseSqlServerCodePageConversion = true;
+        using SqlCommand command = new("SELECT @value");
+        TdsParser parser = new(false, false) { _defaultEncoding = Encoding.GetEncoding(932) };
+        SqlParameter parameter = command.Parameters.Add("@value", SqlDbType.VarChar, 8000);
+        parameter.Value = new string('a', 8000);
+
+        // Simulate the prepared handle after building the initial declaration, without a server.
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        MethodInfo buildParamList = typeof(SqlCommand).GetMethod("BuildParamList", flags)!;
+        object[] arguments = { parser, command.Parameters, false, true };
+        object? initial = buildParamList.Invoke(command, arguments);
+        FieldInfo execType = typeof(SqlCommand).GetField("_execType", flags)!;
+        execType.SetValue(command, Enum.Parse(execType.FieldType, "PREPARED"));
+
+        // Act
+        parameter.Value = new string('a', 7999) + "\u3099";
+        object? requiresReprepare = typeof(SqlCommand).GetMethod("RequiresAnsiWriteReprepare", flags)!
+            .Invoke(command, new object[] { parser });
+        object? expanded = buildParamList.Invoke(command, arguments);
+
+        // Assert
+        Assert.Equal("@value varchar(8000)", initial);
+        Assert.True(Assert.IsType<bool>(requiresReprepare));
+        Assert.Equal("@value varchar(max)", Assert.IsType<string>(expanded).TrimEnd());
+        Assert.Equal(8000, parameter.Size);
+    }
 
     /// <summary>A pending parameter write must keep the original connection attached.</summary>
     [Fact]

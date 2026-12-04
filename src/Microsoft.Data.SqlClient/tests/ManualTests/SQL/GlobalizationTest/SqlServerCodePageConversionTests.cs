@@ -138,6 +138,64 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             AssertCp932BoundaryValue(result);
         }
 
+        /// <summary>
+        /// Verifies a prepared varchar declaration widens when only the encoded value grows.
+        /// </summary>
+        [ConditionalFact(typeof(SqlServerCodePageConversionTests), nameof(IsDatabaseCodePage932))]
+        public void ExecuteScalar_PreparedCp932ParameterCrossesByteLimit_PreservesBestFit()
+        {
+            // Arrange
+            using LocalAppContextSwitchesHelper switches = new();
+            switches.UseSqlServerCodePageConversion = true;
+            using SqlConnection connection = CreateUnpooledConnection();
+            connection.Open();
+            using SqlCommand command = CreateCp932BoundaryCommand(connection);
+
+            // Prepare with a value that fits, then replace only the value.
+            SqlParameter parameter = command.Parameters[0];
+            object expandedValue = parameter.Value;
+            parameter.Value = new string('a', 8000);
+            command.Prepare();
+            object initialResult = command.ExecuteScalar();
+            parameter.Value = expandedValue;
+
+            // Act
+            object result = command.ExecuteScalar();
+
+            // Assert
+            Assert.Equal(8000, Assert.IsType<byte[]>(initialResult).Length);
+            AssertCp932BoundaryValue(result);
+        }
+
+        /// <summary>
+        /// Verifies async execution also widens a reused prepared varchar declaration.
+        /// </summary>
+        [ConditionalFact(typeof(SqlServerCodePageConversionTests), nameof(IsDatabaseCodePage932))]
+        public async Task ExecuteScalarAsync_PreparedCp932ParameterCrossesByteLimit_PreservesBestFit()
+        {
+            // Arrange
+            using LocalAppContextSwitchesHelper switches = new();
+            switches.UseSqlServerCodePageConversion = true;
+            using SqlConnection connection = CreateUnpooledConnection();
+            await connection.OpenAsync();
+            using SqlCommand command = CreateCp932BoundaryCommand(connection);
+
+            // Prepare with a value that fits, then replace only the value.
+            SqlParameter parameter = command.Parameters[0];
+            object expandedValue = parameter.Value;
+            parameter.Value = new string('a', 8000);
+            command.Prepare();
+            object initialResult = await command.ExecuteScalarAsync();
+            parameter.Value = expandedValue;
+
+            // Act
+            object result = await command.ExecuteScalarAsync();
+
+            // Assert
+            Assert.Equal(8000, Assert.IsType<byte[]>(initialResult).Length);
+            AssertCp932BoundaryValue(result);
+        }
+
         /// <summary>Gets whether varchar parameters are encoded in CP932.</summary>
         public static bool IsDatabaseCodePage932 =>
             DataTestUtility.AreConnStringsSetup() && IsDatabaseCodePage(932);
