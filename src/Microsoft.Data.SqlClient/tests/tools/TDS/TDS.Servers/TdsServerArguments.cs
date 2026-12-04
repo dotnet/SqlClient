@@ -76,6 +76,17 @@ namespace Microsoft.SqlServer.TDS.Servers
         public SslProtocols EncryptionProtocols { get; set; } = SslProtocols.Tls12;
 
         /// <summary>
+        /// Indicates that the scenario expects authentication to fail during TLS negotiation.
+        /// </summary>
+        public bool ExpectTlsHandshakeFailure { get; set; }
+
+        /// <summary>
+        /// Runs the TLS handshake before any TDS traffic, as TDS 8 strict encryption does.
+        /// The PRELOGIN encryption option then no longer turns transport encryption on or off.
+        /// </summary>
+        public bool TlsFirst { get; set; }
+
+        /// <summary>
         /// Routing destination protocol
         /// </summary>
         public string FailoverPartner { get; set; } = string.Empty;
