@@ -27,3 +27,16 @@ execute; skipped tests do not validate the round trip.
 SQL Server may run remotely; verifying the big-endian decoder path requires running the test
 client on a real big-endian runtime (for example, s390x). Passing on x64 verifies only the
 little-endian path.
+
+# Legacy Value Length Regression
+
+`SqlDataReaderTests` covers legacy `image`, `text`, and `ntext` materialization with null, empty,
+packet-boundary, and large multipacket values, including asynchronous reads, sequential streaming,
+and cleanup after a pre-cancelled read. Malformed negative legacy value lengths are rejected as
+corrupted TDS data in both synchronous and asynchronous reader paths, while zero-length values
+remain valid. `TdsParserStateObjectTests` checks the same rejection in the non-PLP string helper.
+These tests use a simulated server and need no SQL Server:
+
+```powershell
+dotnet test src\Microsoft.Data.SqlClient\tests\UnitTests\Microsoft.Data.SqlClient.UnitTests.csproj --framework net8.0 --filter "FullyQualifiedName~UnitTests.SqlDataReaderTests|FullyQualifiedName~UnitTests.TdsParserStateObjectTests" --blame-hang-timeout 10m
+```
