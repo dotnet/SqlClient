@@ -2184,6 +2184,7 @@ namespace Microsoft.Data.SqlClient
                         sqlParam.FixStreamDataForNonPLP();
                     }
 
+                    mt = sqlParam.GetAnsiTypeForWrite(mt, parser._defaultEncoding);
                     paramList.Append(mt.TypeName);
                 }
 

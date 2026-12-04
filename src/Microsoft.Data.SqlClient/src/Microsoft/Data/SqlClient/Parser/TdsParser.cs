@@ -10622,6 +10622,10 @@ namespace Microsoft.Data.SqlClient.Parser
 
         private Task TDSExecuteRPCAddParameter(TdsParserStateObject stateObj, SqlParameter param, MetaType mt, byte options, SqlCommand command, bool isAnonymous)
         {
+            MetaType writeType = param.GetAnsiTypeForWrite(mt, _defaultEncoding);
+            bool ansiPromotedToMax = !ReferenceEquals(writeType, mt);
+            mt = writeType;
+
             int tempLen;
             object value = null;
             bool isNull = true;
@@ -10778,7 +10782,7 @@ namespace Microsoft.Data.SqlClient.Parser
                 size = -1;
                 actualSize = (encryptedValue == null) ? 0 : encryptedValue.Length;
 
-                encryptedParameterInfoToWrite = new SqlColumnEncryptionInputParameterInfo(param.GetMetadataForTypeInfo(),
+                encryptedParameterInfoToWrite = new SqlColumnEncryptionInputParameterInfo(param.GetMetadataForTypeInfo(ansiPromotedToMax),
                                                                                           param.CipherMetadata);
 
                 // Set the value to the encrypted value and mark isSqlVal as false for VARBINARY encrypted value.

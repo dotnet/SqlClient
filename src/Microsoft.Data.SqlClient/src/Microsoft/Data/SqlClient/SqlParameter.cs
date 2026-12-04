@@ -1744,24 +1744,30 @@ namespace Microsoft.Data.SqlClient
         /// Get SMI Metadata to write out type_info stream.
         /// </summary>
         /// <returns></returns>
-        internal SmiParameterMetaData GetMetadataForTypeInfo()
+        internal SmiParameterMetaData GetMetadataForTypeInfo(bool ansiPromotedToMax)
         {
             if (_internalMetaType == null)
             {
                 _internalMetaType = GetMetaTypeOnly();
             }
 
-            return MetaDataForSmi(out _);
+            return MetaDataForSmi(out _, ansiPromotedToMax);
         }
 
         // IMPORTANT DEVNOTE: This method is being used for parameter encryption functionality, to get the type_info TDS object from SqlParameter.
         // Please consider impact to that when changing this method. Refer to the callers of SqlParameter.GetMetadataForTypeInfo().
-        internal SmiParameterMetaData MetaDataForSmi(out ParameterPeekAheadValue peekAhead)
+        internal SmiParameterMetaData MetaDataForSmi(
+            out ParameterPeekAheadValue peekAhead, bool ansiPromotedToMax = false)
         {
             peekAhead = null;
             MetaType mt = ValidateTypeLengths();
             long actualLen = GetActualSize();
             long maxLen = Size;
+            if (ansiPromotedToMax)
+            {
+                mt = MetaType.MetaMaxVarChar;
+                maxLen = SmiMetaData.UnlimitedMaxLengthIndicator;
+            }
 
             // GetActualSize returns bytes length, but smi expects char length for
             //  character types, so adjust
@@ -2108,6 +2114,42 @@ namespace Microsoft.Data.SqlClient
             {
                 throw SQL.UnexpectedTypeNameForNonStructParams(ParameterName);
             }
+        }
+
+        internal MetaType GetAnsiTypeForWrite(MetaType type, Encoding encoding)
+        {
+            if (encoding == null || encoding.IsSingleByte || type.IsLong ||
+                type.SqlDbType is not (SqlDbType.VarChar or SqlDbType.Char) ||
+                Direction == ParameterDirection.Output || IsNull || CoercedValueIsDataFeed)
+            {
+                return type;
+            }
+
+            Encoding writeEncoding = SqlServerEncoding.ForWrite(encoding);
+            if (ReferenceEquals(writeEncoding, encoding))
+            {
+                return type;
+            }
+
+            int charCount = GetActualSize();
+            if (writeEncoding.GetMaxByteCount(charCount) <= TdsEnums.TYPE_SIZE_LIMIT)
+            {
+                return type;
+            }
+
+            string value = GetCoercedValue() switch
+            {
+                SqlString sqlString => sqlString.Value,
+                SqlChars sqlChars => new string(sqlChars.Value),
+                string text => text,
+                _ => null
+            };
+
+            // Promotion depends on the connection encoding; do not persist it on the parameter.
+            return value != null &&
+                writeEncoding.GetByteCount(value, Offset, charCount) > TdsEnums.TYPE_SIZE_LIMIT
+                ? MetaType.MetaMaxVarChar
+                : type;
         }
 
         // func will change type to that with a 4 byte length if the type has a two

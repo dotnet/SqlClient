@@ -99,6 +99,50 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         }
 
         /// <summary>
+        /// Verifies a CP932 best fit above the varchar byte limit is sent as varchar(max).
+        /// </summary>
+        [ConditionalFact(typeof(SqlServerCodePageConversionTests), nameof(IsDatabaseCodePage932))]
+        public void ExecuteScalar_Cp932ParameterExceedsByteLimit_PreservesBestFit()
+        {
+            // Arrange
+            using LocalAppContextSwitchesHelper switches = new();
+            switches.UseSqlServerCodePageConversion = true;
+            using SqlConnection connection = CreateUnpooledConnection();
+            connection.Open();
+            using SqlCommand command = CreateCp932BoundaryCommand(connection);
+
+            // Act
+            object result = command.ExecuteScalar();
+
+            // Assert
+            AssertCp932BoundaryValue(result);
+        }
+
+        /// <summary>
+        /// Verifies the async RPC writes the full CP932 varchar(max) payload.
+        /// </summary>
+        [ConditionalFact(typeof(SqlServerCodePageConversionTests), nameof(IsDatabaseCodePage932))]
+        public async Task ExecuteScalarAsync_Cp932ParameterExceedsByteLimit_PreservesBestFit()
+        {
+            // Arrange
+            using LocalAppContextSwitchesHelper switches = new();
+            switches.UseSqlServerCodePageConversion = true;
+            using SqlConnection connection = CreateUnpooledConnection();
+            await connection.OpenAsync();
+            using SqlCommand command = CreateCp932BoundaryCommand(connection);
+
+            // Act
+            object result = await command.ExecuteScalarAsync();
+
+            // Assert
+            AssertCp932BoundaryValue(result);
+        }
+
+        /// <summary>Gets whether varchar parameters are encoded in CP932.</summary>
+        public static bool IsDatabaseCodePage932 =>
+            DataTestUtility.AreConnStringsSetup() && IsDatabaseCodePage(932);
+
+        /// <summary>
         /// Gets whether the database default collation uses code page 1252. Varchar parameters
         /// are encoded with the database default code page.
         /// </summary>
@@ -141,6 +185,27 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                 Value = FigureDash
             });
             return insert;
+        }
+
+        /// <summary>Creates a command that returns the 8,001 encoded bytes unchanged.</summary>
+        /// <param name="connection">The open CP932 connection.</param>
+        /// <returns>The command with a varchar parameter at the character limit.</returns>
+        private static SqlCommand CreateCp932BoundaryCommand(SqlConnection connection)
+        {
+            SqlCommand command = new("SELECT CONVERT(varbinary(max), @value)", connection);
+            command.Parameters.Add("@value", SqlDbType.VarChar, 8000).Value =
+                new string('a', 7999) + "\u3099";
+            return command;
+        }
+
+        /// <summary>Checks that the last two bytes contain the intact CP932 best fit.</summary>
+        /// <param name="result">The binary result from SQL Server.</param>
+        private static void AssertCp932BoundaryValue(object result)
+        {
+            byte[] bytes = Assert.IsType<byte[]>(result);
+            Assert.Equal(8001, bytes.Length);
+            Assert.Equal(0x81, bytes[7999]);
+            Assert.Equal(0x4A, bytes[8000]);
         }
     }
 }
