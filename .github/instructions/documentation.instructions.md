@@ -141,9 +141,13 @@ public override void Open()
 | `<seealso>` | Related members |
 
 ### Implementation and Internal Members
-These rules cover members that are not public API. Public members of public types, including
-overrides and interface implementations, are documented in the XML files under `doc/snippets/`
-and referenced with `<include>`; do not add inline docs or `<inheritdoc/>` to them.
+These rules cover members that are not shipped library APIs. Public members of public types in
+shipped libraries, including overrides and interface implementations, are documented in the XML
+files under `doc/snippets/` and referenced with `<include>`; do not add inline docs or
+`<inheritdoc/>` to those APIs. Tests, helpers, fixtures, and collection types retain inline XML
+documentation regardless of accessibility, as required by
+[Test Documentation Requirements](testing.instructions.md#test-documentation-requirements);
+do not put their documentation in the API snippets.
 
 - Give every new member an XML doc block, including `internal` and `private` members, P/Invoke
   declarations (arguments and return values), and each enum value. Do this even when neighboring

@@ -265,9 +265,11 @@ different conventions.
    setup or mocks, and duplicates that add no distinct behavioral protection. Confirm the selected
    tests actually ran: a successful command with zero matches or only skipped tests is not evidence
    of coverage. Report any tests that could not run and why.
-10. **Per-property tests:** For types with independently settable properties, write one test per
-    property that sets it, asserts the stored value, and asserts every other property is
-    unchanged. Do not generate combinatorial property subsets.
+10. **Property behavior:** Add focused tests for properties with validation, transformation,
+    side effects, or an explicit independence or snapshot contract. Assert unrelated properties
+    only when their isolation is part of that contract. Cover plain auto-properties and ordinary
+    data holders through observable product behavior, not tests of compiler-generated storage.
+    Do not generate combinatorial property subsets.
 11. **Positive assertions:** Assert the expected value or state after an operation, not only that
     no exception was thrown.
 12. **Enum coverage:** When behavior is defined for every value of an enum, supply the values from

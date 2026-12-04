@@ -154,9 +154,11 @@ manual and functional tests, even when nearby older tests use different conventi
 
 Apply these rules before requesting review and after each round of review fixes:
 
-1. **Apply the principle, not just the line.** When a comment states a principle (for example
-   "no casts" or "don't swallow exceptions"), apply it across the whole PR and every later PR in
-   the stack, and say so in the reply.
+1. **Verify and apply the principle, not just the line.** Identify the underlying principle in
+   reviewer advice, then check it against API contracts, platform constraints, and established
+   design decisions before applying it to equivalent cases within the authorized scope. Explain
+   exceptions rather than applying the wording mechanically, and describe the scope in the reply.
+   Changes to other PRs, including later PRs in a stack, require authorization for that work.
 2. **Answer "why" with rationale.** Reply to "why" and "how was this chosen" questions with the
    reasoning inline; a link alone is not an answer. Record lasting decisions in code comments or
    docs.
