@@ -18,6 +18,18 @@ The primary test projects for Microsoft.Data.SqlClient are under
 
 These projects target `net8.0`, `net9.0`, and `net10.0` on all platforms. On Windows, they also target `net462`.
 
+`SqlDataReaderTests` covers legacy `image`, `text`, and `ntext` materialization with null, empty,
+packet-boundary, and large multipacket values, including asynchronous continuation, sequential
+streaming, and cleanup after a pre-cancelled read. `TdsParserStateObjectTests` checks that valid
+non-PLP values use an exact-size materialization buffer and that malformed negative lengths are
+rejected before allocation. Packet boundaries are not value-size limits. These tests need no
+SQL Server.
+The fragmented async cases disable both compatibility switches in a restoring scope and gate a
+later packet after replay begins, exercising retained-buffer continuation while checking the full
+value and following sentinel. The ordinary async theory retains default-mode coverage.
+Malformed negative legacy value lengths are rejected as corrupted TDS data in both synchronous
+and asynchronous reader paths, while zero-length values remain valid.
+
 ## CI Platform Coverage
 
 PR validation runs tests on Windows and Linux only. The
