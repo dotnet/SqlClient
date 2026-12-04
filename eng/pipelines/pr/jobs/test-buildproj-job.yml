@@ -112,8 +112,8 @@ jobs:
           arguments: >-
             -t:Test${{ parameters.packageShortName }}${{ parameters.testProject }}
             -p:Configuration=${{ parameters.buildConfiguration }}
-            -p:BuildNumber='$(Build.BuildNumber)'
-            -p:BuildSuffix='${{ parameters.buildSuffix }}'
+            -p:BuildNumber=$(Build.BuildNumber)
+            -p:BuildSuffix=${{ parameters.buildSuffix }}
             -p:TestFramework=${{ parameters.platformDotnet }}
             -p:TestResultsFolderPath=${{ variables.testResultsPath }}
 
