@@ -8805,6 +8805,13 @@ namespace Microsoft.Data.SqlClient.Parser
                     length = 0;
                     return result;
                 }
+                if (intLength < 0)
+                {
+                    // Length is encoded as an unsigned 32-bit value but consumed through signed
+                    // allocation APIs. Reject the upper half here so the maximum accepted value
+                    // remains int.MaxValue rather than wrapping into a small or negative length.
+                    throw SQL.ParsingErrorLength(ParsingErrorState.CorruptedTdsStream, intLength);
+                }
                 length = (ulong)intLength;
                 return TdsOperationStatus.Done;
             }
