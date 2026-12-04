@@ -135,6 +135,12 @@ internal static class LocalAppContextSwitches
         "Switch.Microsoft.Data.SqlClient.UseCompatibilityAsyncBehaviour";
 
     /// <summary>
+    /// The name of the AppContext switch that enables newer Windows best-fit mappings on writes.
+    /// </summary>
+    private const string UseSqlServerCodePageConversionString =
+        "Switch.Microsoft.Data.SqlClient.UseSqlServerCodePageConversion";
+
+    /// <summary>
     /// The name of the app context switch that controls whether to use the old
     /// ProcessSni design instead of the packet multiplexing implementation.
     /// </summary>
@@ -277,6 +283,11 @@ internal static class LocalAppContextSwitches
     /// The cached value of the UseCompatibilityAsyncBehaviour switch.
     /// </summary>
     internal static SwitchValue s_useCompatibilityAsyncBehaviour = SwitchValue.None;
+
+    /// <summary>
+    /// The cached value of the UseSqlServerCodePageConversion switch.
+    /// </summary>
+    internal static SwitchValue s_useSqlServerCodePageConversion = SwitchValue.None;
 
     /// <summary>
     /// The cached value of the UseCompatibilityProcessSni switch.
@@ -635,6 +646,18 @@ internal static class LocalAppContextSwitches
             TruncateScaledDecimalString,
             defaultValue: false,
             ref s_truncateScaledDecimal);
+
+    /// <summary>
+    /// When true, use newer Windows best-fit mappings when encoding char, varchar,
+    /// and text values. Decoding is unchanged.
+    ///
+    /// The default value of this switch is false.
+    /// </summary>
+    public static bool UseSqlServerCodePageConversion =>
+        AcquireAndReturn(
+            UseSqlServerCodePageConversionString,
+            defaultValue: false,
+            ref s_useSqlServerCodePageConversion);
 
     /// <summary>
     /// In TdsParser, the async multi-packet column value fetch behavior can use

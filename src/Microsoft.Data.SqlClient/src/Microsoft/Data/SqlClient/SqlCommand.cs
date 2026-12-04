@@ -282,6 +282,8 @@ namespace Microsoft.Data.SqlClient
         /// determine if the connection has closed between prepare and execute.
         /// </summary>
         private int _preparedConnectionCloseCount = -1;
+        // Parameters that were declared as bounded ANSI types and can expand to MAX on reuse.
+        private List<int> _preparedBoundedAnsiParameters;
 
         /// <summary>
         /// Number of times the connection was reconnected when the command was prepared. Used to
@@ -2113,7 +2115,11 @@ namespace Microsoft.Data.SqlClient
         /// Generates a parameter list string for use with sp_executesql, sp_prepare, and sp_prepexec.
         /// </summary>
         // @TODO: How does this compare with BuildStoredProcedureStatementForColumnEncryption
-        private string BuildParamList(TdsParser parser, SqlParameterCollection parameters, bool includeReturnValue)
+        private string BuildParamList(
+            TdsParser parser,
+            SqlParameterCollection parameters,
+            bool includeReturnValue,
+            bool preparing = false)
         {
             // @TODO: Rather than manually add separators, is this something that could be done with a string.Join?
             StringBuilder paramList = new StringBuilder();
@@ -2182,6 +2188,13 @@ namespace Microsoft.Data.SqlClient
                     if (!mt.IsPlp && sqlParam.Direction is not ParameterDirection.Output)
                     {
                         sqlParam.FixStreamDataForNonPLP();
+                    }
+
+                    mt = sqlParam.GetAnsiTypeForWrite(mt, parser._defaultEncoding);
+                    if (preparing && sqlParam.Direction != ParameterDirection.Output &&
+                        SqlParameter.GetAnsiPromotionEncoding(mt, parser._defaultEncoding) != null)
+                    {
+                        (_preparedBoundedAnsiParameters ??= new()).Add(i);
                     }
 
                     paramList.Append(mt.TypeName);

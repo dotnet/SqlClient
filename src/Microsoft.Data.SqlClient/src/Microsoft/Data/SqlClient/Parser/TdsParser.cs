@@ -8867,7 +8867,7 @@ namespace Microsoft.Data.SqlClient.Parser
             // 7.0 has no support for multiple code pages in data - single code page support only
             encoding ??= _defaultEncoding;
 
-            return encoding.GetBytes(s, offset, numChars);
+            return SqlServerEncoding.ForWrite(encoding).GetBytes(s, offset, numChars);
         }
 
         private Task WriteEncodingChar(string s, int numChars, int offset, Encoding encoding, TdsParserStateObject stateObj, bool canAccumulate = true)
@@ -8876,6 +8876,7 @@ namespace Microsoft.Data.SqlClient.Parser
             // 7.0 has no support for multiple code pages in data - single code page support only
             encoding ??= _defaultEncoding;
 
+            encoding = SqlServerEncoding.ForWrite(encoding);
             // Optimization: if the entire string fits in the current buffer, then copy it directly
             int bytesLeft = stateObj._outBuff.Length - stateObj._outBytesUsed;
             if ((numChars <= bytesLeft) && (encoding.GetMaxByteCount(numChars) <= bytesLeft))
@@ -8911,7 +8912,7 @@ namespace Microsoft.Data.SqlClient.Parser
                 encoding = _defaultEncoding;
             }
 
-            return encoding.GetByteCount(value, charOffset, numChars);
+            return SqlServerEncoding.ForWrite(encoding).GetByteCount(value, charOffset, numChars);
         }
 
         //
@@ -10646,6 +10647,10 @@ namespace Microsoft.Data.SqlClient.Parser
 
         private Task TDSExecuteRPCAddParameter(TdsParserStateObject stateObj, SqlParameter param, MetaType mt, byte options, SqlCommand command, bool isAnonymous)
         {
+            MetaType writeType = param.GetAnsiTypeForWrite(mt, _defaultEncoding);
+            bool ansiPromotedToMax = !ReferenceEquals(writeType, mt);
+            mt = writeType;
+
             int tempLen;
             object value = null;
             bool isNull = true;
@@ -10802,7 +10807,7 @@ namespace Microsoft.Data.SqlClient.Parser
                 size = -1;
                 actualSize = (encryptedValue == null) ? 0 : encryptedValue.Length;
 
-                encryptedParameterInfoToWrite = new SqlColumnEncryptionInputParameterInfo(param.GetMetadataForTypeInfo(),
+                encryptedParameterInfoToWrite = new SqlColumnEncryptionInputParameterInfo(param.GetMetadataForTypeInfo(ansiPromotedToMax),
                                                                                           param.CipherMetadata);
 
                 // Set the value to the encrypted value and mark isSqlVal as false for VARBINARY encrypted value.
@@ -11976,7 +11981,7 @@ namespace Microsoft.Data.SqlClient.Parser
                 SQL.StreamNotSupportOnEncryptedColumn(column);
             }
 
-            int actualLengthInBytes;
+            int serializationLength;
             switch (metadata.BaseTypeInfo.MetaType.NullableType)
             {
                 case TdsEnums.SQLBIGBINARY:
@@ -11991,17 +11996,17 @@ namespace Microsoft.Data.SqlClient.Parser
                     // when we normalize and serialize the data buffers. The serialization routine expects us
                     // to report the size of data to be copied out (for serialization). If we underreport the
                     // size, truncation will happen for us!
-                    actualLengthInBytes = (isSqlType) ? ((SqlBinary)value).Length : ((byte[])value).Length;
+                    serializationLength = (isSqlType) ? ((SqlBinary)value).Length : ((byte[])value).Length;
                     if (metadata.BaseTypeInfo.length > 0 &&
-                        actualLengthInBytes > metadata.BaseTypeInfo.length)
+                        serializationLength > metadata.BaseTypeInfo.length)
                     {
                         // see comments above
-                        actualLengthInBytes = metadata.BaseTypeInfo.length;
+                        serializationLength = metadata.BaseTypeInfo.length;
                     }
                     break;
 
                 case TdsEnums.SQLUNIQUEID:
-                    actualLengthInBytes = GUID_SIZE;   // that's a constant for guid
+                    serializationLength = GUID_SIZE;   // that's a constant for guid
                     break;
                 case TdsEnums.SQLBIGCHAR:
                 case TdsEnums.SQLBIGVARCHAR:
@@ -12012,31 +12017,41 @@ namespace Microsoft.Data.SqlClient.Parser
                     }
 
                     string stringValue = (isSqlType) ? ((SqlString)value).Value : (string)value;
-                    actualLengthInBytes = _defaultEncoding.GetByteCount(stringValue);
+                    Encoding writeEncoding = SqlServerEncoding.ForWrite(_defaultEncoding);
+                    if (!ReferenceEquals(writeEncoding, _defaultEncoding))
+                    {
+                        // ANSI string serializers take a character count, not a byte count.
+                        // The opt-in fallback can expand even a single character to two bytes.
+                        serializationLength = SqlServerEncoding.GetCharCountForByteLimit(
+                            writeEncoding, stringValue, metadata.BaseTypeInfo.length);
+                        break;
+                    }
+
+                    serializationLength = _defaultEncoding.GetByteCount(stringValue);
 
                     // If the string length is > max length, then use the max length (see comments above)
                     if (metadata.BaseTypeInfo.length > 0 &&
-                        actualLengthInBytes > metadata.BaseTypeInfo.length)
+                        serializationLength > metadata.BaseTypeInfo.length)
                     {
-                        actualLengthInBytes = metadata.BaseTypeInfo.length; // this ensure truncation!
+                        serializationLength = metadata.BaseTypeInfo.length; // this ensure truncation!
                     }
 
                     break;
                 case TdsEnums.SQLNCHAR:
                 case TdsEnums.SQLNVARCHAR:
                 case TdsEnums.SQLNTEXT:
-                    actualLengthInBytes = ((isSqlType) ? ((SqlString)value).Value.Length : ((string)value).Length) * 2;
+                    serializationLength = ((isSqlType) ? ((SqlString)value).Value.Length : ((string)value).Length) * 2;
 
                     if (metadata.BaseTypeInfo.length > 0 &&
-                        actualLengthInBytes > metadata.BaseTypeInfo.length)
+                        serializationLength > metadata.BaseTypeInfo.length)
                     { // see comments above
-                        actualLengthInBytes = metadata.BaseTypeInfo.length;
+                        serializationLength = metadata.BaseTypeInfo.length;
                     }
 
                     break;
 
                 default:
-                    actualLengthInBytes = metadata.BaseTypeInfo.length;
+                    serializationLength = metadata.BaseTypeInfo.length;
                     break;
             }
 
@@ -12046,7 +12061,7 @@ namespace Microsoft.Data.SqlClient.Parser
                 // SqlType
                 serializedValue = SerializeUnencryptedSqlValue(value,
                                             metadata.BaseTypeInfo.MetaType,
-                                            actualLengthInBytes,
+                                            serializationLength,
                                             offset: 0,
                                             normalizationVersion: metadata.CipherMetadata.NormalizationRuleVersion,
                                             stateObj: stateObj);
@@ -12056,7 +12071,7 @@ namespace Microsoft.Data.SqlClient.Parser
                 serializedValue = SerializeUnencryptedValue(value,
                                             metadata.BaseTypeInfo.MetaType,
                                             metadata.BaseTypeInfo.scale,
-                                            actualLengthInBytes,
+                                            serializationLength,
                                             offset: 0,
                                             isDataFeed: isDataFeed,
                                             normalizationVersion: metadata.CipherMetadata.NormalizationRuleVersion,
@@ -12161,7 +12176,8 @@ namespace Microsoft.Data.SqlClient.Parser
                             }
 
                             ccb = stringValue.Length;
-                            ccbStringBytes = _defaultEncoding.GetByteCount(stringValue);
+                            ccbStringBytes = SqlServerEncoding.ForWrite(_defaultEncoding)
+                                .GetByteCount(stringValue);
                             break;
                         case TdsEnums.SQLNCHAR:
                         case TdsEnums.SQLNVARCHAR:
@@ -13382,14 +13398,17 @@ namespace Microsoft.Data.SqlClient.Parser
                         if (isDataFeed)
                         {
                             Debug.Assert(type.IsPlp, "Stream assigned to non-PLP was not converted!");
+                            Encoding encoding = _defaultEncoding == null
+                                ? null
+                                : SqlServerEncoding.ForWrite(_defaultEncoding);
                             TextDataFeed tdf = value as TextDataFeed;
                             if (tdf == null)
                             {
-                                return NullIfCompletedWriteTask(WriteXmlFeed((XmlDataFeed)value, stateObj, needBom: true, encoding: _defaultEncoding, size: paramSize));
+                                return NullIfCompletedWriteTask(WriteXmlFeed((XmlDataFeed)value, stateObj, needBom: true, encoding: encoding, size: paramSize));
                             }
                             else
                             {
-                                return NullIfCompletedWriteTask(WriteTextFeed(tdf, _defaultEncoding, false, stateObj, paramSize, true));
+                                return NullIfCompletedWriteTask(WriteTextFeed(tdf, encoding, false, stateObj, paramSize, true));
                             }
                         }
                         else
