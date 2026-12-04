@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for more information.
 
 using System.Configuration;
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using System.Runtime.ExceptionServices;
@@ -30,6 +31,12 @@ internal sealed class SqlAuthenticationProviderRegistry
 
     /// <summary>Indicates bootstrap is executing, allowing reentrant registry access.</summary>
     private bool _bootstrapInProgress;
+
+    /// <summary>Identifies the thread running bootstrap, or zero; guarded by <see cref="_sync"/>.</summary>
+    private int _bootstrapThreadId;
+
+    /// <summary>Longest time a non-bootstrapping thread waits for bootstrap to finish.</summary>
+    private static readonly TimeSpan s_bootstrapWaitLimit = TimeSpan.FromSeconds(30);
 
     /// <summary>
     /// Identifies the thread executing the configured initializer, or zero when none is running.
@@ -406,12 +413,29 @@ internal sealed class SqlAuthenticationProviderRegistry
         {
             // Cached failures take precedence over in-progress or completed bootstrap state.
             _bootstrapFailure?.Throw();
-            // Waiting here would deadlock callbacks that wait for cross-thread registry access.
-            if (_bootstrapCompleted || _bootstrapInProgress)
+            if (_bootstrapCompleted)
             {
                 return;
             }
+            if (_bootstrapInProgress)
+            {
+                // Reentrant access from the bootstrapping thread must not wait for itself.
+                if (_bootstrapThreadId == Environment.CurrentManagedThreadId)
+                {
+                    return;
+                }
+                // Other threads wait so they observe the discovered providers instead of none.
+                WaitForBootstrap();
+                _bootstrapFailure?.Throw();
+                // Completed, or timed out because a callback may be waiting on this thread.
+                if (_bootstrapCompleted || _bootstrapInProgress)
+                {
+                    return;
+                }
+                // Bootstrap ended without a result (fatal error); this caller retries it.
+            }
             _bootstrapInProgress = true;
+            _bootstrapThreadId = Environment.CurrentManagedThreadId;
         }
         try
         {
@@ -452,10 +476,34 @@ internal sealed class SqlAuthenticationProviderRegistry
             lock (_sync)
             {
                 _bootstrapInProgress = false;
+                _bootstrapThreadId = 0;
+                Monitor.PulseAll(_sync);
             }
         }
     }
     #pragma warning restore IL2026, IL3050
+
+    /// <summary>Waits, with the lock held, until bootstrap ends or the wait limit elapses.</summary>
+    /// <remarks>
+    /// The limit bounds the delay if a configured initializer or callback blocks on a different
+    /// thread that needs registry bootstrap; callers then proceed with the published state.
+    /// </remarks>
+    private void WaitForBootstrap()
+    {
+        Stopwatch stopwatch = Stopwatch.StartNew();
+        while (_bootstrapInProgress)
+        {
+            TimeSpan remaining = s_bootstrapWaitLimit - stopwatch.Elapsed;
+            if (remaining <= TimeSpan.Zero || !Monitor.Wait(_sync, remaining))
+            {
+                SqlClientEventSource.Log.TryTraceEvent(
+                    "Timed out waiting for authentication bootstrap to finish; continuing with " +
+                    "the providers registered so far. A configured initializer or provider " +
+                    "callback may be waiting on this thread.");
+                return;
+            }
+        }
+    }
 
     /// <summary>Loads the Azure extension with the same identity checks as attestation.</summary>
     /// <returns>The trusted Azure assembly, or null if it is unavailable.</returns>
