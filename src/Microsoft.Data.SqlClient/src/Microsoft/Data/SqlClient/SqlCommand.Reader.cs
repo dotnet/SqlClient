@@ -905,7 +905,17 @@ namespace Microsoft.Data.SqlClient
             }
         }
 
-        private void GenerateEnclavePackage()
+        /// <summary>
+        /// Generates the enclave package for the current command.
+        /// </summary>
+        /// <param name="isAsync">
+        /// True to decrypt the column encryption keys sent to the enclave with the asynchronous key
+        /// store APIs, so a key store performing network I/O does not block a thread.
+        /// </param>
+        /// <param name="cancellationToken">Token used to cancel the operation</param>
+        private async ValueTask GenerateEnclavePackage(
+            bool isAsync,
+            CancellationToken cancellationToken)
         {
             // Skip processing if there are no keys to send to enclave
             if (keysToBeSentToEnclave is null || keysToBeSentToEnclave.IsEmpty)
@@ -948,17 +958,27 @@ namespace Microsoft.Data.SqlClient
                 }
                 #endif
 
-                enclavePackage = EnclaveDelegate.Instance.GenerateEnclavePackage(
-                    attestationProtocol,
-                    keysToBeSentToEnclave,
-                    CommandText,
-                    enclaveType,
-                    GetEnclaveSessionParameters(),
-                    _activeConnection,
-                    command: this);
+                enclavePackage = await EnclaveDelegate.Instance.GenerateEnclavePackage(
+                        attestationProtocol,
+                        keysToBeSentToEnclave,
+                        CommandText,
+                        enclaveType,
+                        GetEnclaveSessionParameters(),
+                        _activeConnection,
+                        command: this,
+                        isAsync,
+                        cancellationToken)
+                    .ConfigureAwait(false);
             }
             catch (EnclaveDelegate.RetryableEnclaveQueryExecutionException)
             {
+                throw;
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                // Propagate cancellation unwrapped so the returned task is cancelled rather than
+                // faulted with an enclave-specific exception that would suggest an attestation
+                // problem.
                 throw;
             }
             catch (Exception e)
@@ -1863,12 +1883,14 @@ namespace Microsoft.Data.SqlClient
 
                     if (isAsync && keysToBeSentToEnclave is not null && !keysToBeSentToEnclave.IsEmpty)
                     {
-                        // Package generation still calls synchronous enclave/key providers.
-                        await Task.Run(() =>
+                        // Start on a worker so provider work before the first await never runs on
+                        // the caller's thread; key store calls use the asynchronous APIs.
+                        await Task.Run(async () =>
                         {
                             ValidateConnectionLifetime(connection, closeCount, database, method);
                             ValidateConnectionForEnclaveExecution(retryConnection);
-                            GenerateEnclavePackage();
+                            await GenerateEnclavePackage(isAsync: true, cancellationToken)
+                                .ConfigureAwait(false);
                         }).ConfigureAwait(false);
 
                         cancellationToken.ThrowIfCancellationRequested();
@@ -1877,7 +1899,10 @@ namespace Microsoft.Data.SqlClient
                     }
                     else
                     {
-                        GenerateEnclavePackage();
+                        // Synchronous execution, or no enclave keys to load.
+                        GenerateEnclavePackage(isAsync: false, CancellationToken.None)
+                            .GetAwaiter()
+                            .GetResult();
                     }
 
                     // Sync execution keeps the full timeout after preparation, as before.
