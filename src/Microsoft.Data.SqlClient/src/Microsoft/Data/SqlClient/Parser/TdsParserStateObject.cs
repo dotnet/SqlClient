@@ -1873,6 +1873,13 @@ namespace Microsoft.Data.SqlClient.Parser
         {
             Debug.Assert(_syncOverAsync || !_asyncReadWithoutSnapshot, "This method is not safe to call when doing sync over async");
 
+            // Legacy non-PLP lengths are 32-bit protocol values. A malformed 0xFFFFFFFF reaches
+            // here as -1, which must not be treated as an empty value and leave bytes unconsumed.
+            if (!isPlp && length < 0)
+            {
+                throw SQL.ParsingErrorLength(ParsingErrorState.CorruptedTdsStream, length);
+            }
+
             if (encoding == null)
             {
                 // Need to skip the current column before throwing the error - this ensures that the state shared between this and the data reader is consistent when calling DrainData
