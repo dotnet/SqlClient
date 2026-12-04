@@ -135,8 +135,7 @@ internal static class LocalAppContextSwitches
         "Switch.Microsoft.Data.SqlClient.UseCompatibilityAsyncBehaviour";
 
     /// <summary>
-    /// The name of the app context switch that controls whether char, varchar
-    /// and text values are converted between code pages as SQL Server does.
+    /// The name of the AppContext switch that enables newer Windows best-fit mappings on writes.
     /// </summary>
     private const string UseSqlServerCodePageConversionString =
         "Switch.Microsoft.Data.SqlClient.UseSqlServerCodePageConversion";
@@ -649,12 +648,8 @@ internal static class LocalAppContextSwitches
             ref s_truncateScaledDecimal);
 
     /// <summary>
-    /// When set to true, char, varchar and text values are converted between
-    /// Unicode and the collation's code page as SQL Server does, instead of
-    /// with the .NET encodings alone. This applies the best-fit mappings of
-    /// newer Windows versions when encoding, keeps a 0x00 byte that follows a
-    /// double-byte lead byte when decoding, and decodes an invalid UTF-8 lead
-    /// and continuation byte pair to one replacement character.
+    /// When true, use newer Windows best-fit mappings when encoding char, varchar,
+    /// and text values. Decoding is unchanged.
     ///
     /// The default value of this switch is false.
     /// </summary>

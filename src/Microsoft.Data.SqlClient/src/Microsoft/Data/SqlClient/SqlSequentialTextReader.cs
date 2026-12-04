@@ -170,15 +170,6 @@ namespace Microsoft.Data.SqlClient
                             }
                         }
 
-                        if (_decoder is SqlServerEncoding.SequentialDecoder decoder)
-                        {
-                            int buffered =
-                                decoder.ReadBufferedChars(buffer, adjustedIndex, charsNeeded);
-                            adjustedIndex += buffered;
-                            charsRead += buffered;
-                            charsNeeded -= buffered;
-                        }
-
                         byte[] byteBuffer = PrepareByteBuffer(charsNeeded, out int byteBufferUsed);
 
                         // Permit a 0 byte read in order to advance the reader to the correct column
@@ -206,7 +197,7 @@ namespace Microsoft.Data.SqlClient
                                             {
                                                 int bytesReadFromStream = t.Result;
                                                 byteBufferUsed += bytesReadFromStream;
-                                                if (ShouldDecode(byteBufferUsed, charsNeeded))
+                                                if (byteBufferUsed > 0)
                                                 {
                                                     charsRead += DecodeBytesToChars(byteBuffer, byteBufferUsed, buffer, adjustedIndex, charsNeeded);
                                                 }
@@ -241,8 +232,7 @@ namespace Microsoft.Data.SqlClient
                                 }
 
 
-                                if (completedSynchronously &&
-                                    ShouldDecode(byteBufferUsed, charsNeeded))
+                                if ((completedSynchronously) && (byteBufferUsed > 0))
                                 {
                                     // No more data needed, decode what we have
                                     charsRead += DecodeBytesToChars(byteBuffer, byteBufferUsed, buffer, adjustedIndex, charsNeeded);
@@ -343,25 +333,18 @@ namespace Microsoft.Data.SqlClient
 
             try
             {
-                int buffered = _decoder is SqlServerEncoding.SequentialDecoder decoder
-                    ? decoder.ReadBufferedChars(buffer, index, count)
-                    : 0;
-                if (buffered > 0 && buffered == count)
-                {
-                    return buffered;
-                }
-
-                index += buffered;
-                count -= buffered;
                 byte[] byteBuffer = PrepareByteBuffer(count, out int byteBufferUsed);
                 byteBufferUsed += _reader.GetBytesInternalSequential(_columnIndex, byteBuffer, byteBufferUsed, byteBuffer.Length - byteBufferUsed);
 
-                if (ShouldDecode(byteBufferUsed, count))
+                if (byteBufferUsed > 0)
                 {
-                    return buffered +
-                        DecodeBytesToChars(byteBuffer, byteBufferUsed, buffer, index, count);
+                    return DecodeBytesToChars(byteBuffer, byteBufferUsed, buffer, index, count);
                 }
-                return buffered;
+                else
+                {
+                    // Nothing to read, or nothing read
+                    return 0;
+                }
             }
             catch (SqlException ex)
             {
@@ -369,9 +352,6 @@ namespace Microsoft.Data.SqlClient
                 throw ADP.ErrorReadingFromStream(ex);
             }
         }
-
-        private bool ShouldDecode(int bytes, int charsNeeded) =>
-            bytes > 0 || (charsNeeded > 0 && _decoder is SqlServerEncoding.SequentialDecoder);
 
         /// <summary>
         /// Creates a byte array large enough to store all bytes for the characters in the current encoding, then fills it with any leftover bytes
@@ -427,24 +407,9 @@ namespace Microsoft.Data.SqlClient
         private int DecodeBytesToChars(byte[] inBuffer, int inBufferCount, char[] outBuffer, int outBufferOffset, int outBufferCount)
         {
             Debug.Assert(inBuffer != null, "Null input buffer");
-            Debug.Assert(inBufferCount >= 0 && inBufferCount <= inBuffer.Length);
+            Debug.Assert((inBufferCount > 0) && (inBufferCount <= inBuffer.Length), $"Bad inBufferCount: {inBufferCount}");
             Debug.Assert(outBuffer != null, "Null output buffer");
             Debug.Assert((outBufferOffset >= 0) && (outBufferCount > 0) && (outBufferOffset + outBufferCount <= outBuffer.Length), $"Bad outBufferCount: {outBufferCount} or outBufferOffset: {outBufferOffset}");
-
-            if (_decoder is SqlServerEncoding.SequentialDecoder decoder)
-            {
-                try
-                {
-                    // A short read means the column ended; flush any incomplete sequence.
-                    return decoder.DecodeChunk(
-                        inBuffer, inBufferCount, outBuffer, outBufferOffset, outBufferCount,
-                        flush: inBufferCount < inBuffer.Length);
-                }
-                finally
-                {
-                    ArrayPool<byte>.Shared.Return(inBuffer);
-                }
-            }
 
             _decoder.Convert(inBuffer, 0, inBufferCount, outBuffer, outBufferOffset, outBufferCount, false, out int bytesUsed, out int charsRead, out bool completed);
 

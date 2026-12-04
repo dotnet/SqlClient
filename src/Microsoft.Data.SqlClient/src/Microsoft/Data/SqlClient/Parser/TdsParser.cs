@@ -3466,7 +3466,7 @@ namespace Microsoft.Data.SqlClient.Parser
                             // UTF8 collation
                             if (env._newCollation.IsUTF8)
                             {
-                                _defaultEncoding = SqlServerEncoding.Utf8;
+                                _defaultEncoding = s_utf8EncodingWithoutBom;
                             }
                             else
                             {
@@ -3474,7 +3474,7 @@ namespace Microsoft.Data.SqlClient.Parser
                                 if (newCodePage != _defaultCodePage)
                                 {
                                     _defaultCodePage = newCodePage;
-                                    _defaultEncoding = SqlServerEncoding.GetEncoding(_defaultCodePage);
+                                    _defaultEncoding = System.Text.Encoding.GetEncoding(_defaultCodePage);
                                 }
                             }
                             _defaultLCID = env._newCollation.LCID;
@@ -5081,7 +5081,7 @@ namespace Microsoft.Data.SqlClient.Parser
 
                 if (rec.collation.IsUTF8)
                 { // UTF8 collation
-                    rec.Encoding = SqlServerEncoding.Utf8;
+                    rec.Encoding = s_utf8EncodingWithoutBom;
                 }
                 else
                 {
@@ -5096,7 +5096,7 @@ namespace Microsoft.Data.SqlClient.Parser
                     else
                     {
                         rec.CodePage = codePage;
-                        rec.Encoding = SqlServerEncoding.GetEncoding(rec.CodePage);
+                        rec.Encoding = System.Text.Encoding.GetEncoding(rec.CodePage);
                     }
                 }
             }
@@ -5886,7 +5886,7 @@ namespace Microsoft.Data.SqlClient.Parser
 
                 if (col.collation.IsUTF8)
                 { // UTF8 collation
-                    col.Encoding = SqlServerEncoding.Utf8;
+                    col.Encoding = s_utf8EncodingWithoutBom;
                 }
                 else
                 {
@@ -5900,7 +5900,7 @@ namespace Microsoft.Data.SqlClient.Parser
                     else
                     {
                         col.CodePage = codePage;
-                        col.Encoding = SqlServerEncoding.GetEncoding(col.CodePage);
+                        col.Encoding = System.Text.Encoding.GetEncoding(col.CodePage);
                     }
                 }
             }
@@ -7783,7 +7783,7 @@ namespace Microsoft.Data.SqlClient.Parser
                             }
                         }
 
-                        Encoding encoding = SqlServerEncoding.GetEncoding(GetCodePage(collation, stateObj));
+                        Encoding encoding = Encoding.GetEncoding(GetCodePage(collation, stateObj));
                         result = TryReadSqlStringValue(value, type, lenData, encoding, false, stateObj);
                         if (result != TdsOperationStatus.Done)
                         {
@@ -8849,7 +8849,7 @@ namespace Microsoft.Data.SqlClient.Parser
             // 7.0 has no support for multiple code pages in data - single code page support only
             encoding ??= _defaultEncoding;
 
-            return encoding.GetBytes(s, offset, numChars);
+            return SqlServerEncoding.ForWrite(encoding).GetBytes(s, offset, numChars);
         }
 
         private Task WriteEncodingChar(string s, int numChars, int offset, Encoding encoding, TdsParserStateObject stateObj, bool canAccumulate = true)
@@ -8858,6 +8858,7 @@ namespace Microsoft.Data.SqlClient.Parser
             // 7.0 has no support for multiple code pages in data - single code page support only
             encoding ??= _defaultEncoding;
 
+            encoding = SqlServerEncoding.ForWrite(encoding);
             // Optimization: if the entire string fits in the current buffer, then copy it directly
             int bytesLeft = stateObj._outBuff.Length - stateObj._outBytesUsed;
             if ((numChars <= bytesLeft) && (encoding.GetMaxByteCount(numChars) <= bytesLeft))
@@ -8893,7 +8894,7 @@ namespace Microsoft.Data.SqlClient.Parser
                 encoding = _defaultEncoding;
             }
 
-            return encoding.GetByteCount(value, charOffset, numChars);
+            return SqlServerEncoding.ForWrite(encoding).GetByteCount(value, charOffset, numChars);
         }
 
         //
@@ -11987,7 +11988,8 @@ namespace Microsoft.Data.SqlClient.Parser
                     }
 
                     string stringValue = (isSqlType) ? ((SqlString)value).Value : (string)value;
-                    actualLengthInBytes = _defaultEncoding.GetByteCount(stringValue);
+                    actualLengthInBytes =
+                        SqlServerEncoding.ForWrite(_defaultEncoding).GetByteCount(stringValue);
 
                     // If the string length is > max length, then use the max length (see comments above)
                     if (metadata.BaseTypeInfo.length > 0 &&
@@ -12073,7 +12075,7 @@ namespace Microsoft.Data.SqlClient.Parser
                     // Replace encoding if it is UTF8
                     if (metadata.collation.IsUTF8)
                     {
-                        _defaultEncoding = SqlServerEncoding.Utf8;
+                        _defaultEncoding = s_utf8EncodingWithoutBom;
                     }
 
                     _defaultCollation = metadata.collation;
@@ -12136,7 +12138,8 @@ namespace Microsoft.Data.SqlClient.Parser
                             }
 
                             ccb = stringValue.Length;
-                            ccbStringBytes = _defaultEncoding.GetByteCount(stringValue);
+                            ccbStringBytes = SqlServerEncoding.ForWrite(_defaultEncoding)
+                                .GetByteCount(stringValue);
                             break;
                         case TdsEnums.SQLNCHAR:
                         case TdsEnums.SQLNVARCHAR:
@@ -13357,14 +13360,17 @@ namespace Microsoft.Data.SqlClient.Parser
                         if (isDataFeed)
                         {
                             Debug.Assert(type.IsPlp, "Stream assigned to non-PLP was not converted!");
+                            Encoding encoding = _defaultEncoding == null
+                                ? null
+                                : SqlServerEncoding.ForWrite(_defaultEncoding);
                             TextDataFeed tdf = value as TextDataFeed;
                             if (tdf == null)
                             {
-                                return NullIfCompletedWriteTask(WriteXmlFeed((XmlDataFeed)value, stateObj, needBom: true, encoding: _defaultEncoding, size: paramSize));
+                                return NullIfCompletedWriteTask(WriteXmlFeed((XmlDataFeed)value, stateObj, needBom: true, encoding: encoding, size: paramSize));
                             }
                             else
                             {
-                                return NullIfCompletedWriteTask(WriteTextFeed(tdf, _defaultEncoding, false, stateObj, paramSize, true));
+                                return NullIfCompletedWriteTask(WriteTextFeed(tdf, encoding, false, stateObj, paramSize, true));
                             }
                         }
                         else
@@ -14381,22 +14387,10 @@ namespace Microsoft.Data.SqlClient.Parser
             int bytesRead = 0;
             int totalcharsRead = 0;
 
-            if (stateObj._plpdecoder is SqlServerEncoding.SequentialDecoder bufferedDecoder)
-            {
-                totalcharsRead = bufferedDecoder.ReadBufferedChars(buff, offst, len);
-                offst += totalcharsRead;
-                len -= totalcharsRead;
-            }
-
             if (stateObj._longlen == 0)
             {
                 Debug.Assert(stateObj._longlenleft == 0);
-                if (stateObj._plpdecoder is not SqlServerEncoding.SequentialDecoder
-                    { HasBufferedChars: true })
-                {
-                    stateObj._plpdecoder = null;
-                }
-                return totalcharsRead;
+                return 0;       // No data
             }
 
             Debug.Assert(((ulong)stateObj._longlen != TdsEnums.SQL_PLP_NULL),
@@ -14411,7 +14405,7 @@ namespace Microsoft.Data.SqlClient.Parser
                 if (stateObj._longlenleft == 0)
                 {// Data read complete
                     stateObj._plpdecoder = null;
-                    return totalcharsRead;
+                    return 0;
                 }
             }
 
@@ -14434,47 +14428,26 @@ namespace Microsoft.Data.SqlClient.Parser
             while (charsLeft > 0)
             {
                 bytesRead = (int)Math.Min(stateObj._longlenleft, (ulong)charsLeft);
-                if (stateObj._plpdecoder is SqlServerEncoding.SequentialDecoder decoder)
+                if ((stateObj._bTmp == null) || (stateObj._bTmp.Length < bytesRead))
                 {
-                    // A split chunk length can overwrite the parser's scratch buffer.
-                    byte[] input = decoder.GetInputBuffer(bytesRead);
-                    bytesRead = stateObj.ReadPlpBytesChunk(input, 0, bytesRead);
-                    if (stateObj._longlenleft == 0)
-                    {
-                        stateObj.ReadPlpLength(false);
-                    }
-
-                    charsRead = decoder.DecodeChunk(
-                        input, bytesRead, buff, offst, charsLeft,
-                        flush: stateObj._longlenleft == 0);
-                }
-                else
-                {
-                    if ((stateObj._bTmp == null) || (stateObj._bTmp.Length < bytesRead))
-                    {
-                        stateObj._bTmp = new byte[bytesRead];
-                    }
-
-                    bytesRead = stateObj.ReadPlpBytesChunk(stateObj._bTmp, 0, bytesRead);
-                    charsRead = stateObj._plpdecoder.GetChars(
-                        stateObj._bTmp, 0, bytesRead, buff, offst);
-                    if (stateObj._longlenleft == 0)
-                    {
-                        stateObj.ReadPlpLength(false);
-                    }
+                    // Grow the array
+                    stateObj._bTmp = new byte[bytesRead];
                 }
 
+                bytesRead = stateObj.ReadPlpBytesChunk(stateObj._bTmp, 0, bytesRead);
+
+                charsRead = stateObj._plpdecoder.GetChars(stateObj._bTmp, 0, bytesRead, buff, offst);
                 charsLeft -= charsRead;
                 offst += charsRead;
                 totalcharsRead += charsRead;
+                if (stateObj._longlenleft == 0)  // Read the next chunk or cleanup state if hit the end
+                {
+                    stateObj.ReadPlpLength(false);
+                }
 
                 if (stateObj._longlenleft == 0)
-                {
-                    if (stateObj._plpdecoder is not SqlServerEncoding.SequentialDecoder
-                        { HasBufferedChars: true })
-                    {
-                        stateObj._plpdecoder = null;
-                    }
+                { // Data read complete
+                    stateObj._plpdecoder = null;
                     break;
                 }
             }
