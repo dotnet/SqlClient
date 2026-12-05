@@ -447,40 +447,40 @@ namespace Microsoft.Data.SqlClient.Tests
         [Fact]
         public void InferType_CharArray()
         {
+            // Inferring the type must not replace the caller's array with a string.
             char[] value = new char[] { 'A', 'X' };
-            string string_value = "AX";
 
             SqlParameter p = new SqlParameter();
             p.Value = value;
             Assert.Equal(value, p.Value);
             Assert.Equal(SqlDbType.NVarChar, p.SqlDbType);
             Assert.Equal(DbType.String, p.DbType);
-            Assert.Equal(string_value, p.Value);
+            Assert.Same(value, p.Value);
 
             p = new SqlParameter();
             p.Value = value;
             Assert.Equal(value, p.Value);
             Assert.Equal(SqlDbType.NVarChar, p.SqlDbType);
-            Assert.Equal(string_value, p.Value);
+            Assert.Same(value, p.Value);
 
             p = new SqlParameter();
             p.Value = value;
             Assert.Equal(value, p.Value);
             Assert.Equal(DbType.String, p.DbType);
-            Assert.Equal(string_value, p.Value);
+            Assert.Same(value, p.Value);
 
             p = new SqlParameter("name", value);
             Assert.Equal(value, p.Value);
             Assert.Equal(DbType.String, p.DbType);
             Assert.Equal(SqlDbType.NVarChar, p.SqlDbType);
-            Assert.Equal(string_value, p.Value);
+            Assert.Same(value, p.Value);
 
             p = new SqlParameter("name", 5);
             p.Value = value;
             Assert.Equal(value, p.Value);
             Assert.Equal(DbType.String, p.DbType);
             Assert.Equal(SqlDbType.NVarChar, p.SqlDbType);
-            Assert.Equal(string_value, p.Value);
+            Assert.Same(value, p.Value);
 
             p = new SqlParameter("name", SqlDbType.NVarChar);
             p.Value = value;
@@ -1345,13 +1345,15 @@ namespace Microsoft.Data.SqlClient.Tests
             Assert.Equal("X", ((SqlString)parameter.SqlValue).Value);
             Assert.Equal("X", parameter.Value);
 
+            // A char array stays the parameter value when the type is inferred, so SqlValue
+            // wraps it in SqlChars.
             value = new char[] { 'X', 'A' };
             parameter.SqlValue = value;
             Assert.Equal(SqlDbType.NVarChar, parameter.SqlDbType);
             Assert.NotNull(parameter.SqlValue);
-            Assert.Equal(typeof(SqlString), parameter.SqlValue.GetType());
-            Assert.Equal("XA", ((SqlString)parameter.SqlValue).Value);
-            Assert.Equal("XA", parameter.Value);
+            Assert.Equal(typeof(SqlChars), parameter.SqlValue.GetType());
+            Assert.Equal(value, ((SqlChars)parameter.SqlValue).Value);
+            Assert.Same(value, parameter.Value);
         }
 
         [Fact]
