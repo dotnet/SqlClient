@@ -1203,9 +1203,6 @@
   <data name="SqlProvider_SortOrdinalGreaterThanFieldCount" xml:space="preserve">
     <value>フィールド {1} の並べ替えの序数 {0} がフィールドの総数を超えています。</value>
   </data>
-  <data name="IEnumerableOfSqlDataRecordHasNoRows" xml:space="preserve">
-    <value>SqlDataRecord 列挙にレコードがありません。行のない table-valued parameter を送信したい場合は、代わりにその値の null 参照を使用します。</value>
-  </data>
   <data name="SNI_PN0" xml:space="preserve">
     <value>HTTP プロバイダー</value>
   </data>

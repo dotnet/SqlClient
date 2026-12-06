@@ -1203,9 +1203,6 @@
   <data name="SqlProvider_SortOrdinalGreaterThanFieldCount" xml:space="preserve">
     <value>Der Sortierordinalwert {0} für Feld {1} überschreitet die Gesamtzahl der Felder.</value>
   </data>
-  <data name="IEnumerableOfSqlDataRecordHasNoRows" xml:space="preserve">
-    <value>Es sind keine Datensätze in der 'SqlDataRecord'-Enumeration vorhanden. Verwenden Sie zum Senden eines table-valued parameters ohne Zeilen stattdessen einen null-Verweis für den Wert.</value>
-  </data>
   <data name="SNI_PN0" xml:space="preserve">
     <value>HTTP-Anbieter</value>
   </data>

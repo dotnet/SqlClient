@@ -20,12 +20,15 @@ namespace Microsoft.Data.SqlClient
 
     internal class ParameterPeekAheadValue
     {
+        // Shared instance for an IEnumerable<SqlDataRecord> that had no records. Such a value
+        // carries no metadata, so it is sent as a default (empty) table-valued parameter.
+        internal static readonly ParameterPeekAheadValue Empty = new ParameterPeekAheadValue() { IsEmpty = true };
+
         // Peekahead for IEnumerable<SqlDataRecord>
         internal IEnumerator<SqlDataRecord> Enumerator;
         internal SqlDataRecord FirstRecord;
 
-        // True when the IEnumerable<SqlDataRecord> had no records. Such a value carries no
-        // metadata, so it is sent as a default (empty) table-valued parameter.
-        internal bool IsEmpty;
+        // True only for the shared Empty instance.
+        internal bool IsEmpty { get; private set; }
     }
 }
