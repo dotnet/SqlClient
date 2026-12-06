@@ -23,5 +23,9 @@ namespace Microsoft.Data.SqlClient
         // Peekahead for IEnumerable<SqlDataRecord>
         internal IEnumerator<SqlDataRecord> Enumerator;
         internal SqlDataRecord FirstRecord;
+
+        // True when the IEnumerable<SqlDataRecord> had no records. Such a value carries no
+        // metadata, so it is sent as a default (empty) table-valued parameter.
+        internal bool IsEmpty;
     }
 }

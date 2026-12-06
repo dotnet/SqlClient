@@ -1468,7 +1468,12 @@ namespace Microsoft.Data.SqlClient
                     }
                     else
                     {
-                        throw SQL.IEnumerableOfSqlDataRecordHasNoRows();
+                        // No records means no metadata: send the parameter as a default, which
+                        // the server treats as an empty table, the same as a null value.
+                        peekAhead = new ParameterPeekAheadValue()
+                        {
+                            IsEmpty = true
+                        };
                     }
                 }
                 finally

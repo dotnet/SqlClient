@@ -11276,6 +11276,12 @@ namespace Microsoft.Data.SqlClient.Parser
             ParameterPeekAheadValue peekAhead;
             SmiParameterMetaData metaData = param.MetaDataForSmi(out peekAhead);
 
+            // An empty IEnumerable<SqlDataRecord> has no metadata to send, so send it as a default.
+            if (peekAhead is not null && peekAhead.IsEmpty)
+            {
+                sendDefault = true;
+            }
+
             //
             //  Determine value to send
             //
