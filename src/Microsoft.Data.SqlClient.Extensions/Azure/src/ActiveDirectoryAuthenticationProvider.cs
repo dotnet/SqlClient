@@ -47,6 +47,11 @@ public sealed partial class ActiveDirectoryAuthenticationProvider : SqlAuthentic
     // not in use (legacy embedded WebView path).
     private const string s_nativeClientRedirectUri = "https://login.microsoftonline.com/common/oauth2/nativeclient";
 
+    // Redirect URI the macOS broker expects from a bundled application. The host application's
+    // bundle identifier goes between the prefix and the suffix.
+    private const string s_macBrokerRedirectUriPrefix = "msauth.";
+    private const string s_macBrokerRedirectUriSuffix = "://auth";
+
     // Redirect URI the macOS broker expects from an unsigned, non-bundled executable or script.
     // Unlike the bundled form this is a fixed value, so it can be registered up front.
     private const string s_macUnsignedAppRedirectUri = "msauth.com.msauth.unsignedapp://auth";
@@ -62,11 +67,6 @@ public sealed partial class ActiveDirectoryAuthenticationProvider : SqlAuthentic
     // first-party app id; a caller can override it via the Options-pattern constructor or the
     // single-string overload.
     private readonly string _applicationClientId = s_sqlClientApplicationId;
-
-    /// <summary>
-    /// The caller's redirect URI, captured at construction; null selects the platform default.
-    /// </summary>
-    private readonly string? _redirectUri;
 
     // True when this provider should enable the native authentication broker (Windows Account
     // Manager on Windows, msalruntime broker on Linux and macOS) for interactive Entra ID flows.
@@ -113,13 +113,6 @@ public sealed partial class ActiveDirectoryAuthenticationProvider : SqlAuthentic
             throw new ArgumentNullException(nameof(options));
         }
 
-        string? redirectUri = options.RedirectUri;
-        if (redirectUri is not null && !Uri.IsWellFormedUriString(redirectUri, UriKind.Absolute))
-        {
-            throw new ArgumentException("RedirectUri must be an absolute URI.", nameof(options));
-        }
-
-        _redirectUri = redirectUri;
         _deviceCodeFlowCallback = options.DeviceCodeFlowCallback ?? DefaultDeviceFlowCallback;
         if (options.ApplicationClientId is not null)
         {
@@ -365,7 +358,7 @@ public sealed partial class ActiveDirectoryAuthenticationProvider : SqlAuthentic
                 * The Entra ID app registration for the configured client id must list the
                 * resulting redirect URI for brokered authentication to succeed.
             */
-            string redirectUri = GetRedirectUri();
+            string redirectUri = GetRedirectUri(parameters.AuthenticationMethod);
 
             string msalAuthorityUrl = authorityUrl + tenant;
             PublicClientAppKey pcaKey =
