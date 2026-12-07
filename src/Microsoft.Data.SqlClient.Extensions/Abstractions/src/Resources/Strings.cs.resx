@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <root>
   <resheader name="resmimetype">
     <value>text/microsoft-resx</value>
@@ -23,5 +23,32 @@
   </data>
   <data name="SQL_UnsupportedAuthentication" xml:space="preserve">
     <value>Ověřování {0} není podporované.</value>
+  </data>
+  <data name="SQL_InvalidAuthenticationProviderCollection" xml:space="preserve">
+    <value>Vlastnost providers v konfiguraci ověřování musí být typu ProviderSettingsCollection.</value>
+  </data>
+  <data name="SQL_InvalidAuthenticationBrokerValue" xml:space="preserve">
+    <value>Neplatná hodnota konfigurace ověřování {0} pro useWamBroker. Očekává se true nebo false.</value>
+  </data>
+  <data name="SQL_MissingAuthenticationConfigurationProperty" xml:space="preserve">
+    <value>V konfiguraci ověřování chybí vlastnost {0}.</value>
+  </data>
+  <data name="SQL_InvalidAuthenticationConfigurationPropertyType" xml:space="preserve">
+    <value>Vlastnost konfigurace ověřování {0} musí být řetězec.</value>
+  </data>
+  <data name="SQL_InvalidAuthenticationConfigurationHandler" xml:space="preserve">
+    <value>Oddíl konfigurace ověřování {0} musí používat obslužnou rutinu {1}. Nalezena byla rutina {2}.</value>
+  </data>
+  <data name="SQL_InvalidAuthenticationInitializerInstance" xml:space="preserve">
+    <value>Nakonfigurovaný inicializátor musí vytvořit instanci SqlAuthenticationInitializer, která nemá hodnotu null.</value>
+  </data>
+  <data name="SQL_InvalidAuthenticationProviderInstance" xml:space="preserve">
+    <value>Nakonfigurovaný poskytovatel musí vytvořit instanci SqlAuthenticationProvider, která nemá hodnotu null.</value>
+  </data>
+  <data name="SQL_CannotRegisterAuthProvider" xml:space="preserve">
+    <value>Nakonfigurovaný zprostředkovatel ověřování '{1}' nelze zaregistrovat pro metodu '{0}'.</value>
+  </data>
+  <data name="SQL_EmptyAccessToken" xml:space="preserve">
+    <value>AccessToken nesmí mít hodnotu null ani být prázdný.</value>
   </data>
 </root>

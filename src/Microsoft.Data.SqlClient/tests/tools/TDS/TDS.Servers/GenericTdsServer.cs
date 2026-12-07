@@ -506,6 +506,15 @@ namespace Microsoft.SqlServer.TDS.Servers
         }
 
         /// <summary>
+        /// It is called when RPC request arrives
+        /// </summary>
+        public virtual TDSMessageCollection OnRPCRequest(ITDSServerSession session, TDSMessage message)
+        {
+            // Delegate to the query engine
+            return Engine.ExecuteRPC(session, message);
+        }
+
+        /// <summary>
         /// It is called when attention arrives
         /// </summary>
         public virtual TDSMessageCollection OnAttention(ITDSServerSession session, TDSMessage message)
@@ -1117,6 +1126,19 @@ namespace Microsoft.SqlServer.TDS.Servers
         protected void DisconnectAllClients()
         {
             _endpoint?.DisconnectAll();
+        }
+
+        /// <summary>
+        /// Deliberately reset one active session's transport without stopping the listener or joining its worker.
+        /// A protocol handler should return an empty response after requesting the abort.
+        /// </summary>
+        protected void AbortConnection(ITDSServerSession session)
+        {
+            if (_endpoint == null)
+            {
+                throw new InvalidOperationException("Server is not started.");
+            }
+            _endpoint.AbortConnection(session);
         }
 
         public virtual void Dispose()

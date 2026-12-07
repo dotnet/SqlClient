@@ -1,0 +1,364 @@
+// Licensed to the .NET Foundation under one or more agreements.
+// The .NET Foundation licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for more information.
+
+using System;
+using System.Data;
+using System.IO;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.Data.SqlClient.Parser;
+using Microsoft.Data.SqlClient.Tests.Common;
+using Microsoft.Data.SqlClient.UnitTests.Utilities;
+using Microsoft.SqlServer.TDS.Servers;
+using Xunit;
+
+namespace Microsoft.Data.SqlClient.UnitTests;
+
+/// <summary>Checks buffered and streaming legacy LOB reads across packet and value boundaries.</summary>
+[Collection(SimulatedServerTestCollection.Name)]
+public class SqlDataReaderTests
+{
+    /// <summary>Includes null, empty, packet-sized and large values for all three legacy LOB types.</summary>
+    /// <returns>Wire type and character/byte count pairs.</returns>
+    public static TheoryData<byte, int> LegacyValues()
+    {
+        TheoryData<byte, int> cases = new();
+        foreach (byte type in new[] { TdsEnums.SQLIMAGE, TdsEnums.SQLTEXT, TdsEnums.SQLNTEXT })
+        {
+            foreach (int length in new[] { -1, 0, 1, 4088, 4089, 8193, 1048577 })
+            {
+                cases.Add(type, length);
+            }
+        }
+        return cases;
+    }
+
+    /// <summary>Read buffers complete values rather than treating a packet boundary as a value limit.</summary>
+    [Theory]
+    [MemberData(nameof(LegacyValues))]
+    public void Read_LegacyLobAcrossPackets_PreservesValue(byte type, int length)
+    {
+        // Arrange
+        byte[]? payload = CreatePayload(type, length);
+        using TdsServer server = CreateServer(type, payload);
+        server.Start();
+        using SqlConnection connection = CreateConnection(server);
+        connection.Open();
+        using SqlCommand command = new("SELECT payload", connection);
+
+        // Act
+        using (SqlDataReader reader = command.ExecuteReader())
+        {
+            Assert.True(reader.Read());
+
+            // Assert
+            AssertValue(reader, type, payload);
+            Assert.Equal(42, reader.GetInt32(1));
+            Assert.False(reader.Read());
+            Assert.False(reader.NextResult());
+        }
+        command.CommandText = "SELECT 1";
+        Assert.Equal(1, command.ExecuteScalar());
+    }
+
+    /// <summary>ReadAsync retains partial value buffers correctly when network reads pend and resume.</summary>
+    [Theory]
+    [MemberData(nameof(LegacyValues))]
+    public async Task ReadAsync_LegacyLobAcrossPackets_PreservesValue(byte type, int length)
+    {
+        // Arrange
+        byte[]? payload = CreatePayload(type, length);
+        using TdsServer server = CreateServer(type, payload);
+        server.Start();
+        using SqlConnection connection = CreateConnection(server);
+        await connection.OpenAsync();
+        using SqlCommand command = new("SELECT payload", connection);
+
+        // Act
+        using (SqlDataReader reader = await command.ExecuteReaderAsync())
+        {
+            Assert.True(await reader.ReadAsync());
+
+            // Assert
+            AssertValue(reader, type, payload);
+            Assert.Equal(42, reader.GetInt32(1));
+            Assert.False(await reader.ReadAsync());
+            Assert.False(await reader.NextResultAsync());
+        }
+        command.CommandText = "SELECT 1";
+        Assert.Equal(1, await command.ExecuteScalarAsync());
+    }
+
+    /// <summary>A malformed negative image length is rejected instead of exposing an empty value.</summary>
+    [Fact]
+    public void Read_NegativeLegacyLobLength_ThrowsParsingError()
+    {
+        // Arrange
+        using LocalAppContextSwitchesHelper switches = new()
+        {
+            UseCompatibilityProcessSni = false,
+            UseCompatibilityAsyncBehaviour = false
+        };
+        using TdsServer server = CreateServer(TdsEnums.SQLIMAGE, Array.Empty<byte>(), declaredLength: -1);
+        server.Start();
+        using SqlConnection connection = CreateConnection(server);
+        connection.Open();
+        using SqlCommand command = new("SELECT payload", connection);
+        using SqlDataReader reader = command.ExecuteReader();
+
+        // Act
+        Assert.True(reader.Read());
+        InvalidOperationException exception = Assert.Throws<InvalidOperationException>(() => reader.GetValue(0));
+
+        // Assert
+        Assert.Contains("Error state: 18", exception.Message);
+        Assert.Contains("Length: -1", exception.Message);
+    }
+
+    /// <summary>An asynchronous malformed image length is rejected by the same parser guard.</summary>
+    [Fact]
+    public async Task ReadAsync_NegativeLegacyLobLength_ThrowsParsingError()
+    {
+        // Arrange
+        using LocalAppContextSwitchesHelper switches = new()
+        {
+            UseCompatibilityProcessSni = false,
+            UseCompatibilityAsyncBehaviour = false
+        };
+        using TdsServer server = CreateServer(TdsEnums.SQLIMAGE, Array.Empty<byte>(), declaredLength: -1);
+        server.Start();
+        using SqlConnection connection = CreateConnection(server);
+        await connection.OpenAsync();
+        using SqlCommand command = new("SELECT payload", connection);
+        using SqlDataReader reader = await command.ExecuteReaderAsync();
+
+        // Act
+        InvalidOperationException exception = await Assert.ThrowsAsync<InvalidOperationException>(() => reader.ReadAsync());
+
+        // Assert
+        Assert.Contains("Error state: 18", exception.Message);
+        Assert.Contains("Length: -1", exception.Message);
+    }
+
+    /// <summary>A pending asynchronous value read resumes from a retained, partially filled buffer.</summary>
+    [Theory]
+    [InlineData(TdsEnums.SQLIMAGE)]
+    [InlineData(TdsEnums.SQLTEXT)]
+    [InlineData(TdsEnums.SQLNTEXT)]
+    public async Task ReadAsync_FragmentedLegacyLob_ResumesValue(byte type)
+    {
+        // Arrange
+        using LocalAppContextSwitchesHelper switches = new()
+        {
+            UseCompatibilityProcessSni = false,
+            UseCompatibilityAsyncBehaviour = false
+        };
+        byte[] payload = CreatePayload(type, 8193)!;
+        using ManualResetEventSlim releasePrefix = new();
+        using ManualResetEventSlim releaseRemainder = new();
+        TaskCompletionSource<bool> prefixWritten = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource<bool> middleWritten = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        using TdsServer server = CreateServer(type, payload, () =>
+        {
+            prefixWritten.TrySetResult(true);
+            if (!releasePrefix.Wait(TimeSpan.FromSeconds(10)))
+            {
+                throw new TimeoutException("Payload gate was not released.");
+            }
+        }, () =>
+        {
+            middleWritten.TrySetResult(true);
+            if (!releaseRemainder.Wait(TimeSpan.FromSeconds(10)))
+            {
+                throw new TimeoutException("Payload remainder gate was not released.");
+            }
+        });
+        server.Start();
+        using SqlConnection connection = CreateConnection(server);
+        await connection.OpenAsync();
+        using SqlCommand command = new("SELECT payload", connection);
+        using SqlDataReader reader = await command.ExecuteReaderAsync();
+        try
+        {
+            await prefixWritten.Task;
+
+            // Act
+            Task<bool> read = reader.ReadAsync();
+            Assert.False(read.IsCompleted);
+            TdsParserStateObject state = connection.Parser._physicalStateObj;
+            TaskCompletionSource<object> firstPendingRead = state._networkPacketTaskSource;
+            releasePrefix.Set();
+            await middleWritten.Task;
+
+            // Wait for replay to consume the second packet and pend again before allowing continuation.
+            Assert.True(SpinWait.SpinUntil(() =>
+                state.GetSnapshotStatuses().CanContinue &&
+                state._networkPacketTaskSource != null &&
+                state._networkPacketTaskSource != firstPendingRead &&
+                !state._networkPacketTaskSource.Task.IsCompleted, TimeSpan.FromSeconds(3)));
+            releaseRemainder.Set();
+
+            // Assert
+            Assert.True(await read);
+            AssertValue(reader, type, payload);
+            Assert.Equal(42, reader.GetInt32(1));
+            Assert.False(await reader.ReadAsync());
+            Assert.False(await reader.NextResultAsync());
+        }
+        finally
+        {
+            // Cleanup
+            releasePrefix.Set();
+            releaseRemainder.Set();
+        }
+    }
+
+    /// <summary>A pre-cancelled read can be disposed without leaving buffered value data in the session.</summary>
+    [Fact]
+    public async Task ReadAsync_PreCancelledLegacyLob_AllowsNextCommand()
+    {
+        // Arrange
+        byte[] payload = CreatePayload(TdsEnums.SQLIMAGE, 8193)!;
+        using TdsServer server = CreateServer(TdsEnums.SQLIMAGE, payload);
+        server.Start();
+        using SqlConnection connection = CreateConnection(server);
+        await connection.OpenAsync();
+        using SqlCommand command = new("SELECT payload", connection);
+        using CancellationTokenSource cancellation = new();
+        using (SqlDataReader reader = await command.ExecuteReaderAsync())
+        {
+            // Act
+            cancellation.Cancel();
+
+            // Assert
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => reader.ReadAsync(cancellation.Token));
+        }
+        command.CommandText = "SELECT 1";
+        Assert.Equal(1, await command.ExecuteScalarAsync());
+    }
+
+    /// <summary>Sequential binary streaming remains independent of buffered materialization.</summary>
+    [Fact]
+    public void GetStream_LargeLegacyImage_PreservesValue()
+    {
+        // Arrange
+        byte[] payload = CreatePayload(TdsEnums.SQLIMAGE, 1048577)!;
+        using TdsServer server = CreateServer(TdsEnums.SQLIMAGE, payload);
+        server.Start();
+        using SqlConnection connection = CreateConnection(server);
+        connection.Open();
+        using SqlCommand command = new("SELECT payload", connection);
+        using SqlDataReader reader = command.ExecuteReader(CommandBehavior.SequentialAccess);
+        Assert.True(reader.Read());
+        using MemoryStream output = new();
+
+        // Act
+        using (Stream stream = reader.GetStream(0))
+        {
+            stream.CopyTo(output);
+        }
+
+        // Assert
+        Assert.Equal(payload, output.ToArray());
+        Assert.Equal(42, reader.GetInt32(1));
+        Assert.False(reader.Read());
+    }
+
+    /// <summary>Sequential async streaming still spans packets without buffering the declared value.</summary>
+    [Fact]
+    public async Task GetStream_LargeLegacyImage_PreservesValueAsync()
+    {
+        // Arrange
+        byte[] payload = CreatePayload(TdsEnums.SQLIMAGE, 1048577)!;
+        using TdsServer server = CreateServer(TdsEnums.SQLIMAGE, payload);
+        server.Start();
+        using SqlConnection connection = CreateConnection(server);
+        await connection.OpenAsync();
+        using SqlCommand command = new("SELECT payload", connection);
+        using SqlDataReader reader = await command.ExecuteReaderAsync(CommandBehavior.SequentialAccess);
+        Assert.True(await reader.ReadAsync());
+        using MemoryStream output = new();
+
+        // Act
+        using (Stream stream = reader.GetStream(0))
+        {
+            await stream.CopyToAsync(output);
+        }
+
+        // Assert
+        Assert.Equal(payload, output.ToArray());
+        Assert.Equal(42, reader.GetInt32(1));
+        Assert.False(await reader.ReadAsync());
+    }
+
+    /// <summary>Creates patterned binary or text data so split and repeated bytes are observable.</summary>
+    /// <param name="type">Legacy LOB wire type.</param>
+    /// <param name="length">Value length, or -1 for null.</param>
+    /// <returns>The encoded value, or null.</returns>
+    private static byte[]? CreatePayload(byte type, int length)
+    {
+        if (length < 0)
+        {
+            return null;
+        }
+        if (type == TdsEnums.SQLNTEXT)
+        {
+            return Encoding.Unicode.GetBytes(new string('\u6F22', length));
+        }
+        byte[] bytes = new byte[length];
+        for (int i = 0; i < bytes.Length; i++)
+        {
+            bytes[i] = (byte)('A' + i % 26);
+        }
+        return bytes;
+    }
+
+    /// <summary>Starts no resources; the caller starts and owns the returned simulator.</summary>
+    /// <param name="type">Legacy LOB wire type.</param>
+    /// <param name="payload">Encoded value.</param>
+    /// <param name="onPrefixWritten">Optional gate after a payload prefix has reached the transport.</param>
+    /// <param name="onMiddleWritten">Optional gate after a second payload packet has reached the transport.</param>
+    /// <returns>The configured server.</returns>
+    private static TdsServer CreateServer(byte type, byte[]? payload, Action? onPrefixWritten = null, Action? onMiddleWritten = null, int? declaredLength = null)
+    {
+        TdsServerArguments arguments = new() { PacketSize = 4096 };
+        return new TdsServer(new ValueMaterializationServer(arguments, type, payload, onPrefixWritten, onMiddleWritten, declaredLength), arguments);
+    }
+
+    /// <summary>Uses an isolated, unpooled loopback session and bounded network timeouts.</summary>
+    /// <param name="server">The running simulator.</param>
+    /// <returns>An unopened connection owned by the caller.</returns>
+    private static SqlConnection CreateConnection(TdsServer server) => new(new SqlConnectionStringBuilder
+    {
+        DataSource = $"127.0.0.1,{server.EndPoint.Port}",
+        Encrypt = SqlConnectionEncryptOption.Optional,
+        Pooling = false,
+        ConnectTimeout = 5,
+        CommandTimeout = 5,
+        PacketSize = 4096
+    }.ConnectionString);
+
+    /// <summary>Checks the public CLR value, including null and both legacy text encodings.</summary>
+    /// <param name="reader">Reader positioned on the row.</param>
+    /// <param name="type">Legacy LOB wire type.</param>
+    /// <param name="payload">Expected encoded value.</param>
+    private static void AssertValue(SqlDataReader reader, byte type, byte[]? payload)
+    {
+        if (payload == null)
+        {
+            Assert.True(reader.IsDBNull(0));
+            Assert.Equal(DBNull.Value, reader.GetValue(0));
+        }
+        else if (type == TdsEnums.SQLIMAGE)
+        {
+            Assert.Equal(payload, Assert.IsType<byte[]>(reader.GetValue(0)));
+        }
+        else
+        {
+            Encoding encoding = type == TdsEnums.SQLNTEXT ? Encoding.Unicode : Encoding.ASCII;
+            Assert.Equal(encoding.GetString(payload), reader.GetString(0));
+        }
+    }
+}
