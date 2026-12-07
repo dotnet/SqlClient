@@ -55,5 +55,5 @@ steps:
       arguments: >-
         -t:Pack${{ parameters.packageShortName }}
         -p:Configuration=${{ parameters.buildConfiguration }}
-        -p:BuildNumber='$(Build.BuildNumber)'
-        -p:BuildSuffix='${{ parameters.buildSuffix }}'
+        -p:BuildNumber=$(Build.BuildNumber)
+        -p:BuildSuffix=${{ parameters.buildSuffix }}
