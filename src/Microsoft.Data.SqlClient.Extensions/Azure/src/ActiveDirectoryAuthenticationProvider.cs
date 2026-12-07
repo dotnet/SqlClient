@@ -114,7 +114,7 @@ public sealed partial class ActiveDirectoryAuthenticationProvider : SqlAuthentic
         }
 
         string? redirectUri = options.RedirectUri;
-        if (redirectUri is not null && !Uri.TryCreate(redirectUri, UriKind.Absolute, out _))
+        if (redirectUri is not null && !Uri.IsWellFormedUriString(redirectUri, UriKind.Absolute))
         {
             throw new ArgumentException("RedirectUri must be an absolute URI.", nameof(options));
         }

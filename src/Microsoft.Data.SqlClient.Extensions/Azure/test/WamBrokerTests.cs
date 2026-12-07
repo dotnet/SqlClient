@@ -568,12 +568,13 @@ public class WamBrokerTests
     /// An explicitly configured URI takes precedence over broker and browser defaults.
     /// </summary>
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void GetRedirectUri_CustomUri_ReturnsConfiguredUri(bool useWamBroker)
+    [InlineData("msauth.com.contoso.sqlclient://auth", true)]
+    [InlineData("msauth.com.contoso.sqlclient://auth", false)]
+    [InlineData("http://localhost", false)]
+    [InlineData("https://login.microsoftonline.com/common/oauth2/nativeclient", true)]
+    public void GetRedirectUri_CustomUri_ReturnsConfiguredUri(string redirectUri, bool useWamBroker)
     {
         // Arrange
-        const string redirectUri = "msauth.com.contoso.sqlclient://auth";
         var provider = new ActiveDirectoryAuthenticationProvider(
             new ActiveDirectoryAuthenticationProviderOptions
             {
@@ -596,6 +597,8 @@ public class WamBrokerTests
     [InlineData("")]
     [InlineData(" ")]
     [InlineData("/relative")]
+    [InlineData(@"C:\redirect")]
+    [InlineData(@"\\server\redirect")]
     [InlineData("not a uri")]
     public void Ctor_InvalidRedirectUri_ThrowsArgumentException(string redirectUri)
     {
