@@ -14,8 +14,9 @@ See the [release notes](release-notes/6.1/6.1.9.md) for current dependencies and
 ### Fixed
 
 - Fixed out-of-range table references in browse-mode result metadata surfacing as
-  `IndexOutOfRangeException`. Invalid COLINFO table numbers now produce the existing
-  corrupted-stream parsing error. Valid metadata and connection cleanup are unchanged.
+  `IndexOutOfRangeException`. COLINFO table numbers exceeding the preceding TABNAME entries
+  now produce the existing corrupted-stream parsing error (`InvalidOperationException`).
+  Responses without TABNAME, valid metadata, and connection cleanup are unchanged.
   ([#5161](https://github.com/dotnet/SqlClient/pull/5161),
   [#5171](https://github.com/dotnet/SqlClient/pull/5171))
 
