@@ -169,12 +169,14 @@ See the [core release notes](release-notes/8.1/8.1.0-preview1.md) for platform a
 ### Fixed
 
 - Fixed out-of-range table references in browse-mode result metadata surfacing as
-  `IndexOutOfRangeException`. Invalid COLINFO table numbers now produce the existing
-  corrupted-stream parsing error. Valid metadata and connection cleanup are unchanged.
+  `IndexOutOfRangeException`. COLINFO table numbers exceeding the preceding TABNAME entries
+  now produce the existing corrupted-stream parsing error (`InvalidOperationException`).
+  Responses without TABNAME, valid metadata, and connection cleanup are unchanged.
   ([#5161](https://github.com/dotnet/SqlClient/pull/5161))
 - Fixed malformed Always Encrypted enclave-attestation responses allocating or copying
   components before their lengths were validated. HGS, Azure, and None attestation now
-  reject truncated, negative, oversized, or inconsistent component lengths before allocation.
+  reject truncated components and negative, oversized, or inconsistent lengths before
+  allocating or copying the corresponding component buffers.
   HGS report-package sizes must be self-consistent. Valid responses retain the existing
   cryptographic verification and session caching; malformed responses fail through the
   existing attestation-error paths.
