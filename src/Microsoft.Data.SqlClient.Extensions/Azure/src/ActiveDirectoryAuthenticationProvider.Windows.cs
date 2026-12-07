@@ -20,7 +20,7 @@ namespace Microsoft.Data.SqlClient;
 ///     Resolve the parent window handle handed to MSAL's WAM broker (and to the embedded WebView
 ///     on .NET Framework) via <c>WithParentActivityOrWindow</c>. Windows is the only platform
 ///     where MSAL requires a real handle: it throws <c>window_handle_required</c> when the
-///     handle is zero, whereas the Linux and macOS brokers ignore the value entirely.
+///     handle is zero, whereas the macOS broker ignores the value entirely.
 ///   </description></item>
 ///   <item><description>
 ///     Honor the caller-supplied <c>SetParentActivityOrWindowFunc</c> callback when present, and

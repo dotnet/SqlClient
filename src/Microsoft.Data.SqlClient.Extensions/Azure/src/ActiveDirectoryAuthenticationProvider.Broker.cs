@@ -2,7 +2,6 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
-using System.Reflection;
 using System.Runtime.InteropServices;
 using Microsoft.Identity.Client;
 
@@ -14,30 +13,13 @@ namespace Microsoft.Data.SqlClient;
 /// <c>ActiveDirectoryAuthenticationProvider.Windows.cs</c>.
 /// </summary>
 /// <remarks>
-/// MSAL routes brokered authentication through the native <c>msalruntime</c> library shipped by
-/// the <c>Microsoft.Identity.Client.NativeInterop</c> package. That package only carries native
-/// binaries for a subset of runtime identifiers, and the Linux binary additionally links against
-/// desktop libraries that are absent from most server and container images. MSAL throws
-/// <c>MsalClientException("wam_runtime_init_failed")</c> on the first token request when the
-/// native library cannot be loaded, with no fallback to the system browser. This file decides,
-/// once per process, whether the broker can actually be used on the current platform so that
-/// unsupported runtimes fall back to the browser instead of failing outright.
+/// Broker authentication is enabled only on Windows and macOS. Linux retains the non-broker
+/// authentication path.
 /// </remarks>
 public sealed partial class ActiveDirectoryAuthenticationProvider
 {
-    // The broker operating system flag matching the current runtime, or None when the broker
-    // cannot be used here. Computed at most once because none of the inputs (OS, process
-    // architecture, whether the native library can be loaded) change during the process lifetime.
-    //
-    // Deliberately lazy rather than a plain static field initializer. SqlAuthenticationProviderManager
-    // constructs this provider from its own static constructor, so a field initializer would run
-    // the Linux probe -- an assembly load plus dlopen of libmsalruntime.so and its libwebkit2gtk,
-    // libsecret and libx11 dependencies -- during class initialization for every process using
-    // Entra ID authentication. Managed identity, workload identity, service principal and default
-    // credential flows never build a PublicClientApplication, so they must not pay for it, and
-    // triggering an assembly load from a nested type initializer is a loader-ordering hazard.
-    private static readonly Lazy<BrokerOptions.OperatingSystems> s_brokerOperatingSystem =
-        new(DetectBrokerOperatingSystem);
+    private static readonly BrokerOptions.OperatingSystems s_brokerOperatingSystem =
+        DetectBrokerOperatingSystem();
 
     /// <summary>
     /// The <see cref="BrokerOptions.OperatingSystems"/> flag supported by the current runtime, or
@@ -45,7 +27,7 @@ public sealed partial class ActiveDirectoryAuthenticationProvider
     /// available. Exposed as <c>internal</c> for tests.
     /// </summary>
     internal static BrokerOptions.OperatingSystems SupportedBrokerOperatingSystem =>
-        s_brokerOperatingSystem.Value;
+        s_brokerOperatingSystem;
 
     /// <summary>
     /// Whether this provider instance will actually enable the broker: it must be opted in (see
@@ -53,7 +35,7 @@ public sealed partial class ActiveDirectoryAuthenticationProvider
     /// Exposed as <c>internal</c> for tests.
     /// </summary>
     internal bool IsBrokerEnabledOnCurrentPlatform =>
-        _useWamBroker && s_brokerOperatingSystem.Value != BrokerOptions.OperatingSystems.None;
+        _useWamBroker && s_brokerOperatingSystem != BrokerOptions.OperatingSystems.None;
 
     /// <summary>
     /// Resolves the MSAL redirect URI for this provider instance.
@@ -74,15 +56,10 @@ public sealed partial class ActiveDirectoryAuthenticationProvider
     {
         if (IsBrokerEnabledOnCurrentPlatform)
         {
-            switch (s_brokerOperatingSystem.Value)
+            switch (s_brokerOperatingSystem)
             {
                 case BrokerOptions.OperatingSystems.Windows:
                     return s_wamBrokerRedirectUriPrefix + _applicationClientId;
-
-                case BrokerOptions.OperatingSystems.Linux:
-                    // The Linux broker requires the native client redirect URI, which must be
-                    // explicitly enabled on the app registration.
-                    return s_nativeClientRedirectUri;
 
                 case BrokerOptions.OperatingSystems.OSX:
                     return GetMacBrokerRedirectUri(
@@ -157,110 +134,6 @@ public sealed partial class ActiveDirectoryAuthenticationProvider
             return BrokerOptions.OperatingSystems.OSX;
         }
 
-        if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux) && IsLinuxBrokerRuntimeAvailable())
-        {
-            return BrokerOptions.OperatingSystems.Linux;
-        }
-
         return BrokerOptions.OperatingSystems.None;
-    }
-
-    /// <summary>
-    /// Whether the native msalruntime binary can be loaded on the current Linux runtime.
-    /// </summary>
-    /// <remarks>
-    /// Microsoft.Identity.Client.NativeInterop only ships <c>linux-x64</c>. There is no
-    /// <c>linux-arm64</c>, <c>linux-arm</c> or <c>linux-musl-*</c> binary, and the musl RIDs do
-    /// not fall back to <c>linux-x64</c> in the RID graph. Even on <c>linux-x64</c> the binary
-    /// links against <c>libwebkit2gtk</c>, <c>libsecret</c> and <c>libX11</c>, which are absent
-    /// from most server and container images. Rather than guess at that dependency list, this
-    /// attempts the load MSAL would perform and treats a failure as "no broker here".
-    /// </remarks>
-    private static bool IsLinuxBrokerRuntimeAvailable()
-    {
-        #if NETFRAMEWORK
-        // .NET Framework only runs on Windows, so this is unreachable.
-        return false;
-        #else
-        if (RuntimeInformation.ProcessArchitecture != Architecture.X64)
-        {
-            return false;
-        }
-
-        // RuntimeInformation.RuntimeIdentifier is not available on netstandard2.0, but it is a
-        // thin wrapper over this AppContext entry, which the host populates on .NET Core and
-        // later. A null value means we cannot tell, in which case the x64 check above is the
-        // best signal we have.
-        string? runtimeIdentifier = AppContext.GetData("RUNTIME_IDENTIFIER") as string;
-        if (runtimeIdentifier is not null &&
-            runtimeIdentifier.IndexOf("musl", StringComparison.OrdinalIgnoreCase) >= 0)
-        {
-            return false;
-        }
-
-        return CanLoadMsalRuntime();
-        #endif
-    }
-
-    // The name Microsoft.Identity.Client.NativeInterop's P/Invokes use for the native library on
-    // linux-x64. That package picks an architecture-specific name ("msalruntime_x86",
-    // "msalruntime_arm64", and so on), so this value is only correct because the Linux broker is
-    // restricted to x64 above. It resolves to "libmsalruntime.so".
-    private const string LinuxMsalRuntimeLibraryName = "msalruntime";
-
-    /// <summary>
-    /// Attempts to load the native msalruntime library the same way MSAL's P/Invokes would.
-    /// </summary>
-    /// <remarks>
-    /// This resolves through the <c>Microsoft.Identity.Client.NativeInterop</c> assembly so that
-    /// the runtime applies the same deps.json and RID-specific probing paths a <c>DllImport</c>
-    /// from that assembly would use. On Linux that is the whole story: the package's own explicit
-    /// preload builds its path with Windows separators, so the file is never found there and
-    /// resolution falls through to the plain <c>DllImport</c>. Loading the library is side-effect
-    /// free, because the global <c>MSALRUNTIME_Startup</c> initialization only happens when MSAL
-    /// constructs its <c>NativeInterop.Core</c>, and <c>dlopen</c> is reference counted so the
-    /// later load reuses this handle. <c>System.Runtime.InteropServices.NativeLibrary</c> is not
-    /// part of netstandard2.0, so it is invoked reflectively; when it is unavailable (which
-    /// includes .NET Framework, where this path is unreachable anyway) the broker is left
-    /// disabled.
-    /// </remarks>
-    private static bool CanLoadMsalRuntime()
-    {
-        try
-        {
-            Assembly? nativeInterop = Type
-                .GetType("Microsoft.Identity.Client.NativeInterop.Core, Microsoft.Identity.Client.NativeInterop", throwOnError: false)
-                ?.Assembly;
-            if (nativeInterop is null)
-            {
-                return false;
-            }
-
-            Type? nativeLibrary = Type.GetType(
-                "System.Runtime.InteropServices.NativeLibrary, System.Runtime.InteropServices",
-                throwOnError: false);
-            MethodInfo? tryLoad = nativeLibrary
-                ?.GetMethods(BindingFlags.Public | BindingFlags.Static)
-                .FirstOrDefault(static method =>
-                    method.Name == "TryLoad" &&
-                    method.GetParameters() is { Length: 4 } parameters &&
-                    parameters[0].ParameterType == typeof(string) &&
-                    parameters[1].ParameterType == typeof(Assembly));
-            if (tryLoad is null)
-            {
-                return false;
-            }
-
-            object?[] arguments = new object?[] { LinuxMsalRuntimeLibraryName, nativeInterop, null, null };
-
-            return tryLoad.Invoke(null, arguments) is true;
-        }
-        catch (Exception)
-        {
-            // A missing dependency surfaces as a TargetInvocationException wrapping
-            // DllNotFoundException; anything else means we could not determine support. Either
-            // way, leaving the broker disabled keeps the browser fallback available.
-            return false;
-        }
     }
 }

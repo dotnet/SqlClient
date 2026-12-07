@@ -43,8 +43,7 @@ public sealed partial class ActiveDirectoryAuthenticationProvider : SqlAuthentic
     // the client id of the registered application.
     private const string s_wamBrokerRedirectUriPrefix = "ms-appx-web://microsoft.aad.brokerplugin/";
 
-    // Redirect URI required by the Linux broker, and used on .NET Framework when the broker is
-    // not in use (legacy embedded WebView path).
+    // Redirect URI used on .NET Framework without the broker (legacy embedded WebView path).
     private const string s_nativeClientRedirectUri = "https://login.microsoftonline.com/common/oauth2/nativeclient";
 
     // Redirect URI the macOS broker expects from a bundled application. The host application's
@@ -69,7 +68,7 @@ public sealed partial class ActiveDirectoryAuthenticationProvider : SqlAuthentic
     private readonly string _applicationClientId = s_sqlClientApplicationId;
 
     // True when this provider should enable the native authentication broker (Windows Account
-    // Manager on Windows, msalruntime broker on Linux and macOS) for interactive Entra ID flows.
+    // Manager on Windows, msalruntime broker on macOS) for interactive Entra ID flows.
     // Always true for the SqlClient first-party app id; for caller-supplied app ids, opt-in via
     // the Options-pattern constructor.
     private readonly bool _useWamBroker = false;
@@ -352,8 +351,8 @@ public sealed partial class ActiveDirectoryAuthenticationProvider : SqlAuthentic
                 * To do that, we need to construct a PublicClientApplication instance.
                 *
                 * The redirect URI depends on which broker, if any, is in play: the WAM URI on
-                * Windows, the native client URI on Linux, and a bundle-derived URI on macOS. See
-                * GetRedirectUri for details.
+                * Windows and a bundle-derived URI on macOS. Linux uses the system browser URI.
+                * See GetRedirectUri for details.
                 *
                 * The Entra ID app registration for the configured client id must list the
                 * resulting redirect URI for brokered authentication to succeed.
@@ -984,16 +983,14 @@ public sealed partial class ActiveDirectoryAuthenticationProvider : SqlAuthentic
         if (IsBrokerEnabledOnCurrentPlatform)
         {
             // Enable the native authentication broker for all supported authentication modes:
-            // the Windows Account Manager (WAM) on Windows, and the msalruntime broker on Linux
-            // and macOS. The broker provides enhanced security by enabling device-based
+            // the Windows Account Manager (WAM) on Windows, and the msalruntime broker on
+            // macOS. The broker provides enhanced security by enabling device-based
             // Conditional Access policies.
             //
             // MSAL only degrades to a browser flow when the broker is unusable on Windows. On
-            // Linux and macOS it surfaces the broker failure to the caller instead, so
-            // s_brokerOperatingSystem is already restricted to runtimes where msalruntime loads.
-            // Whether the OS broker itself is present (the microsoft-identity-broker package on
-            // Linux, the Company Portal on macOS) can only be determined at request time.
-            builder.WithBroker(new BrokerOptions(s_brokerOperatingSystem.Value));
+            // macOS it surfaces the broker failure to the caller instead. Whether Company
+            // Portal is present on macOS can only be determined at request time.
+            builder.WithBroker(new BrokerOptions(s_brokerOperatingSystem));
         }
 
         builder.WithLogging(AuthenticationLogger.MsalLogger, enablePiiLogging: false);
@@ -1020,7 +1017,7 @@ public sealed partial class ActiveDirectoryAuthenticationProvider : SqlAuthentic
             // Non-Windows (Linux / macOS / Android / iOS / MAUI on .NET). Forward the
             // caller-supplied callback to MSAL so interactive flows can parent their UI to the
             // host Activity / UIViewController. MSAL currently ignores the parent handle when the
-            // Linux or macOS broker is in effect, so the broker dialog is centered on screen.
+            // macOS broker is in effect, so the broker dialog is centered on screen.
             // The callback is snapshotted at PCA build time; callers who update the callback
             // after the PCA is cached must invoke ClearUserTokenCache() to pick up the change.
             Func<object>? parentActivityOrWindowFunc = _parentActivityOrWindowFunc;

@@ -18,7 +18,7 @@ public class WamBrokerTests
     // MSAL's fixed Windows broker redirect URI prefix. Must match the constant in the provider.
     private const string BrokerRedirectUriPrefix = "ms-appx-web://microsoft.aad.brokerplugin/";
 
-    // Redirect URI required by the Linux broker. Must match the constant in the provider.
+    // Redirect URI used by the .NET Framework embedded WebView.
     private const string NativeClientRedirectUri = "https://login.microsoftonline.com/common/oauth2/nativeclient";
 
     // Redirect URI the macOS broker expects from a non-bundled executable or script. Must match
@@ -328,9 +328,7 @@ public class WamBrokerTests
     }
 
     /// <summary>
-    /// The broker is supported on Windows, macOS and x64 glibc Linux where the native
-    /// msalruntime binary can be loaded. This asserts the platform detection agrees with the
-    /// runtime we are executing on, so the matrix legs each cover their own platform.
+    /// The broker is supported only on Windows and macOS, regardless of native Linux libraries.
     /// </summary>
     [Fact]
     public void SupportedBrokerOperatingSystem_MatchesCurrentPlatform()
@@ -350,34 +348,6 @@ public class WamBrokerTests
             // so the broker is available on every macOS host.
             Assert.Equal(BrokerOptions.OperatingSystems.OSX, actual);
         }
-        // .NET Framework runs only on Windows and lacks the native-library probing APIs.
-        #if NET
-        else if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
-        {
-            // Microsoft.Identity.Client.NativeInterop only ships a linux-x64 msalruntime, and
-            // that binary needs desktop libraries most images lack, so unsupported runtimes must
-            // fall back to the system browser.
-            string? rid = AppContext.GetData("RUNTIME_IDENTIFIER") as string;
-            bool architectureSupported =
-                RuntimeInformation.ProcessArchitecture == Architecture.X64 &&
-                (rid is null || rid.IndexOf("musl", StringComparison.OrdinalIgnoreCase) < 0);
-
-            if (!architectureSupported)
-            {
-                Assert.Equal(BrokerOptions.OperatingSystems.None, actual);
-            }
-            else
-            {
-                // Whether msalruntime loads depends on which packages the agent has installed,
-                // so resolve it independently here rather than hard-coding an expectation. This
-                // is the only leg that exercises the native probe, so it has to pin the
-                // correlation instead of accepting either answer.
-                Assert.Equal(
-                    CanLoadMsalRuntime() ? BrokerOptions.OperatingSystems.Linux : BrokerOptions.OperatingSystems.None,
-                    actual);
-            }
-        }
-        #endif
         else
         {
             Assert.Equal(BrokerOptions.OperatingSystems.None, actual);
@@ -398,7 +368,6 @@ public class WamBrokerTests
         {
             BrokerOptions.OperatingSystems.None,
             BrokerOptions.OperatingSystems.Windows,
-            BrokerOptions.OperatingSystems.Linux,
             BrokerOptions.OperatingSystems.OSX,
         });
     }
@@ -415,8 +384,7 @@ public class WamBrokerTests
     }
 
     /// <summary>
-    /// The broker is enabled for the first-party application id on every platform where the
-    /// native msalruntime binary is available, which now includes Linux and macOS.
+    /// The broker is enabled for the first-party application id only on Windows and macOS.
     /// </summary>
     [Fact]
     public void IsBrokerEnabledOnCurrentPlatform_FirstPartyAppId_TracksPlatformSupport()
@@ -432,8 +400,7 @@ public class WamBrokerTests
 
     /// <summary>
     /// Each broker expects its own redirect URI scheme. Windows uses the WAM URI suffixed with
-    /// the client id, Linux requires the native client URI, and macOS derives the URI from the
-    /// host application bundle.
+    /// the client id, and macOS derives the URI from the host application bundle.
     /// </summary>
     [Fact]
     public void GetRedirectUri_BrokerEnabled_UsesPlatformBrokerRedirectUri()
@@ -452,24 +419,49 @@ public class WamBrokerTests
     }
 
     /// <summary>
-    /// The Linux broker rejects the WAM redirect URI; it requires the native client URI to be
-    /// enabled on the app registration. Pinning the value here guards against reintroducing the
-    /// WAM URI on non-Windows platforms.
+    /// Linux never enables the broker, even when requested for either application registration.
     /// </summary>
-    [Fact]
-    public void GetRedirectUri_LinuxBroker_UsesNativeClientRedirectUri()
+    [ConditionalTheory(typeof(Config), nameof(Config.OnLinux))]
+    [InlineData(SqlClientApplicationId)]
+    [InlineData(TestCustomAppId)]
+    public void IsBrokerEnabledOnCurrentPlatform_LinuxWithOptIn_IsFalse(string applicationClientId)
     {
-        if (ActiveDirectoryAuthenticationProvider.SupportedBrokerOperatingSystem
-            != BrokerOptions.OperatingSystems.Linux)
-        {
-            return;
-        }
+        // Arrange
+        var provider = new ActiveDirectoryAuthenticationProvider(
+            new ActiveDirectoryAuthenticationProviderOptions
+            {
+                ApplicationClientId = applicationClientId,
+                UseWamBroker = true,
+            });
 
-        var provider = new ActiveDirectoryAuthenticationProvider();
+        // Act
+        bool actual = provider.IsBrokerEnabledOnCurrentPlatform;
 
-        Assert.Equal(
-            NativeClientRedirectUri,
-            provider.GetRedirectUri(SqlAuthenticationMethod.ActiveDirectoryInteractive));
+        // Assert
+        Assert.False(actual);
+    }
+
+    /// <summary>
+    /// Linux retains the system-browser redirect URI even when the caller requests a broker.
+    /// </summary>
+    [ConditionalTheory(typeof(Config), nameof(Config.OnLinux))]
+    [InlineData(SqlClientApplicationId)]
+    [InlineData(TestCustomAppId)]
+    public void GetRedirectUri_LinuxWithOptIn_UsesSystemBrowserRedirectUri(string applicationClientId)
+    {
+        // Arrange
+        var provider = new ActiveDirectoryAuthenticationProvider(
+            new ActiveDirectoryAuthenticationProviderOptions
+            {
+                ApplicationClientId = applicationClientId,
+                UseWamBroker = true,
+            });
+
+        // Act
+        string actual = provider.GetRedirectUri(SqlAuthenticationMethod.ActiveDirectoryInteractive);
+
+        // Assert
+        Assert.Equal("http://localhost", actual);
     }
 
     /// <summary>
@@ -611,9 +603,7 @@ public class WamBrokerTests
     }
 
     /// <summary>
-    /// The redirect URI must never carry a client id on Linux or macOS. Those brokers key off a
-    /// fixed URI or the host bundle, so a client-id-suffixed URI would silently fail to match the
-    /// app registration.
+    /// The macOS broker redirect URI uses the host bundle, not the client id.
     /// </summary>
     [Fact]
     public void GetRedirectUri_NonWindowsBroker_DoesNotEmbedClientId()
@@ -621,8 +611,7 @@ public class WamBrokerTests
         BrokerOptions.OperatingSystems brokerOs =
             ActiveDirectoryAuthenticationProvider.SupportedBrokerOperatingSystem;
 
-        if (brokerOs != BrokerOptions.OperatingSystems.Linux &&
-            brokerOs != BrokerOptions.OperatingSystems.OSX)
+        if (brokerOs != BrokerOptions.OperatingSystems.OSX)
         {
             return;
         }
@@ -668,31 +657,6 @@ public class WamBrokerTests
         Assert.Contains("test message", exception.Message, StringComparison.Ordinal);
     }
 
-    // NativeLibrary is available only on modern .NET; .NET Framework cannot run the Linux probe.
-    #if NET
-    /// <summary>
-    /// Independently resolves whether the native msalruntime library can be loaded, mirroring
-    /// what the provider does but without reusing its implementation. Only meaningful on
-    /// linux-x64, the single runtime identifier the library ships for on Linux.
-    /// </summary>
-    private static bool CanLoadMsalRuntime()
-    {
-        try
-        {
-            Assembly? nativeInterop = Type
-                .GetType("Microsoft.Identity.Client.NativeInterop.Core, Microsoft.Identity.Client.NativeInterop", throwOnError: false)
-                ?.Assembly;
-
-            return nativeInterop is not null &&
-                NativeLibrary.TryLoad("msalruntime", nativeInterop, null, out _);
-        }
-        catch (Exception)
-        {
-            return false;
-        }
-    }
-    #endif
-
     /// <summary>
     /// Returns the redirect URI the current platform's broker expects for a given client id.
     /// </summary>
@@ -700,7 +664,6 @@ public class WamBrokerTests
         ActiveDirectoryAuthenticationProvider.SupportedBrokerOperatingSystem switch
         {
             BrokerOptions.OperatingSystems.Windows => BrokerRedirectUriPrefix + applicationClientId,
-            BrokerOptions.OperatingSystems.Linux => NativeClientRedirectUri,
             BrokerOptions.OperatingSystems.OSX => MacUnsignedAppRedirectUri,
             _ => throw new InvalidOperationException("The broker is not supported on this platform."),
         };

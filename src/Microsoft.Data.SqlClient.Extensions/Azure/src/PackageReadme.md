@@ -174,6 +174,9 @@ user must also have database access.
 See the [custom application ID sample](https://github.com/dotnet/SqlClient/blob/main/doc/samples/ApplicationClientIdAzureAuthenticationProvider.cs)
 and the [MSAL parent window requirements](https://learn.microsoft.com/entra/msal/dotnet/acquiring-tokens/desktop-mobile/wam#parent-window-handles).
 
+Broker authentication is enabled only on Windows and macOS. On Linux, interactive authentication
+continues to use the system browser, even when `UseWamBroker` is set to `true`.
+
 ### Broker redirect URIs on macOS
 
 SqlClient discovers the host application's bundle identifier through Foundation and selects
