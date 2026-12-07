@@ -6,6 +6,34 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 
 > **Note:** Releases are sorted in reverse chronological order (newest first).
 
+## [Stable Release 7.0.5]
+
+See the [core release notes](release-notes/7.0/7.0.5.md) for platform and dependency details.
+
+### Fixed
+
+- Fixed out-of-range table references in browse-mode result metadata surfacing as
+  `IndexOutOfRangeException`. Invalid COLINFO table numbers now produce the existing
+  corrupted-stream parsing error. Valid metadata and connection cleanup are unchanged.
+  ([#5161](https://github.com/dotnet/SqlClient/pull/5161),
+  [#5172](https://github.com/dotnet/SqlClient/pull/5172))
+
+- Fixed malformed Always Encrypted enclave-attestation responses allocating or copying
+  components before their lengths were validated. HGS, Azure, and None attestation now
+  reject truncated, negative, oversized, or inconsistent component lengths before allocation.
+  HGS report-package sizes must be self-consistent. Valid responses retain the existing
+  cryptographic verification and session caching; malformed responses fail through the
+  existing attestation-error paths.
+  ([#5162](https://github.com/dotnet/SqlClient/pull/5162),
+  [#5175](https://github.com/dotnet/SqlClient/pull/5175))
+
+### Companion packages
+
+- Released Microsoft.Data.SqlClient.AlwaysEncrypted.AzureKeyVaultProvider 7.0.5. See [release notes](release-notes/add-ons/AzureKeyVaultProvider/7.0/7.0.5.md).
+- Released Microsoft.Data.SqlClient.Extensions.Abstractions 7.0.5. See [release notes](release-notes/Extensions/Abstractions/7.0/7.0.5.md).
+- Released Microsoft.Data.SqlClient.Extensions.Azure 7.0.5. See [release notes](release-notes/Extensions/Azure/7.0/7.0.5.md).
+- Released Microsoft.Data.SqlClient.Internal.Logging 7.0.5. See [release notes](release-notes/Internal/Logging/7.0/7.0.5.md).
+
 ## [Stable Release 8.0.0] - 2026-11-26
 
 The driver and four companion packages align at `8.0.0`, with `AssemblyVersion 8.0.0.0`.
