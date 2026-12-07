@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <root>
   <resheader name="resmimetype">
     <value>text/microsoft-resx</value>
@@ -13,15 +13,42 @@
     <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
   </resheader>
   <data name="SQL_CannotCreateAuthProvider" xml:space="preserve">
-    <value>Не удалось создать экземпляр поставщика проверки подлинности с типом "{1}" для "{0}".</value>
+    <value>Не удалось создать экземпляр поставщика проверки подлинности с типом '{1}' для '{0}'.</value>
   </data>
   <data name="SQL_CannotCreateAuthInitializer" xml:space="preserve">
-    <value>Не удалось создать экземпляр SqlAuthenticationInitializer с типом "{0}".</value>
+    <value>Не удалось создать экземпляр SqlAuthenticationInitializer типа '{0}'.</value>
   </data>
   <data name="SQL_UnsupportedAuthenticationByProvider" xml:space="preserve">
     <value>Поставщик "{0}" не поддерживает проверку подлинности "{1}".</value>
   </data>
   <data name="SQL_UnsupportedAuthentication" xml:space="preserve">
     <value>Проверка подлинности "{0}" не поддерживается.</value>
+  </data>
+  <data name="SQL_InvalidAuthenticationProviderCollection" xml:space="preserve">
+    <value>Свойство конфигурации проверки подлинности "providers" должно быть ProviderSettingsCollection.</value>
+  </data>
+  <data name="SQL_InvalidAuthenticationBrokerValue" xml:space="preserve">
+    <value>Недопустимое значение конфигурации проверки подлинности "{0}" для "useWamBroker". Ожидается "true" или "false".</value>
+  </data>
+  <data name="SQL_MissingAuthenticationConfigurationProperty" xml:space="preserve">
+    <value>В конфигурации проверки подлинности отсутствует свойство "{0}".</value>
+  </data>
+  <data name="SQL_InvalidAuthenticationConfigurationPropertyType" xml:space="preserve">
+    <value>Свойство конфигурации проверки подлинности '{0}' должно быть строкой.</value>
+  </data>
+  <data name="SQL_InvalidAuthenticationConfigurationHandler" xml:space="preserve">
+    <value>Раздел конфигурации проверки подлинности "{0}" должен использовать обработчик "{1}". Найдено: "{2}".</value>
+  </data>
+  <data name="SQL_InvalidAuthenticationInitializerInstance" xml:space="preserve">
+    <value>Настроенный инициализатор должен создавать экземпляр SqlAuthenticationInitializer, отличный от null.</value>
+  </data>
+  <data name="SQL_InvalidAuthenticationProviderInstance" xml:space="preserve">
+    <value>Настроенный поставщик должен создавать экземпляр SqlAuthenticationProvider, отличный от null.</value>
+  </data>
+  <data name="SQL_CannotRegisterAuthProvider" xml:space="preserve">
+    <value>Не удалось зарегистрировать настроенный поставщик проверки подлинности '{1}' для метода '{0}'.</value>
+  </data>
+  <data name="SQL_EmptyAccessToken" xml:space="preserve">
+    <value>AccessToken не должен быть равен null или быть пустым.</value>
   </data>
 </root>

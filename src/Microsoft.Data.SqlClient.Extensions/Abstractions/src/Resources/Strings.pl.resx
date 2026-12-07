@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <root>
   <resheader name="resmimetype">
     <value>text/microsoft-resx</value>
@@ -23,5 +23,32 @@
   </data>
   <data name="SQL_UnsupportedAuthentication" xml:space="preserve">
     <value>Uwierzytelnianie „{0}” nie jest obsługiwane.</value>
+  </data>
+  <data name="SQL_InvalidAuthenticationProviderCollection" xml:space="preserve">
+    <value>Właściwość „providers” w konfiguracji uwierzytelniania musi być ProviderSettingsCollection.</value>
+  </data>
+  <data name="SQL_InvalidAuthenticationBrokerValue" xml:space="preserve">
+    <value>Nieprawidłowa wartość konfiguracji uwierzytelniania „{0}” dla elementu „useWamBroker”. Oczekiwana wartość to „true” lub „false”.</value>
+  </data>
+  <data name="SQL_MissingAuthenticationConfigurationProperty" xml:space="preserve">
+    <value>W konfiguracji uwierzytelniania brakuje właściwości „{0}”.</value>
+  </data>
+  <data name="SQL_InvalidAuthenticationConfigurationPropertyType" xml:space="preserve">
+    <value>Właściwość konfiguracji uwierzytelniania „{0}” musi być ciągiem.</value>
+  </data>
+  <data name="SQL_InvalidAuthenticationConfigurationHandler" xml:space="preserve">
+    <value>Sekcja konfiguracji uwierzytelniania '{0}' musi używać '{1}' obsługi; znaleziono '{2}'.</value>
+  </data>
+  <data name="SQL_InvalidAuthenticationInitializerInstance" xml:space="preserve">
+    <value>Skonfigurowany inicjator musi utworzyć wystąpienie SqlAuthenticationInitializer o innej wartości niż null.</value>
+  </data>
+  <data name="SQL_InvalidAuthenticationProviderInstance" xml:space="preserve">
+    <value>Skonfigurowany dostawca musi utworzyć wystąpienie SqlAuthenticationProvider, którego wartość nie jest null.</value>
+  </data>
+  <data name="SQL_CannotRegisterAuthProvider" xml:space="preserve">
+    <value>Nie można zarejestrować skonfigurowanego dostawcy uwierzytelniania '{1}' dla metody '{0}'.</value>
+  </data>
+  <data name="SQL_EmptyAccessToken" xml:space="preserve">
+    <value>Token dostępu nie może mieć wartości null ani być pusty.</value>
   </data>
 </root>
