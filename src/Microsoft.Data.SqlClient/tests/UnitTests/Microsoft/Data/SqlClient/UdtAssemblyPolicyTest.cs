@@ -126,6 +126,28 @@ public class UdtAssemblyPolicyTest
 
     #if NET
     /// <summary>
+    /// Preserves negotiated spatial version binding when the legacy escape hatch is enabled.
+    /// </summary>
+    [Fact]
+    public void TryLoad_LegacySpatialVersion_UsesNegotiatedVersion()
+    {
+        // Arrange
+        using PolicyScope scope = new(legacy: true);
+        Assembly spatial = typeof(global::Microsoft.SqlServer.Types.SqlHierarchyId).Assembly;
+        AssemblyName reference = spatial.GetName();
+        reference.Version = new Version(99, 0, 0, 0);
+        Version negotiated = new(10, 0, 0, 0);
+
+        // Act
+        bool permitted = UdtAssemblyPolicy.TryLoad(reference, negotiated, out Assembly? loaded);
+
+        // Assert
+        Assert.True(permitted);
+        Assert.Same(spatial, loaded);
+        Assert.Equal(negotiated, reference.Version);
+    }
+
+    /// <summary>
     /// Allows the application's newer Microsoft-signed spatial package for an older type system.
     /// </summary>
     [Fact]

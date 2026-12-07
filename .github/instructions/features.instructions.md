@@ -440,11 +440,14 @@ loaded the driver, since that is the context its `Assembly.Load` calls resolve
 into. An application that loads its UDT assembly into a separate (for example
 collectible) context must name it on the allow list. The driver holds only weak
 references to the assemblies it has observed, so this policy never prevents a
-collectible context from unloading.
+collectible context from unloading. UDT attribute validation also caches types
+with weak keys, so inspecting an accepted or rejected type does not retain its
+collectible context.
 
 Setting `UseLegacyUdtAssemblyLoad` disables the policy entirely and restores the
-pre-policy behavior. It is a temporary compatibility escape hatch, not a
-supported configuration.
+pre-policy behavior, including spatial version normalization to the connection's
+negotiated type system version. It is a temporary compatibility escape hatch,
+not a supported configuration.
 
 Applications that use custom UDTs whose assemblies are loaded on demand must name
 them explicitly through the `Microsoft.Data.SqlClient.UdtAssemblyAllowList`

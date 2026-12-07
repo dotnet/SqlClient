@@ -226,6 +226,11 @@ internal static class UdtAssemblyPolicy
 
         if (LegacyBehaviorEnabled)
         {
+            if (IsSqlServerTypesAssembly(asmRef) && typeSystemAssemblyVersion is not null)
+            {
+                asmRef.Version = typeSystemAssemblyVersion;
+            }
+
             assembly = Assembly.Load(asmRef);
             return true;
         }
