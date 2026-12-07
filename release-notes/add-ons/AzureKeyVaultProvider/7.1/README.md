@@ -1,10 +1,10 @@
 # Microsoft.Data.SqlClient.AlwaysEncrypted.AzureKeyVaultProvider 7.1 Releases
 
-The following `Microsoft.Data.SqlClient.AlwaysEncrypted.AzureKeyVaultProvider`
-7.1 releases have been shipped:
+The following `Microsoft.Data.SqlClient.AlwaysEncrypted.AzureKeyVaultProvider` 7.1 release notes are available:
 
 | Release Date | Description | Notes |
 | :-- | :-- | :--: |
+| | 7.1.3 | [Release Notes](7.1.3.md) |
 | 2026-07-09 | 7.1.0-preview2 | [Release Notes](7.1.0-preview2.md) |
 | 2026-08-26 | 7.1.0-preview3 | [Release Notes](7.1.0-preview3.md) |
 | 2026-09-17 | 7.1.0 | [Release Notes](7.1.0.md) |
