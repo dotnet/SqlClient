@@ -14,7 +14,10 @@ namespace Microsoft.Data.SqlClient
 
         /// <include file='../doc/ActiveDirectoryAuthenticationProviderOptions.xml' path='docs/members[@name="ActiveDirectoryAuthenticationProviderOptions"]/ApplicationClientId/*'/>
         public string? ApplicationClientId { get; set; }
-        
+
+        /// <include file='../doc/ActiveDirectoryAuthenticationProviderOptions.xml' path='docs/members[@name="ActiveDirectoryAuthenticationProviderOptions"]/RedirectUri/*'/>
+        public string? RedirectUri { get; set; }
+
         /// <include file='../doc/ActiveDirectoryAuthenticationProviderOptions.xml' path='docs/members[@name="ActiveDirectoryAuthenticationProviderOptions"]/UseWamBroker/*'/>
         public bool UseWamBroker { get; set; }
     }

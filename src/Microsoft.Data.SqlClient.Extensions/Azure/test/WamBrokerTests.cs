@@ -447,7 +447,7 @@ public class WamBrokerTests
 
         Assert.Equal(
             ExpectedBrokerRedirectUri(SqlClientApplicationId),
-            provider.GetRedirectUri(SqlAuthenticationMethod.ActiveDirectoryInteractive));
+            provider.GetRedirectUri());
     }
 
     /// <summary>
@@ -468,15 +468,14 @@ public class WamBrokerTests
 
         Assert.Equal(
             NativeClientRedirectUri,
-            provider.GetRedirectUri(SqlAuthenticationMethod.ActiveDirectoryInteractive));
+            provider.GetRedirectUri());
     }
 
     /// <summary>
-    /// The macOS broker derives the redirect URI from the host application bundle. The test host
-    /// is not a bundled application, so it must get the fixed unsigned-app URI.
+    /// Without an explicit redirect URI, the macOS broker uses the unsigned-app default.
     /// </summary>
     [Fact]
-    public void GetRedirectUri_MacBroker_NonBundledHost_UsesUnsignedAppRedirectUri()
+    public void GetRedirectUri_MacBroker_NoOverride_UsesUnsignedAppRedirectUri()
     {
         if (ActiveDirectoryAuthenticationProvider.SupportedBrokerOperatingSystem
             != BrokerOptions.OperatingSystems.OSX)
@@ -484,11 +483,14 @@ public class WamBrokerTests
             return;
         }
 
+        // Arrange
         var provider = new ActiveDirectoryAuthenticationProvider();
 
-        Assert.Equal(
-            MacUnsignedAppRedirectUri,
-            provider.GetRedirectUri(SqlAuthenticationMethod.ActiveDirectoryInteractive));
+        // Act
+        string actual = provider.GetRedirectUri();
+
+        // Assert
+        Assert.Equal(MacUnsignedAppRedirectUri, actual);
     }
 
     /// <summary>
@@ -505,11 +507,11 @@ public class WamBrokerTests
         #if NETFRAMEWORK
         Assert.Equal(
             NativeClientRedirectUri,
-            provider.GetRedirectUri(SqlAuthenticationMethod.ActiveDirectoryInteractive));
+            provider.GetRedirectUri());
         #else
         Assert.Equal(
             "http://localhost",
-            provider.GetRedirectUri(SqlAuthenticationMethod.ActiveDirectoryInteractive));
+            provider.GetRedirectUri());
         #endif
     }
 
@@ -535,7 +537,7 @@ public class WamBrokerTests
 
         Assert.Equal(
             ExpectedBrokerRedirectUri(TestCustomAppId),
-            provider.GetRedirectUri(SqlAuthenticationMethod.ActiveDirectoryInteractive));
+            provider.GetRedirectUri());
     }
 
     /// <summary>
@@ -556,24 +558,143 @@ public class WamBrokerTests
         }
 
         var provider = new ActiveDirectoryAuthenticationProvider();
-        string redirectUri = provider.GetRedirectUri(SqlAuthenticationMethod.ActiveDirectoryInteractive);
+        string redirectUri = provider.GetRedirectUri();
 
         Assert.DoesNotContain(SqlClientApplicationId, redirectUri, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain(BrokerRedirectUriPrefix, redirectUri, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>
-    /// The redirect URI is part of the PublicClientApplication cache key, so it must be stable
-    /// across calls for a given provider instance.
+    /// An explicitly configured URI takes precedence over broker and browser defaults.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void GetRedirectUri_CustomUri_ReturnsConfiguredUri(bool useWamBroker)
+    {
+        // Arrange
+        const string redirectUri = "msauth.com.contoso.sqlclient://auth";
+        var provider = new ActiveDirectoryAuthenticationProvider(
+            new ActiveDirectoryAuthenticationProviderOptions
+            {
+                ApplicationClientId = TestCustomAppId,
+                UseWamBroker = useWamBroker,
+                RedirectUri = redirectUri,
+            });
+
+        // Act
+        string actual = provider.GetRedirectUri();
+
+        // Assert
+        Assert.Equal(redirectUri, actual);
+    }
+
+    /// <summary>
+    /// Invalid explicit URIs are rejected instead of silently selecting a platform default.
+    /// </summary>
+    [Theory]
+    [InlineData("")]
+    [InlineData(" ")]
+    [InlineData("/relative")]
+    [InlineData("not a uri")]
+    public void Ctor_InvalidRedirectUri_ThrowsArgumentException(string redirectUri)
+    {
+        // Arrange
+        var options = new ActiveDirectoryAuthenticationProviderOptions { RedirectUri = redirectUri };
+
+        // Act
+        ArgumentException exception = Assert.Throws<ArgumentException>(
+            () => new ActiveDirectoryAuthenticationProvider(options));
+
+        // Assert
+        Assert.Equal(nameof(options), exception.ParamName);
+        Assert.Contains("RedirectUri", exception.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Mutating the options after construction does not change a provider's redirect identity.
     /// </summary>
     [Fact]
-    public void GetRedirectUri_IsStableAcrossCalls()
+    public void GetRedirectUri_OptionsChanged_PreservesConfiguredUri()
     {
-        var provider = new ActiveDirectoryAuthenticationProvider();
+        // Arrange
+        const string redirectUri = "msauth.com.contoso.sqlclient://auth";
+        var options = new ActiveDirectoryAuthenticationProviderOptions { RedirectUri = redirectUri };
+        var provider = new ActiveDirectoryAuthenticationProvider(options);
 
-        Assert.Equal(
-            provider.GetRedirectUri(SqlAuthenticationMethod.ActiveDirectoryInteractive),
-            provider.GetRedirectUri(SqlAuthenticationMethod.ActiveDirectoryIntegrated));
+        // Act
+        options.RedirectUri = "msauth.com.contoso.other://auth";
+        string actual = provider.GetRedirectUri();
+
+        // Assert
+        Assert.Equal(redirectUri, actual);
+    }
+
+    /// <summary>
+    /// Configured redirect URIs reach MSAL and separate cached clients for the same application.
+    /// </summary>
+    [Fact]
+    public async Task GetPublicClientAppInstanceAsync_DifferentRedirectUris_UsesSeparateClients()
+    {
+        // Arrange
+        const string firstUri = "msauth.com.contoso.first://auth";
+        const string secondUri = "msauth.com.contoso.second://auth";
+        const string authority = "https://login.microsoftonline.com/11111111-2222-3333-4444-555555555555";
+        var first = new ActiveDirectoryAuthenticationProvider(
+            new ActiveDirectoryAuthenticationProviderOptions
+            {
+                ApplicationClientId = TestCustomAppId,
+                RedirectUri = firstUri,
+            });
+        var second = new ActiveDirectoryAuthenticationProvider(
+            new ActiveDirectoryAuthenticationProviderOptions
+            {
+                ApplicationClientId = TestCustomAppId,
+                RedirectUri = secondUri,
+            });
+        var firstKey = new ActiveDirectoryAuthenticationProvider.PublicClientAppKey(
+            authority,
+            first.GetRedirectUri(),
+            first.ApplicationClientId
+            // .NET Framework includes the embedded WebView parent callback in the cache key.
+            #if NETFRAMEWORK
+            , null
+            #endif
+        );
+        var secondKey = new ActiveDirectoryAuthenticationProvider.PublicClientAppKey(
+            authority,
+            second.GetRedirectUri(),
+            second.ApplicationClientId
+            #if NETFRAMEWORK
+            , null
+            #endif
+        );
+
+        try
+        {
+            // Act
+            IPublicClientApplication firstClient =
+                await first.GetPublicClientAppInstanceAsync(firstKey, CancellationToken.None)
+                    .ConfigureAwait(false);
+            IPublicClientApplication secondClient =
+                await second.GetPublicClientAppInstanceAsync(secondKey, CancellationToken.None)
+                    .ConfigureAwait(false);
+            IPublicClientApplication reused =
+                await first.GetPublicClientAppInstanceAsync(firstKey, CancellationToken.None)
+                    .ConfigureAwait(false);
+
+            // Assert
+            Assert.Equal(firstUri, firstClient.AppConfig.RedirectUri);
+            Assert.Equal(secondUri, secondClient.AppConfig.RedirectUri);
+            Assert.NotSame(firstClient, secondClient);
+            Assert.Same(firstClient, reused);
+        }
+        finally
+        {
+            // Cleanup
+            ActiveDirectoryAuthenticationProvider.s_pcaMap.TryRemove(firstKey, out _);
+            ActiveDirectoryAuthenticationProvider.s_pcaMap.TryRemove(secondKey, out _);
+        }
     }
 
     /// <summary>

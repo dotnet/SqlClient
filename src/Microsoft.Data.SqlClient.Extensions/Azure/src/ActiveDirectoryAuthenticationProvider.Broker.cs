@@ -58,20 +58,18 @@ public sealed partial class ActiveDirectoryAuthenticationProvider
     /// <summary>
     /// Resolves the MSAL redirect URI for this provider instance.
     /// </summary>
-    /// <param name="authenticationMethod">
-    /// The authentication method being attempted, used to describe failures.
-    /// </param>
+    /// <returns>The configured redirect URI, or the platform default when none was supplied.</returns>
     /// <remarks>
     /// Each broker uses a different redirect URI scheme, and the Entra ID app registration for the
     /// configured client id must list the URI selected here.
     /// </remarks>
-    /// <exception cref="Extensions.Azure.AuthenticationException">
-    /// The host is a bundled macOS application using SqlClient's first-party application id. Such
-    /// applications need a redirect URI derived from their own bundle identifier, which can only
-    /// be registered on an app registration the caller controls.
-    /// </exception>
-    internal string GetRedirectUri(SqlAuthenticationMethod authenticationMethod)
+    internal string GetRedirectUri()
     {
+        if (_redirectUri is not null)
+        {
+            return _redirectUri;
+        }
+
         if (IsBrokerEnabledOnCurrentPlatform)
         {
             switch (s_brokerOperatingSystem.Value)
@@ -85,7 +83,7 @@ public sealed partial class ActiveDirectoryAuthenticationProvider
                     return s_nativeClientRedirectUri;
 
                 case BrokerOptions.OperatingSystems.OSX:
-                    return GetMacBrokerRedirectUri(authenticationMethod);
+                    return s_macUnsignedAppRedirectUri;
             }
         }
 
@@ -96,49 +94,6 @@ public sealed partial class ActiveDirectoryAuthenticationProvider
         #else
         return s_systemBrowserRedirectUri;
         #endif
-    }
-
-    /// <summary>
-    /// Resolves the redirect URI expected by the macOS broker for the current host process.
-    /// </summary>
-    /// <remarks>
-    /// The macOS broker keys the redirect URI off the host application rather than the client id.
-    /// A bundled application must use <c>msauth.[bundle_id]://auth</c>, while a loose executable
-    /// or script uses the fixed <c>msauth.com.msauth.unsignedapp://auth</c> URI. Because a bundle
-    /// identifier is specific to the calling application, it can never be registered on SqlClient's
-    /// first-party app registration, so that combination is rejected with an actionable error.
-    /// </remarks>
-    private string GetMacBrokerRedirectUri(SqlAuthenticationMethod authenticationMethod)
-    {
-        string? bundleIdentifier = Interop.NSBundle.TryGetMainBundleIdentifier();
-
-        if (bundleIdentifier is null)
-        {
-            return s_macUnsignedAppRedirectUri;
-        }
-
-        // Device code flow never reaches the broker: MSAL's DeviceCodeRequest has no broker
-        // strategy, and the user completes sign-in on a separate device. Rejecting it here would
-        // remove the one interactive flow a bundled application can still use with the built-in
-        // application id, so fall back to a redirect URI that is registered on it.
-        if (_applicationClientId == s_sqlClientApplicationId)
-        {
-            if (authenticationMethod == SqlAuthenticationMethod.ActiveDirectoryDeviceCodeFlow)
-            {
-                return s_macUnsignedAppRedirectUri;
-            }
-
-            throw new Extensions.Azure.AuthenticationException(
-                authenticationMethod,
-                $"The macOS authentication broker requires the redirect URI " +
-                $"'{s_macBrokerRedirectUriPrefix}{bundleIdentifier}{s_macBrokerRedirectUriSuffix}' for bundled applications, " +
-                $"which cannot be registered on SqlClient's built-in application id. Register that redirect URI on your " +
-                $"own Entra ID application and supply its client id via " +
-                $"{nameof(ActiveDirectoryAuthenticationProviderOptions)}.{nameof(ActiveDirectoryAuthenticationProviderOptions.ApplicationClientId)}, " +
-                $"or use {nameof(SqlAuthenticationMethod.ActiveDirectoryDeviceCodeFlow)} instead.");
-        }
-
-        return s_macBrokerRedirectUriPrefix + bundleIdentifier + s_macBrokerRedirectUriSuffix;
     }
 
     private static BrokerOptions.OperatingSystems DetectBrokerOperatingSystem()

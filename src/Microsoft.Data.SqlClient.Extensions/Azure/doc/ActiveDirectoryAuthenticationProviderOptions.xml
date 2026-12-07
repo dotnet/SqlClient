@@ -23,6 +23,37 @@
                 Optional Entra ID application (client) id. When <see langword="null"/>, the SqlClient first-party application id is used and broker mode is forced on (regardless of <see cref="UseWamBroker"/>).
             </summary>
         </ApplicationClientId>
+        <RedirectUri>
+            <summary>
+                Gets or sets the optional absolute redirect URI used to configure MSAL.
+                When <see langword="null"/>, the provider selects its platform default.
+            </summary>
+            <remarks>
+                <para>
+                    The URI overrides the default for both broker and non-broker MSAL authentication.
+                    It must match the Entra application registration and the authentication flow's
+                    platform requirements. Azure.Identity authentication methods do not use this option.
+                    The provider captures the value during construction.
+                </para>
+                <para>
+                    With the broker enabled, defaults are
+                    <c>ms-appx-web://microsoft.aad.brokerplugin/{clientId}</c> on Windows,
+                    <c>https://login.microsoftonline.com/common/oauth2/nativeclient</c> on Linux,
+                    and <c>msauth.com.msauth.unsignedapp://auth</c> on macOS.
+                    Without the broker, the default is <c>http://localhost</c> on modern .NET
+                    or the native-client URI on .NET Framework.
+                </para>
+                <para>
+                    A bundled macOS application must explicitly supply
+                    <c>msauth.{bundleIdentifier}://auth</c>, enable
+                    <see cref="P:Microsoft.Data.SqlClient.ActiveDirectoryAuthenticationProviderOptions.UseWamBroker"/>,
+                    and supply its own
+                    <see cref="P:Microsoft.Data.SqlClient.ActiveDirectoryAuthenticationProviderOptions.ApplicationClientId"/>
+                    with that URI registered. The provider does not discover the host's bundle identifier.
+                    Omitting this option selects the unsigned-app default, not a bundle-specific URI.
+                </para>
+            </remarks>
+        </RedirectUri>
         <UseWamBroker>
             <summary>
                 Controls whether the provider uses the native authentication broker for interactive authentication: the Windows Account Manager (WAM) on Windows, and the msalruntime broker on Linux and macOS.
@@ -44,8 +75,8 @@
                 <list type="bullet">
                     <item><description>Windows: <c>ms-appx-web://microsoft.aad.brokerplugin/{clientId}</c>.</description></item>
                     <item><description>Linux: <c>https://login.microsoftonline.com/common/oauth2/nativeclient</c>. This URI must be explicitly enabled on the app registration.</description></item>
-                    <item><description>macOS, bundled application: <c>msauth.{bundleIdentifier}://auth</c>, where <c>bundleIdentifier</c> is the host application's <c>CFBundleIdentifier</c>.</description></item>
-                    <item><description>macOS, executable or script that is not a bundled application: <c>msauth.com.msauth.unsignedapp://auth</c>.</description></item>
+                    <item><description>macOS, bundled application: explicitly set <see cref="P:Microsoft.Data.SqlClient.ActiveDirectoryAuthenticationProviderOptions.RedirectUri"/> to <c>msauth.{bundleIdentifier}://auth</c>, where <c>bundleIdentifier</c> is the host application's <c>CFBundleIdentifier</c>.</description></item>
+                    <item><description>macOS, unsigned executable or script that is not a bundled application: <c>msauth.com.msauth.unsignedapp://auth</c> (the default).</description></item>
                 </list>
                 <para>
                     The broker also requires an operating system component: the Windows Account Manager on Windows 10 or later, the <c>microsoft-identity-broker</c> package on Linux, or the Microsoft Company Portal on macOS.
@@ -54,7 +85,12 @@
                     On Linux the broker is only used on x64 glibc runtimes where the native msalruntime library can be loaded. That library is not published for other Linux runtime identifiers, and it links against <c>libwebkit2gtk</c>, <c>libsecret</c> and <c>libx11</c>, which are absent from most server and container images. Linux hosts that cannot load it use the system browser instead.
                 </para>
                 <para>
-                    On macOS, a bundled application cannot use the built-in SqlClient application id, because its redirect URI is derived from the application's own bundle identifier. Set <see cref="ApplicationClientId"/> to an Entra ID application you control and register <c>msauth.{bundleIdentifier}://auth</c> on it. Connecting with the built-in application id from a bundled application throws, except for <c>SqlAuthenticationMethod.ActiveDirectoryDeviceCodeFlow</c>, which does not use the broker.
+                    On macOS, a bundled application must use an Entra ID application you control.
+                    Set <see cref="ApplicationClientId"/> and
+                    <see cref="P:Microsoft.Data.SqlClient.ActiveDirectoryAuthenticationProviderOptions.RedirectUri"/>
+                    to the client ID and registered <c>msauth.{bundleIdentifier}://auth</c> URI.
+                    SqlClient does not inspect the host bundle or validate its identity; MSAL and the broker
+                    enforce their requirements. Signed, non-bundled executables are not supported by the macOS broker.
                 </para>
                 <para>
                     On macOS, MSAL requires interactive token acquisition to run on the process main thread when the host is not running an AppKit message loop. A console application must therefore drive its work through <c>MacMainThreadScheduler</c> so that <c>SqlConnection.Open</c> resolves on the main thread. Applications that do not do so fail with <c>MsalClientException</c> ("Interactive requests with mac broker enabled must be executed on the main thread on macOS") when interactive sign-in is needed. This does not affect <c>SqlAuthenticationMethod.ActiveDirectoryIntegrated</c> or any flow satisfied from the token cache.

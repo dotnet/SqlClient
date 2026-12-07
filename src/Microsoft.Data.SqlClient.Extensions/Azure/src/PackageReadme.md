@@ -174,6 +174,24 @@ user must also have database access.
 See the [custom application ID sample](https://github.com/dotnet/SqlClient/blob/main/doc/samples/ApplicationClientIdAzureAuthenticationProvider.cs)
 and the [MSAL parent window requirements](https://learn.microsoft.com/entra/msal/dotnet/acquiring-tokens/desktop-mobile/wam#parent-window-handles).
 
+### Broker redirect URIs on macOS
+
+Bundled macOS applications must configure their own Entra application client ID,
+enable `UseWamBroker`, and set `ActiveDirectoryAuthenticationProviderOptions.RedirectUri`
+to `msauth.{bundleIdentifier}://auth`. The bundle identifier must match the host's
+`CFBundleIdentifier`, and the exact URI must be registered under **Mobile and desktop applications**
+in Entra. SqlClient does not discover the bundle identifier.
+
+When `RedirectUri` is omitted, the macOS broker uses
+`msauth.com.msauth.unsignedapp://auth`, intended for unsigned, non-bundled executables
+and scripts. Signed, non-bundled executables are not supported by the broker.
+Windows and Linux retain their platform-specific defaults. An explicit redirect URI
+overrides the MSAL default; it does not bypass broker or app-registration requirements.
+
+Interactive macOS broker calls must run on the main thread as described in the
+[MSAL macOS broker documentation](https://learn.microsoft.com/entra/msal/dotnet/acquiring-tokens/desktop-mobile/macos-broker-dotnet-sdk).
+See the [redirect URI configuration sample](https://github.com/dotnet/SqlClient/blob/main/doc/samples/ActiveDirectoryAuthenticationProvider_RedirectUri.cs).
+
 ## Authentication Logging
 
 The built-in Entra ID provider writes non-PII MSAL, Azure.Identity, and SqlClient token acquisition
