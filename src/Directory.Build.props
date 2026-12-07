@@ -140,9 +140,9 @@
   </PropertyGroup>
 
   <!--
-    For non-.NET, we explicitly set the C# language version to 13.  This matches
-    the language version used by the .NET 9 SDK, and provides helpful modern
-    language features.  While this isn't strictly supported by .NET in general,
+    For non-.NET, we keep the C# language version explicitly set to 13 when
+    upgrading the SDK, preserving the existing language features without
+    adopting newer defaults.  While this isn't strictly supported by .NET in general,
     it works well in practice.  There are very few C# language features that
     depend on SDK APIs, and we avoid them.
 

@@ -17,12 +17,14 @@ APIScan because it produces no assemblies. The existing scan failure policies ar
 
 ## .NET SDK
 
-The projects in this repo require the .NET 9.0 SDK to build.  Please ensure you
-have the latest version of that SDK installed.
+The projects in this repo require the .NET 10 SDK specified in [global.json](global.json),
+currently 10.0.109. Install that SDK; roll-forward is limited to servicing patches
+within the 10.0.1xx feature band to preserve compatibility with Visual Studio 2022
+17.14/MSBuild 17.14. The 10.0.2xx and later feature bands require MSBuild 18.0 or newer.
 
 Tests and tools may require different .NET Runtimes that may be installed
-independently.  For example, tests targeting .NET 8.0 will need that runtime
-installed.
+independently. Tests still target .NET 8.0 and .NET 9.0 and require those runtimes;
+upgrading the SDK does not change their target frameworks.
 
 ## NuGet Auditing
 
@@ -38,9 +40,9 @@ sources for auditing; a successful restore does not prove that dependencies were
 
 ## Visual Studio Pre-Requisites
 
-This project should be built with Visual Studio 2019+ for the best compatibility. The required set of components are provided in the below file:
+Building with Visual Studio requires Visual Studio 2022 17.14 or newer and the SDK specified above. The required set of components are provided in the below file:
 
-- **Visual Studio 2019** with imported components: [VS19Components](/tools/vsconfig/VS19Components.vsconfig)
+- **Visual Studio 2022 17.14+** with imported components: [VS19Components](/tools/vsconfig/VS19Components.vsconfig)
 
 - **Powershell**: To build SqlClient on Linux, powershell is needed as well. Follow the distro specific instructions at [Install Powershell on Linux](https://learn.microsoft.com/en-us/powershell/scripting/install/installing-powershell-on-linux?view=powershell-7.4)
 

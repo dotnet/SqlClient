@@ -4,7 +4,7 @@
     // We currently require the .NET 10 SDK to build and test the project.
     //
     // Match release/7.0's 10.0.1xx feature band for compatibility with the
-    // VS 2022/MSBuild 17.x toolchain, and allow servicing patches within it.
+    // VS 2022/MSBuild 17.14 toolchain, and allow servicing patches within it.
     //
     // We must specify a complete version here since this file is also used by
     // the Azure Pipelines UseDotNet@2 task, which doesn't support wildcards,
