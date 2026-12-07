@@ -484,6 +484,15 @@ namespace System {
         }
         
         /// <summary>
+        ///   Looks up a localized string similar to Cannot set more than one of the properties AccessToken, AccessTokenCallback, or SspiContextProvider..
+        /// </summary>
+        internal static string ADP_InvalidMixedUsageOfAccessTokenProperties {
+            get {
+                return ResourceManager.GetString("ADP_InvalidMixedUsageOfAccessTokenProperties", resourceCulture);
+            }
+        }
+        
+        /// <summary>
         ///   Looks up a localized string similar to Cannot set the AccessTokenCallback property if &apos;Authentication=Active Directory Default&apos; has been specified in the connection string..
         /// </summary>
         internal static string ADP_InvalidMixedUsageOfAuthenticationAndTokenCallback {
@@ -615,6 +624,15 @@ namespace System {
         internal static string ADP_InvalidXMLBadVersion {
             get {
                 return ResourceManager.GetString("ADP_InvalidXMLBadVersion", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to Timeout expired.  The connection timeout period elapsed before the transaction isolation level of the pooled connection could be reset..
+        /// </summary>
+        internal static string ADP_IsolationLevelResetTimeout {
+            get {
+                return ResourceManager.GetString("ADP_IsolationLevelResetTimeout", resourceCulture);
             }
         }
         
@@ -1506,6 +1524,15 @@ namespace System {
         internal static string DbConnectionString_PersistSecurityInfo {
             get {
                 return ResourceManager.GetString("DbConnectionString_PersistSecurityInfo", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to The level of vector type support to negotiate with the server..
+        /// </summary>
+        internal static string DbConnectionString_VectorTypeSupport {
+            get {
+                return ResourceManager.GetString("DbConnectionString_VectorTypeSupport", resourceCulture);
             }
         }
         
@@ -3022,24 +3049,6 @@ namespace System {
         }
         
         /// <summary>
-        ///   Looks up a localized string similar to Failed to instantiate a SqlAuthenticationInitializer with type &apos;{0}&apos;..
-        /// </summary>
-        internal static string SQL_CannotCreateAuthInitializer {
-            get {
-                return ResourceManager.GetString("SQL_CannotCreateAuthInitializer", resourceCulture);
-            }
-        }
-        
-        /// <summary>
-        ///   Looks up a localized string similar to Failed to instantiate an authentication provider with type &apos;{1}&apos; for &apos;{0}&apos;..
-        /// </summary>
-        internal static string SQL_CannotCreateAuthProvider {
-            get {
-                return ResourceManager.GetString("SQL_CannotCreateAuthProvider", resourceCulture);
-            }
-        }
-        
-        /// <summary>
         ///   Looks up a localized string similar to Cannot create normalizer for &apos;{0}&apos;..
         /// </summary>
         internal static string SQL_CannotCreateNormalizer {
@@ -3054,15 +3063,6 @@ namespace System {
         internal static string SQL_CannotFindActiveDirectoryAuthProvider {
             get {
                 return ResourceManager.GetString("SQL_CannotFindActiveDirectoryAuthProvider", resourceCulture);
-            }
-        }
-        
-        /// <summary>
-        ///   Looks up a localized string similar to Setting &apos;useWamBroker&apos; requires the &apos;Microsoft.Data.SqlClient.Extensions.Azure&apos; package to expose &apos;Microsoft.Data.SqlClient.ActiveDirectoryAuthenticationProviderOptions&apos;. Upgrade the &apos;Microsoft.Data.SqlClient.Extensions.Azure&apos; package to a version that includes this type..
-        /// </summary>
-        internal static string SQL_UseWamBrokerRequiresAzureExtensionUpgrade {
-            get {
-                return ResourceManager.GetString("SQL_UseWamBrokerRequiresAzureExtensionUpgrade", resourceCulture);
             }
         }
         
@@ -3144,6 +3144,15 @@ namespace System {
         internal static string SQL_ConnectionPoolNoEmptySlot {
             get {
                 return ResourceManager.GetString("SQL_ConnectionPoolNoEmptySlot", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to Could not replace the connection because it is no longer in the connection pool..
+        /// </summary>
+        internal static string SQL_ConnectionPoolReplaceConnectionFailed {
+            get {
+                return ResourceManager.GetString("SQL_ConnectionPoolReplaceConnectionFailed", resourceCulture);
             }
         }
         
@@ -3333,6 +3342,15 @@ namespace System {
         internal static string SQL_GlobalizationInvariantModeNotSupported {
             get {
                 return ResourceManager.GetString("SQL_GlobalizationInvariantModeNotSupported", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to When Globalization Invariant Mode is enabled, SqlMetaData instances describing character or text types must specify an LCID..
+        /// </summary>
+        internal static string SQL_GlobalizationInvariantModeRequiresLcid {
+            get {
+                return ResourceManager.GetString("SQL_GlobalizationInvariantModeRequiresLcid", resourceCulture);
             }
         }
         
@@ -3823,6 +3841,15 @@ namespace System {
         }
         
         /// <summary>
+        ///   Looks up a localized string similar to Prepare is not supported when EnableOptimizedParameterBinding is enabled. Create a new SqlCommand and either set EnableOptimizedParameterBinding to false before its first execution or execute it without calling Prepare..
+        /// </summary>
+        internal static string SQL_PrepareNotSupportedForOptimizedBinding {
+            get {
+                return ResourceManager.GetString("SQL_PrepareNotSupportedForOptimizedBinding", resourceCulture);
+            }
+        }
+
+        /// <summary>
         ///   Looks up a localized string similar to Certificate failed chain validation. Error(s): &apos;{0}&apos;..
         /// </summary>
         internal static string SQL_RemoteCertificateChainErrors {
@@ -3864,6 +3891,24 @@ namespace System {
         internal static string SQL_ScaleValueOutOfRange {
             get {
                 return ResourceManager.GetString("SQL_ScaleValueOutOfRange", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to The certificate file specified by the &apos;ServerCertificate&apos; option could not be loaded or parsed: &apos;{0}&apos;..
+        /// </summary>
+        internal static string SQL_ServerCertificateFileLoadFailed {
+            get {
+                return ResourceManager.GetString("SQL_ServerCertificateFileLoadFailed", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to The &apos;ServerCertificate&apos; option was specified, but the server did not present a certificate that could be compared against it..
+        /// </summary>
+        internal static string SQL_ServerCertificateNotAvailable {
+            get {
+                return ResourceManager.GetString("SQL_ServerCertificateNotAvailable", resourceCulture);
             }
         }
         
@@ -4188,24 +4233,6 @@ namespace System {
         internal static string SQL_UnknownSysTxIsolationLevel {
             get {
                 return ResourceManager.GetString("SQL_UnknownSysTxIsolationLevel", resourceCulture);
-            }
-        }
-        
-        /// <summary>
-        ///   Looks up a localized string similar to The authentication &apos;{0}&apos; is not supported..
-        /// </summary>
-        internal static string SQL_UnsupportedAuthentication {
-            get {
-                return ResourceManager.GetString("SQL_UnsupportedAuthentication", resourceCulture);
-            }
-        }
-        
-        /// <summary>
-        ///   Looks up a localized string similar to The provider &apos;{0}&apos; does not support authentication &apos;{1}&apos;..
-        /// </summary>
-        internal static string SQL_UnsupportedAuthenticationByProvider {
-            get {
-                return ResourceManager.GetString("SQL_UnsupportedAuthenticationByProvider", resourceCulture);
             }
         }
         
@@ -5142,6 +5169,15 @@ namespace System {
         internal static string TCE_AttestationURLNotSupported {
             get {
                 return ResourceManager.GetString("TCE_AttestationURLNotSupported", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to Attestation protocol &apos;AAS&apos; requires the Microsoft.Data.SqlClient.Extensions.Azure package, at the same version as Microsoft.Data.SqlClient. Add or update the reference to that package, or specify a different attestation protocol in the connection string..
+        /// </summary>
+        internal static string TCE_AzureAttestationExtensionNotFound {
+            get {
+                return ResourceManager.GetString("TCE_AzureAttestationExtensionNotFound", resourceCulture);
             }
         }
         
@@ -6330,6 +6366,15 @@ namespace System {
         internal static string VerifyEnclaveReportFailed {
             get {
                 return ResourceManager.GetString("VerifyEnclaveReportFailed", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to Enclave attestation failed because the signed enclave report did not bind to the enclave public key used to establish the session. The enclave public key must match the value committed to by the signed report - see https://go.microsoft.com/fwlink/?linkid=2160553 for more details. If correct, contact Customer Support Services..
+        /// </summary>
+        internal static string VerifyEnclaveKeyBindingFailed {
+            get {
+                return ResourceManager.GetString("VerifyEnclaveKeyBindingFailed", resourceCulture);
             }
         }
         

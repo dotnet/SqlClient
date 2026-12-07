@@ -2,9 +2,19 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <AssemblyName>PerformanceTests</AssemblyName>
-    <TargetFrameworks>net8.0;net9.0;net10.0</TargetFrameworks>
+    <TargetFrameworks>net10.0</TargetFrameworks>
     <Configurations>Debug;Release;</Configurations>
     <StartupObject>Microsoft.Data.SqlClient.PerformanceTests.Program</StartupObject>
+  </PropertyGroup>
+
+  <!-- OS Constants ==================================================== -->
+  <!--
+      The WINDOWS constant is only defined when using OS-specific TFMs, so we need to explicitly
+      define it when we are building on Windows. This constant is used to gate inclusion of the
+      memory usage analyzer.
+  -->
+  <PropertyGroup Condition="'$(OS)' == 'Windows_NT'">
+    <DefineConstants>$(DefineConstants);WINDOWS</DefineConstants>
   </PropertyGroup>
 
   <!-- Items to remove -->
@@ -15,6 +25,9 @@
   </ItemGroup>
 
   <!-- Content files to copy to output directory -->
+  <Target Name="CopyRunnerConfig" BeforeTargets="Compile">
+    <Copy SourceFiles="runnerconfig.default.jsonc" DestinationFiles="runnerconfig.jsonc" Condition="!Exists('runnerconfig.jsonc')" />
+  </Target>
   <ItemGroup>
     <None Include="datatypes.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="runnerconfig.jsonc" CopyToOutputDirectory="PreserveNewest" />
@@ -29,7 +42,7 @@
     <!-- to "Package". If this is not specified, the build will revert to default behavior of     -->
     <!-- referencing MDS via the project.                                                         -->
     <ProjectReference Include="$(RepoRoot)src\Microsoft.Data.SqlClient\src\Microsoft.Data.SqlClient.csproj"
-                      Condition="'$(ReferenceType)' != 'Package'"  />
+                      Condition="'$(ReferenceType)' == 'Project'"  />
     <!-- In Package mode the perf pipeline can pin a specific released MDS version (e.g. a    -->
     <!-- performance baseline) by passing -p:MdsPackageVersion=<version>. Under Central       -->
     <!-- Package Management a plain Version is ignored, so VersionOverride is used; when       -->
@@ -54,16 +67,29 @@
     <PackageReference Include="Microsoft.Data.SqlClient.Internal.Logging" VersionOverride="1.0.0" />
   </ItemGroup>
 
+  <!-- Baseline API availability =========================================== -->
+  <!-- In Package mode the perf pipeline can pin an older released MDS as the baseline, so this      -->
+  <!-- project must compile against the OLDEST baseline anyone may queue - a benchmark that calls an -->
+  <!-- API introduced after that baseline breaks the baseline pass with CS1061.  MdsBaselineMajor-   -->
+  <!-- Version is the major version of the pinned baseline; the cumulative MDS_GE_<n> constants let  -->
+  <!-- individual benchmarks guard a call and fall back to an older equivalent.  Leading whitespace  -->
+  <!-- and a "v" prefix are tolerated.  Project mode, Package mode without an explicit version, and  -->
+  <!-- any version string whose major cannot be parsed all fail toward "current" (sentinel 99999, so -->
+  <!-- every constant is defined), because those builds reference a current MDS.  Add a new          -->
+  <!-- MDS_GE_<n> line here as newer baselines start being used.                                     -->
+  <PropertyGroup>
+    <MdsBaselineMajorVersion Condition="'$(ReferenceType)' == 'Package' and '$(MdsPackageVersion)' != ''">$([System.Text.RegularExpressions.Regex]::Match('$(MdsPackageVersion)', '^\s*[vV]?([0-9]+)').Groups[1].Value)</MdsBaselineMajorVersion>
+    <MdsBaselineMajorVersion Condition="'$(MdsBaselineMajorVersion)' == ''">99999</MdsBaselineMajorVersion>
+    <DefineConstants Condition="'$(MdsBaselineMajorVersion)' &gt;= '6'">$(DefineConstants);MDS_GE_6</DefineConstants>
+    <DefineConstants Condition="'$(MdsBaselineMajorVersion)' &gt;= '7'">$(DefineConstants);MDS_GE_7</DefineConstants>
+  </PropertyGroup>
+
   <!-- Other references -->
   <ItemGroup>
     <PackageReference Include="BenchmarkDotNet" />
-  </ItemGroup>
+    <PackageReference Include="BenchmarkDotNet.Diagnostics.Windows"
+                      Condition="'$(OS)' == 'Windows_NT'" />
 
-  <!-- NativeMemoryProfiler relies on ETW and is only supported on Windows. -->
-  <ItemGroup Condition="'$(OS)' == 'Windows_NT'">
-    <PackageReference Include="BenchmarkDotNet.Diagnostics.Windows" />
+    <ProjectReference Include="$(RepoRoot)src\Microsoft.Data.SqlClient\tests\Common\Microsoft.Data.SqlClient.TestCommon.csproj" />
   </ItemGroup>
-  <PropertyGroup Condition="'$(OS)' == 'Windows_NT'">
-    <DefineConstants>$(DefineConstants);WINDOWS</DefineConstants>
-  </PropertyGroup>
 </Project>

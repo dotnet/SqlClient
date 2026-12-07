@@ -14,8 +14,13 @@ building the current version, see [global.json](global.json). Downloads for .NET
 [.NET Downloads](https://dotnet.microsoft.com/en-us/download/dotnet).
 
 The .NET SDK contains support for building for previous versions of .NET, including support for building .NET Framework
-on operating systems that do not support .NET Framework. As such, it is not necessary to install any version of the
-.NET SDK aside from the version specified in [global.json](global.json).
+on operating systems that do not support .NET Framework. As such, it is not necessary to install an older
+.NET SDK to compile the projects. Running modern tests requires the .NET 10 runtime.
+Running `net462` tests requires Windows and .NET Framework 4.6.2 or a compatible later runtime.
+The PackageCompatibility tool and its tests retain `net481` and require .NET Framework 4.8.1 for that target;
+AzureSqlConnector retains `net481;net10.0-windows` and requires Windows with the corresponding
+.NET Framework 4.8.1 or .NET 10 Windows Desktop runtime. On Linux and macOS, select
+`-p:TestFramework=net10.0` rather than running every declared test framework.
 
 ### Miscellaneous
 
@@ -34,6 +39,39 @@ This repository uses .NET local tools (e.g. PowerShell) that must be restored be
 ```bash
 dotnet tool restore
 ```
+
+### PowerShell Modules
+
+Before using scripts or tests that need PowerShell resources, run from the repository root:
+
+```console
+dotnet tool restore
+dotnet build build.proj -t:RestorePowerShellModules
+```
+
+Add or update resource versions in [`powershell-modules.json`](powershell-modules.json).
+The target uses PSResourceGet from the restored PowerShell tool and the anonymous feed in
+[`PowerShell.config`](PowerShell.config). It reuses exact installed versions and installs
+missing resources for the current user, without clobbering existing commands or falling
+back to other sources.
+Automatic credential-provider selection is disabled for anonymous feed access.
+Timeouts and transient HTTP download failures are retried up to three total attempts,
+waiting 5 and 10 seconds between attempts. Other errors fail immediately, and the final
+download failure is propagated without changing the configured feed or pinned version.
+Restore and consumption must use the same user.
+Consumers import modules normally; the manifest pins installation, not runtime resolution.
+Run restore explicitly after manifest changes or on a new machine/user. It does not build
+the driver, run tests, or install OS-level tools.
+
+Pipelines run the same restore after .NET tool restore through
+`eng/pipelines/common/steps/restore-powershell-modules.yml`:
+
+```console
+dotnet build tools/targets/RestorePowerShellModules.targets -t:RestorePowerShellModules
+```
+
+The standalone entry point also works locally and with older package-producing commits.
+Account setup/cleanup and certificate scripts only consume prerequisites; they never install modules.
 
 ## Developer Workflow
 
@@ -70,8 +108,30 @@ The command-line examples below will assume that `build.proj` is selected by def
 it from the `dotnet build` command.
 
 If no target is specified, `build.proj` runs the `BuildAll` target by default, which builds all
-projects, tests, samples, and tools for all supported OS combinations. To build only the driver
+driver projects, tests, samples, and tools for their declared target frameworks. To build only the driver
 projects, specify `-t:BuildDriver` explicitly.
+
+The implementation is built from `src/Microsoft.Data.SqlClient/src/Microsoft.Data.SqlClient.csproj`,
+which targets `net462` and `net10.0`. The modern .NET implementation is shared across Windows,
+Linux, and macOS; there are no separate Windows and Unix build targets. Reference assemblies are built
+from `src/Microsoft.Data.SqlClient/ref/Microsoft.Data.SqlClient.csproj`.
+The reference and unsupported-platform projects additionally retain `netstandard2.0`; this does not
+extend the driver's runtime support below .NET Framework 4.6.2 or .NET 10.
+
+| Project group | Target frameworks |
+|---------------|-------------------|
+| Driver implementation | `net462;net10.0` |
+| Driver reference and unsupported-platform assemblies | `net462;net10.0;netstandard2.0` |
+| Existing dual-target tests, stress projects, and their shared helpers | `net462;net10.0` |
+| Modern-only projects, including performance tests | `net10.0` |
+| Abstractions | `net462;netstandard2.0;net10.0` |
+| AKV Provider, Logging, and standard-only test utilities | `netstandard2.0` only |
+| Azure extensions | `net462;netstandard2.0` |
+| Microsoft.SqlServer.Server (independently versioned; unchanged here) | `net46;netstandard2.0` |
+| PackageCompatibility tool and tests (xUnit v3) | `net481;net10.0` |
+| AzureSqlConnector | `net481;net10.0-windows` |
+
+`tools/SniCloseLegacyRepro` retains its historical framework matrix unchanged.
 
 The following build targets can be used to build the following projects. All targets will implicitly build any other
 projects they depend on.
@@ -80,18 +140,17 @@ projects they depend on.
 |-------------------------------|---------------------------------------------------------------------------------|
 | `BuildAbstractions`           | Builds Microsoft.Data.SqlClient.Extensions.Abstractions                         |
 | `BuildAkvProvider`            | Builds Microsoft.Data.SqlClient.AlwaysEncrypted.AzureKeyVaultProvider           |
-| `BuildAll`                    | Builds all projects, tests, samples, and tools for all supported OS combinations (default target) |
+| `BuildAll`                    | Builds driver projects, tests, samples, and tools for their declared target frameworks (default target) |
 | `BuildAzure`                  | Builds Microsoft.Data.SqlClient.Extensions.Azure                                |
 | `BuildDriver`                 | Builds all driver projects for all platforms                                    |
 | `BuildLogging`                | Builds Microsoft.Data.SqlClient.Internal.Logging                                |
 | `BuildSamples`                | Builds the sample projects under `doc/samples/`                                 |
-| `BuildSqlClient`              | Builds all variants of Microsoft.Data.SqlClient, for all platforms              |
+| `BuildSqlClient`              | Builds the implementation, reference, and unsupported-platform assemblies       |
+| `BuildSqlClientImpl`          | Builds the shared implementation assemblies of Microsoft.Data.SqlClient         |
 | `BuildSqlClientNotSupported`  | Builds the "unsupported platform" assemblies for Microsoft.Data.SqlClient       |
 | `BuildSqlClientRef`           | Builds the reference assemblies for Microsoft.Data.SqlClient                    |
-| `BuildSqlClientUnix`          | Builds the Unix-specific implementation binaries of Microsoft.Data.SqlClient    |
-| `BuildSqlClientWindows`       | Builds the Windows-specific implementation binaries of Microsoft.Data.SqlClient |
 | `BuildSqlServer`              | Builds Microsoft.SqlServer.Server                                               |
-| `BuildTests`                  | Builds all test projects for all supported OS combinations                      |
+| `BuildTests`                  | Builds the driver test projects for their declared target frameworks            |
 | `BuildTools`                  | Builds auxiliary tool/app projects and their test projects                      |
 | `Clean`                       | Removes build and test output directories                                       |
 
@@ -102,17 +161,18 @@ A selection of parameters for build targets in `build.proj` can be found below:
 | `[optional_parameter]`            | Allowed Values                   | Default   | Description                                                                                                                                   |
 |-----------------------------------|----------------------------------|-----------|-----------------------------------------------------------------------------------------------------------------------------------------------|
 | `-p:Configuration=`               | `Debug`, `Release`               | `Debug`   | Build configuration                                                                                                                           |
-| `-p:PackageVersion<TargetPackage>=` | `major.minor.patch[-prerelease]` | `[blank]` | Version to assign to the target package, where `<TargetPackage>` can be one of: `['Abstractions', 'Azure', 'AkvProvider', 'Logging', 'SqlClient', 'SqlServer']`. Assembly and file versions are derived from this, if it is provided. See Versioning for more details |
+| `-p:PackageVersionSqlClient=`     | `major.minor.patch[-prerelease]` | `[blank]` | Version to assign to the SqlClient family (`Microsoft.Data.SqlClient`, `Internal.Logging`, `Extensions.Abstractions`, `Extensions.Azure`, and the AKV Provider all share it). Assembly and file versions are derived from this, if it is provided. See Versioning for more details |
+| `-p:PackageVersionSqlServer=`     | `major.minor.patch[-prerelease]` | `[blank]` | Version to assign to `Microsoft.SqlServer.Server`, which is versioned separately from the SqlClient family. |
 
 <!-- markdownlint-enable MD060 -->
 
-For most projects, build output is placed in `artifacts/<package_name>/Project-<configuration>/<tfm>`. `<package_name>`
+For driver dependencies and extensions, build output is placed in `artifacts/<package_name>/<configuration>/<tfm>`. `<package_name>`
 is the full name of the package, `<configuration>` is the build configuration, and `<tfm>` is the target framework
-moniker. SqlClient deviates slightly from this convention, since it consists of multiple projects and the
-implementation project is OS-specific. Implementation project output is placed in
-`artifacts/Microsoft.Data.SqlClient/Project-<configuration>/<os>/<tfm>`. The unsupported platform assemblies are placed
-in `artifacts/Microsoft.Data.SqlClient.unsupported/Project-<configuration>/<tfm>`, and the reference assemblies are
-placed in `artifacts/Microsoft.Data.SqlClient.ref/Project-<configuration>/<tfm>`.
+moniker. SqlClient's implementation output is placed in
+`artifacts/Microsoft.Data.SqlClient/<reference_type>-<configuration>/<tfm>`. The unsupported-platform assemblies are placed
+in `artifacts/Microsoft.Data.SqlClient.notsupported/<reference_type>-<configuration>/<tfm>`, and the reference assemblies are
+placed in `artifacts/Microsoft.Data.SqlClient.ref/<reference_type>-<configuration>/<tfm>`.
+`<reference_type>` is `Project` by default, or `Package` for package-mode builds. There is no OS subdirectory.
 
 #### Examples
 
@@ -134,10 +194,11 @@ Build Microsoft.Data.SqlClient in Release configuration:
 dotnet build -t:BuildSqlClient -p:Configuration=Release
 ```
 
-Build v1.2.3 of Microsoft.Data.SqlClient.Extensions.Abstractions:
+Build a specific version of Microsoft.Data.SqlClient.Extensions.Abstractions (Abstractions is part of the
+SqlClient family, so its version is set via the family parameter `PackageVersionSqlClient`):
 
 ```bash
-dotnet build -t:BuildAbstractions -p:PackageVersionAbstractions=1.2.3
+dotnet build -t:BuildAbstractions -p:PackageVersionSqlClient=7.1.0
 ```
 
 ### Testing Projects
@@ -153,19 +214,48 @@ dotnet build -t:<test_target> [optional_parameters]
 
 | `<test_target>`            | Description                                                                                                                                         |
 |----------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------|
-| `Test`                     | Runs all tests in the repository for all platforms supported by the host OS. _This will take a considerable amount of time and is not recommended_. |
+| `Test`                     | Runs the driver and extension test targets. Without `TestFramework`, all declared frameworks are attempted, including .NET Framework. _This takes considerable time and requires configured servers_. |
 | `TestAbstractions`         | Runs all tests for Microsoft.Data.SqlClient.Extensions.Abstractions                                                                                 |
+| `TestAkvProvider`          | Runs the unit test project for Microsoft.Data.SqlClient.AlwaysEncrypted.AzureKeyVaultProvider.                                                      |
 | `TestAzure`                | Runs all tests for Microsoft.Data.SqlClient.Extensions.Azure                                                                                        |
-| `TestSqlClient`            | Runs all tests for Microsoft.Data.SqlClient.                                                                                                        |
-| `TestSqlClientFunctional`  | Runs the "functional" test project for Microsoft.Data.SqlClient. These are a mix of unit and integration tests against live servers.                |
+| `TestSqlClient`            | Runs the unit, functional, and manual test projects for Microsoft.Data.SqlClient.                                                                    |
+| `TestSqlClientFunctional`  | Runs the "functional" test project for Microsoft.Data.SqlClient. These do not require a live SQL Server.                                            |
 | `TestSqlClientManual`      | Runs the "manual" test project for Microsoft.Data.SqlClient. These are generally integration tests against live servers.                            |
 | `TestSqlClientUnit`        | Runs the unit test project for Microsoft.Data.SqlClient. These are a mix of unit tests and integration tests against simulated servers.             |
+| `TestPackageCompatibility` | Runs the PackageCompatibility tool tests using Microsoft.Testing.Platform.                                                                         |
+| `TestPackageValidator`     | Runs the PackageValidator tool tests using Microsoft.Testing.Platform.                                                                             |
+
+The `Test` aggregate does not include the tool tests, performance benchmarks, stress runner, or
+PowerShell script tests. The tool test targets use their own runner options rather than the driver
+test parameters below; see the [PackageCompatibility](tools/PackageCompatibility/README.md) and
+[PackageValidator](tools/PackageValidator/README.md) guides.
+
+Authentication registry, callback, switch, formatter and exception tests are ordinary xUnit tests
+under `src/Microsoft.Data.SqlClient.Extensions/Abstractions/test`. Run this focused target on Linux:
+
+```bash
+dotnet build build.proj -t:TestAbstractions -p:TestFramework=net10.0 -p:ReferenceType=Project
+```
+
+Signed Abstractions builds use the repository test public key for their `InternalsVisibleTo`
+grant in Package mode. Pass `-p:ReferenceType=Package` together with `SigningKeyPath` and
+`TestSigningKeyPath` to run signed tests. `TestAbstractions` prepares the Logging package unless
+`SkipDependencyPack=true` and forwards the selected reference mode, versions and signing keys.
+The test project still references Abstractions directly; its Logging dependency follows the
+selected reference mode. Signed Project builds intentionally omit test access.
+
+The executable current/legacy app.config compatibility harness is deferred to
+[#4817](https://github.com/dotnet/SqlClient/pull/4817); its scenario project and test target are
+not available in this layer. Executing `net462` tests requires Windows; a Linux cross-build is
+not runtime validation.
 
 > [!TIP]
-> Test targets will automatically build the projects they depend on. Therefore, it is not necessary to explicitly build
-> (eg) SqlClient before executing the (eg) functional tests target.
+> In project-reference mode, test targets automatically build their dependencies. In package mode,
+> prepare the referenced packages first; see [Package Mode Builds](#package-mode-builds).
 
 A selection of parameters for test targets in `build.proj` relevant to common developer workflows can be found below:
+
+For opt-in real-server failover coverage, see the [BAG and database-mirroring test instructions](src/Microsoft.Data.SqlClient/tests/ManualTests/SQL/MirroringTest/README.md). These tests belong to `ManualTests`, require a prepared lab, and must be explicitly selected because normal test filters exclude their `interactive` category.
 
 <!-- markdownlint-disable MD060 -->
 
@@ -174,11 +264,15 @@ A selection of parameters for test targets in `build.proj` relevant to common de
 | `-p:Configuration=`    | `Debug`                                                  | Build configuration. Can be `Debug` or `Release`.                                                                                                                                                   |
 | `-p:DotnetPath=`       | `[blank]`                                                | Path to `dotnet` binary to run the test project. This is useful for running tests against x86 platform on a x86_64 machine. Path must end with `\` or `/`.                                          |
 | `-p:TestBlameTimeout=` | `10m`                                                    | How long to wait on a test before timing it out. Use `0` to disable hang timeouts.                                                                                                                  |
-| `-p:TestFilters=`      | `category!=failing&category!=flaky&category!=interactive` | Filters to use to select the xUnit tests to execute. Use `none` to run all possible tests.                                                                                                          |
-| `-p:TestFramework=`    | `[blank]`                                                | Target framework moniker for the version of .NET to use to execute tests.                                                                                                                           |
+| `-p:TestFilters=`      | `category!=failing&category!=flaky&category!=interactive` | Filters to select the xUnit tests to execute. Use `none` to disable this filter; test-set selection and conditional skips still apply.                                                              |
+| `-p:TestFramework=`    | `[blank]`                                                | Target framework to execute; blank attempts every framework declared by the project. Select an installed runtime on the current host.                                                              |
 | `-p:TestSet=`          | `[blank]`                                                | The `TestSqlClientManual` project is very large and is split into multiple sets that can be executed individually. This parameter allows selecting between test sets: `1`, `2`, `3`, and `AE`. |
 
 <!-- markdownlint-enable MD060 -->
+
+Unless `TestFilters=none` is specified, unsigned runs also exclude the `signed` category.
+`TestSet` still limits manual tests when `TestFilters=none` is used. Quote filters containing shell
+metacharacters such as `&`, `|`, or parentheses.
 
 #### Examples
 
@@ -206,13 +300,57 @@ Run all Microsoft.Data.SqlClient.Extensions.Azure unit tests, including interact
 dotnet build -t:TestAzure -p:TestFilters=category!=failing
 ```
 
-Run Microsoft.Data.SqlClient functional tests against net8.0 runtime:
+Run Microsoft.Data.SqlClient functional tests against the .NET 10 runtime:
 
 ```bash
-dotnet build -t:TestSqlClientFunctional -p:TestFramework=net8.0
+dotnet build -t:TestSqlClientFunctional -p:TestFramework=net10.0
 ```
 
 ### Packaging Projects
+
+#### Consumer family-version check
+
+The Microsoft.Data.SqlClient package owns `ValidateSqlClientFamilyPackageVersions` and
+ships it as `Microsoft.Data.SqlClient.targets` in both `build/` and `buildTransitive/`.
+NuGet imports it into direct consumers and transitive PackageReference consumers (unless
+build assets are excluded). When Microsoft.Data.SqlClient is present in the consuming
+package graph, it anchors comparisons against installed family members. Installed Logging,
+Abstractions, Extensions.Azure, and AKV packages must match the resolved SqlClient version
+exactly, including prerelease labels. Optional family packages are not required; independently
+versioned Microsoft.SqlServer.Server and native SNI packages are excluded. The target uses
+resolved compile/runtime package metadata or the active legacy `packages.config`
+(including `packages.<project-name>.config`), not
+assembly versions or declared version ranges, and skips design-time builds.
+Missing version metadata or a missing SqlClient anchor is not guessed.
+
+**SQLCLIENT001** warns when installed family versions differ; by default, the check
+does not fail the build. Upgrade them together; historical extension `1.0.0` versions
+are not automatically mapped to driver `7.0.0`/`7.0.1`. To suppress the warning, set
+`-p:SqlClientEnforceFamilyVersions=false` (or that property in the consumer
+project). It suppresses this check only, not incompatibilities.
+NuGet buildTransitive assets can propagate through project-reference chains when a
+referenced project consumes SqlClient as a package. Project-mode repository builds
+reference SqlClient's source project directly, so they do not import its packaged
+targets and are not validated by this consumer target.
+
+Restore [.NET tools and PowerShell modules](#powershell-modules) first, then run:
+
+```powershell
+dotnet tool run pwsh -- -NoProfile -Command '
+    Import-Module Pester
+    Invoke-Pester -Path ./src/Microsoft.Data.SqlClient/tests/VersionChecks/VersionChecks.Tests.ps1 -CI
+'
+```
+
+The parameterized Pester suite creates small family-package fixtures in a private local
+feed, with the SqlClient fixture carrying the real shipped target, and verifies automatic
+imports for both direct and transitive package consumers. It also checks that the real
+SqlClient nuspec packs that target into `build/` and `buildTransitive/`, so no driver
+build is needed. It uses a unique directory under `tests/VersionChecks` and removes that
+directory on completion; no SQL Server is required.
+Add `-Tag Synthetic` to `Invoke-Pester` to run only the metadata and legacy manifest
+matrix without packing consumer fixtures.
+The suite is available for local execution only. PR and OneBranch pipelines do not run it.
 
 Just like building and testing the various projects in this repository, packaging the projects into NuGet packages is
 also handled by `build.proj`. From the root of your repository, run `dotnet build` against `build.proj` with a pack target,
@@ -224,7 +362,7 @@ dotnet build -t:<pack_target> [optional_parameters]
 
 | `<pack_target>`    | Description                                                                         |
 |--------------------|-------------------------------------------------------------------------------------|
-| `Pack`             | Packages all projects in the repository.                                            |
+| `Pack`             | Packages all driver, dependency, and extension packages listed below.                |
 | `PackAbstractions` | Packages the Microsoft.Data.SqlClient.Extensions.Abstractions package               |
 | `PackAkvProvider`  | Packages the Microsoft.Data.SqlClient.AlwaysEncrypted.AzureKeyVaultProvider package |
 | `PackAzure`        | Packages the Microsoft.Data.SqlClient.Extensions.Azure package                      |
@@ -241,18 +379,19 @@ A selection of parameters for pack targets in `build.proj` relevant to common de
 
 | `[optional_parameter]`             | Default Value | Allowed Values        | Description                                                                                                                                                    |
 |------------------------------------|---------------|-----------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `-p:Configuration=`                | `Debug`       | `Debug`, `Release`    | Build configuration. Only applies if project and dependencies are being built.                                                                                 |
+| `-p:Configuration=`                | `Debug`       | `Debug`, `Release`    | Configuration to build or, with `PackBuild=false`, to package from existing output.                                                                             |
 | `-p:PackBuild=`                    | `true`        | `true`, `false`       | Whether or not to build the project before packing. If `false`, project must be built using the same parameters.                                               |
-| `-p:PackageVersion<TargetPackage>=` | `[blank]`     | eg. `1.2.3-dev123`    | Version to assign to the package, where `<TargetPackage>` can be one of: `['Abstractions', 'Azure', 'AkvProvider', 'Logging', 'SqlClient', 'SqlServer']`. If `PackBuild` is `true`, the assembly and file versions will be derived from this version. See Versioning for more details. |
+| `-p:PackageVersionSqlClient=`       | `[blank]`     | eg. `7.1.0-dev123`    | Version to assign to the entire SqlClient family (`Microsoft.Data.SqlClient`, `Internal.Logging`, `Extensions.Abstractions`, `Extensions.Azure`, and the AKV Provider — they all share the SqlClient version). If `PackBuild` is `true`, the assembly and file versions are derived from this version. See Versioning for more details. |
+| `-p:PackageVersionSqlServer=`       | `[blank]`     | eg. `1.1.0-dev123`    | Version to assign to `Microsoft.SqlServer.Server`, which is versioned separately from the SqlClient family. |
 
 <!-- markdownlint-enable MD060 -->
 
-For `PackSqlClient`, these additional parameters are optional overrides for dependency versions injected into the SqlClient nuspec during pack:
+For `PackSqlClient`, the SqlClient nuspec uses the same `SqlClientPackageVersion` as the lower bound
+for its family dependencies (Abstractions and Logging), with the next major version as the exclusive
+upper bound. A single `-p:PackageVersionSqlClient=<version>` controls the package version and those
+dependency ranges. `Microsoft.SqlServer.Server` uses a separate range based on `-p:PackageVersionSqlServer=<version>`.
 
-- `-p:PackageVersionAbstractions=<version>`
-- `-p:PackageVersionLogging=<version>`
-
-If omitted, `PackSqlClient` computes `AbstractionsPackageVersion` and `LoggingPackageVersion` from sibling projects using the current `BuildNumber` and `BuildSuffix` context.
+If omitted, `PackSqlClient` computes these versions from `Versions.props` using the current `BuildNumber` and `BuildSuffix` context.
 
 #### Examples
 
@@ -268,40 +407,173 @@ Package Microsoft.Data.SqlClient:
 dotnet build -t:PackSqlClient
 ```
 
-Package version 1.2.3 of Microsoft.Data.SqlClient.Extensions.Abstractions:
+Package a specific version of Microsoft.Data.SqlClient.Extensions.Abstractions (set via the family parameter
+`PackageVersionSqlClient`):
 
 ```bash
-dotnet build -t:PackAbstractions -p:PackageVersionAbstractions=1.2.3
+dotnet build -t:PackAbstractions -p:PackageVersionSqlClient=7.1.0
 ```
 
-Package Microsoft.Data.SqlClient.Extensions.Azure without building it beforehand:
+Package Microsoft.Data.SqlClient.Extensions.Azure from existing build output, without rebuilding.
+First build it with the same configuration, reference mode, version, and signing parameters:
 
 ```bash
+dotnet build -t:BuildAzure
 dotnet build -t:PackAzure -p:PackBuild=false
 ```
+
+### Release Source Link Symbols
+
+To reproduce release symbol generation locally, set `BuildForRelease` in the environment before
+packing. `build.proj` launches child `dotnet` processes, so passing only
+`-p:BuildForRelease=true` to the orchestrator does not enable it in those processes.
+
+```powershell
+$env:BuildForRelease = 'true'
+dotnet build build.proj -t:PackSqlClient -p:Configuration=Release
+Remove-Item Env:\BuildForRelease
+```
+
+The `.nupkg` and matching `.snupkg` are written to
+`artifacts/Microsoft.Data.SqlClient/Project-Release/`. Inspect them together with
+[PackageValidator](tools/PackageValidator/README.md) or NuGet Package Explorer.
+
+To fail validation on missing source coverage or non-portable source paths:
+
+```powershell
+dotnet run --project tools\PackageValidator\src\PackageValidator.csproj -- `
+  artifacts\Microsoft.Data.SqlClient\Project-Release `
+  --fail-on missing-source-link --fail-on untracked-source --fail-on non-deterministic-source-path
+```
+
+Tracked source paths in the PDBs must match the Source Link document map; generated sources must
+be embedded. Keep the repository root configured in `RepositoryInfo.targets` as the source root:
+adding a separate `src/` root without source-control metadata can remap tracked files to `/_1/`
+while Source Link only maps `/_/`. NuGet Package Explorer reports this as
+**Contains untracked sources (obj)** for both Source Link and Deterministic, even when all `obj`
+sources are embedded and the compiler's deterministic flag is enabled.
+
+## PR XML Documentation Validation
+
+The `sqlclient-pr` pipeline validates documentation snippets in `doc/snippets` and the Abstractions
+and Azure extension `doc` directories, plus XML documentation inside all produced NuGet packages,
+using the shared offline validator at
+[`eng/pipelines/common/scripts/validate-xml-docs.ps1`](eng/pipelines/common/scripts/validate-xml-docs.ps1).
+The validation stage depends only on packing, so it can run in parallel with tests without waiting
+for test secrets.
+It takes the successful pack job's artifact name as a parameter rather than rebuilding.
+The caller supplies the pack output expression, preserving the correct artifact across job retries.
+
+Error-severity findings fail PR validation, including malformed cross-references, missing package
+documentation, and incorrect `lib/` versus `ref/` documentation trimming. The JSON report is
+published as `xml_docs_validation_attempt<N>` even when documentation validation fails.
+
+## OneBranch Validation
+
+Both OneBranch pipelines default **Fail on validation errors**
+(`failOnValidationError`) to `true`. Localization, XML documentation, and package
+validation findings fail the build by default. Select `false` at queue time to
+report findings as warnings so pending translations do not block the rest of a
+build. Official builds also support this report-only mode, including release runs;
+keep the default `true` when validation findings must block publication.
+
+This flag is independent of **Fail on SDL errors** (`failOnSdlError`). Neither flag
+turns missing or malformed validation inputs into success. Localization report-only
+mode marks findings as `SucceededWithIssues`; it does not claim that translations
+passed validation.
+
+## OneBranch Symbol Publishing
+
+Both OneBranch pipelines expose **Skip symbol publishing polling**
+(`skipSymbolPublishingPolling`), defaulting to `false` to preserve the existing
+status check. It has no effect unless **Publish symbols** (`publishSymbols`) is enabled.
+
+When enabled, symbols are still uploaded and publishing requests are submitted to
+the selected internal and public symbol servers for every built package. Token,
+registration, and submission errors still fail the job. The script skips the
+subsequent status query and logs a warning that publishing completion and results
+have not been verified.
+
+Package release still depends on the symbol-publishing stage when `publishSymbols`
+is enabled. With polling skipped, that dependency waits only for successful
+request submission, not symbol availability. With the default setting, the
+existing status check rejects terminal failures but does not wait for pending
+requests to complete.
+
+## Localization Validation
+
+OneBranch validates localized resources before building the SqlClient and Abstractions
+assemblies. Each caller explicitly supplies its resource directory and isolated allowlist
+section in [LocalizationValidationAllowlist.jsonc](.config/LocalizationValidationAllowlist.jsonc):
+`SqlClient` for the driver and `Abstractions` for Abstractions. Each owner contains
+localized filenames mapped to lists of resource keys approved to match English.
+The script defaults to `SqlClient` for direct callers.
+The JSONC file supports comments for documenting approved exceptions.
+
+### Allowlist schema
+
+The file is a JSON object with three levels:
+
+1. **Resource owner**: `SqlClient` or `Abstractions`, selecting an independent exception set.
+2. **Localized resource filename**: `Strings.<culture>.resx`, relative to that owner's
+   resource directory. Filenames are case-sensitive.
+3. **Resource keys**: an array of case-sensitive key names approved to have localized
+   values exactly equal to their non-empty English values in `Strings.resx`.
+
+For example, this abbreviated configuration permits `DataCategory_Xml` to remain
+identical to English in the driver's French resources, but grants no Abstractions exceptions:
+
+```jsonc
+{
+  "SqlClient": {
+    // Approved for this resource owner and culture only.
+    "Strings.fr.resx": ["DataCategory_Xml"]
+  },
+  "Abstractions": {}
+}
+```
+
+Use an empty object (`{}`) for an owner with no exceptions, and omit filenames that need
+none. The selected owner section must exist; the validator never borrows another owner's
+exceptions. Each filename must exist in the selected resource directory. Each listed key
+must be non-empty, unique within its array, and present with a non-empty English value.
+
+Exceptions permit English-value matches only: they do not excuse missing resource keys,
+empty translations, or keys absent from the English resource file. Remove an exception
+when its localized value changes; stale exceptions are reported as validation findings.
+Only add verified, intentional English matches, not strings still awaiting translation.
+
+The existing `failOnValidationError` flag controls whether findings fail the build or
+are reported as warnings. Missing or malformed validator inputs always fail. Do not
+allowlist untranslated development strings merely to make validation pass.
 
 ## Versioning
 
 Versioning can be accomplished by using a mix of different parameters to the `build.proj` targets:
-`PackageVersion<TargetProject>`, `BuildNumber`, and `BuildSuffix`. Using these in different combinations, can generate
-appropriate package, assembly, and file versions for different scenarios. For most developer workflows, it is not
-necessary to specify any of these parameters - appropriate versions based on the latest release will be generated
-automatically. This section primarily exists to document the various parameters, their effects, and the scenarios they
-can be useful for.
+`PackageVersionSqlClient` (or `PackageVersionSqlServer`), `BuildNumber`, and `BuildSuffix`. Using these in different
+combinations can generate appropriate package, assembly, and file versions for different scenarios. For most developer
+workflows, it is not necessary to specify any of these parameters - appropriate versions based on the source-declared next release
+will be generated automatically. This section primarily exists to document the various parameters, their effects, and
+the scenarios they can be useful for.
 
-`PackageVersion<TargetProject>` applies to whatever package is being built. For example, if you are building the
-Microsoft.Data.SqlClient package, the appropriate parameter is `-p:PackageVersionSqlClient`.
+All packages in the **SqlClient family** (`Microsoft.Data.SqlClient`, `Internal.Logging`, `Extensions.Abstractions`,
+`Extensions.Azure`, and the AKV Provider) share a single version, set via `-p:PackageVersionSqlClient`.
+`Microsoft.SqlServer.Server` is versioned separately via `-p:PackageVersionSqlServer`.
 
-Each package has a `Versions.props` file in its root directory that defines a "default" version. This should be defined
-as the latest released version of the package. For the table below, we assume this is "1.2.3".
+The SqlClient family version is defined in `src/Microsoft.Data.SqlClient/Versions.props` (and SqlServer's in its own
+`Versions.props`), which declares a "default" version — the next version to release. For the table below, we assume this
+is "1.2.3".
 
 | `PackageVersion` | `BuildNumber` | `BuildSuffix` | Package Version  | Assembly Version | File Version  | Scenario                                                   |
 |------------------|---------------|---------------|------------------|------------------|---------------|------------------------------------------------------------|
-| N/A              | N/A           | N/A           | `1.2.3-dev`      | `1.0.0`          | `1.2.3.0`     | Standard developer scenario                                |
-| `9.8.7`          | N/A           | N/A           | `9.8.7`          | `9.0.0`          | `9.8.7.0`     | Developer is building a specific version of the package    |
-| `9.8.7-preview1` | N/A           | N/A           | `9.8.7-preview1` | `9.0.0`          | `9.8.7.0`     | Developer is building a pre-release version of the package |
-| N/A              | `1234`        | N/A           | `1.2.3`          | `1.0.0`          | `1.2.3.1234`  | Automated pipelines building GA releases                   |
-| N/A              | `1234`        | `ci`          | `1.2.3-ci1234`   | `1.0.0`          | `1.2.3.1234`  | Automated pipelines building non-prod releases             |
+| N/A              | N/A           | N/A           | `1.2.3-dev`      | `1.0.0.0`        | `1.2.3.0`     | Standard developer scenario                                |
+| `9.8.7`          | N/A           | N/A           | `9.8.7`          | `9.0.0.0`        | `9.8.7.0`     | Developer is building a specific version of the package    |
+| `9.8.7-preview1` | N/A           | N/A           | `9.8.7-preview1` | `9.0.0.0`        | `9.8.7.0`     | Developer is building a pre-release version of the package |
+| N/A              | `1234`        | N/A           | `1.2.3`          | `1.0.0.0`        | `1.2.3.1234`  | Automated pipelines building GA releases                   |
+| N/A              | `1234`        | `ci`          | `1.2.3-ci.1234`  | `1.0.0.0`        | `1.2.3.1234`  | Automated pipelines building non-prod releases             |
+
+When the source version already contains a prerelease suffix, it is preserved: `1.2.3-preview1`
+becomes `1.2.3-preview1-dev` locally or `1.2.3-preview1-ci.1234` with the CI parameters above.
 
 ---
 
@@ -312,68 +584,72 @@ The above documentation is the default mode of operation, and is the recommended
 depend on NuGet packages. This mode is useful for verifying that packages work with each other, especially in automated
 build scenarios. For completeness, and debugging of automated builds, this section documents behavior of "package mode".
 
+`ReferenceType` accepts only `Project` and `Package`. Any other value fails the build with an
+explicit error, whether a project is built directly or through `build.proj`.
+
 To switch to "package mode", set the `ReferenceType` parameter in `build.proj` to `Package`. And, optionally, include
-one or more of the following parameters:
+one or both of the following parameters:
 
-- `PackageVersionAbstractions`
-- `PackageVersionAkvProvider`
-- `PackageVersionAzure`
-- `PackageVersionLogging`
-- `PackageVersionSqlClient`
-- `PackageVersionSqlServer`
+- `PackageVersionSqlClient` — the version for the entire SqlClient family.
+- `PackageVersionSqlServer` — the version for `Microsoft.SqlServer.Server`.
 
-These parameters pull double duty. In targets where the package is being built, the parameter sets the version of the
-package. In targets where the package is being referenced, the parameter sets the version of the package that is being
-referenced.
+These parameters pull double duty. In targets where a package is being built, the parameter sets the version of the
+package. In targets where a package is being referenced, the parameter sets the version of the referenced package.
+Because the SqlClient family shares one version, `PackageVersionSqlClient` covers every family package, whether it is
+being built or referenced.
 
-If these parameters are not specified, the latest version, as defined in the `Versions.props` file, will be used.
+If these parameters are not specified, versions are calculated from `Versions.props` using
+`BuildNumber` and `BuildSuffix`, as described above.
 
-The `nuget.config` for this repository defines a local feed that points to the `packages` directory. This allows
-developers that need to test against development packages to drop their development packages into this directory, and
-run subsequent `build.proj` targets against them.
+The [NuGet.config](NuGet.config) defines a local feed at `packages/` and a governed feed for external
+dependencies and published packages. In package mode, product build and pack targets prepare required sibling
+packages automatically, and pack targets copy their output to the local feed. This orders dependency
+packing; it does not invalidate previously restored packages. Manual copying is not needed.
+Before running tests in package mode, pack the packages they reference; test targets do not prepare that feed.
+Set `-p:SkipDependencyPack=true` when supplying prebuilt dependencies, as CI does. For pack targets,
+`-p:PackBuild=false` also skips dependency packing so previously built or signed binaries are not rebuilt.
+
+### Repeated local builds
+
+NuGet treats each package ID/version as immutable. Repacking changed source under an existing
+version, including the default `-dev` version, can leave downstream projects using old binaries from
+the global-packages cache or an up-to-date assets file. This also applies to the automatic dependency
+packs for `PackAbstractions`, `PackAzure`, and `PackAkvProvider`.
+
+Use new versions for each changed build, and reuse those exact versions for subsequent test and
+no-build pack commands. When rebuilding SqlServer too, give it a new version as well. Prefer the
+default project-reference mode for routine source iteration. The orchestrator does not clear shared
+NuGet caches or silently change version overrides.
 
 ### Examples
 
-Build Microsoft.Data.SqlClient version 7.1.1 that references Microsoft.Data.SqlClient.Extensions.Abstractions v1.0.1
-and Microsoft.Data.SqlClient.Internal.Logging v2.2.2.
+From a PowerShell shell, create a unique local version pair and pack SqlClient with its dependencies.
+The base versions below are examples; choose the bases appropriate for the branch:
 
-Build v2.2.2 of Logging and copy to packages:
+```powershell
+$buildId = [guid]::NewGuid().ToString('N')
+$sqlClientVersion = "8.0.0-preview1-local-$buildId"
+$sqlServerVersion = "1.1.0-preview1-local-$buildId"
 
-```bash
-dotnet build -t:PackLogging -p:ReferenceType=Package -p:PackageVersionLogging=2.2.2
-cp artifacts/Microsoft.Data.SqlClient.Internal.Logging/Debug/*.*pkg packages/
+dotnet build -t:PackSqlClient `
+  -p:ReferenceType=Package `
+  -p:PackageVersionSqlClient=$sqlClientVersion `
+  -p:PackageVersionSqlServer=$sqlServerVersion
 ```
 
-Build v1.0.1 of Abstractions that depends on v2.2.2 of Logging:
+In the same shell, run functional tests against the versions built above:
 
-```bash
-dotnet build -t:PackAbstractions \
-  -p:ReferenceType=Package \
-  -p:PackageVersionAbstractions=1.0.1 \
-  -p:PackageVersionLogging=2.2.2
-cp artifacts/Microsoft.Data.SqlClient.Extensions.Abstractions/Package-Debug/*.*pkg packages/
+```powershell
+dotnet build -t:TestSqlClientFunctional `
+  -p:ReferenceType=Package `
+  -p:PackageVersionSqlClient=$sqlClientVersion `
+  -p:PackageVersionSqlServer=$sqlServerVersion `
+  -p:TestFramework=net10.0
 ```
 
-Build SqlClient:
-
-```bash
-dotnet build -t:PackSqlClient \
-  -p:ReferenceType=Package \
-  -p:PackageVersionSqlClient=7.1.1 \
-  -p:PackageVersionAbstractions=1.0.1 \
-  -p:PackageVersionLogging=2.2.2
-cp artifacts/Microsoft.Data.SqlClient/Package-Debug/*.*pkg packages/
-```
-
-Run Microsoft.Data.SqlClient functional tests against the versions built above:
-
-```bash
-dotnet build -t:TestSqlClientFunctional \
-  -p:ReferenceType=Package \
-  -p:PackageVersionSqlClient=7.1.1 \
-  -p:PackageVersionAbstractions=1.0.1 \
-  -p:PackageVersionLogging=2.2.2
-```
+The same version arguments apply to `PackAbstractions`, `PackAzure`, and `PackAkvProvider`.
+Generate a new `$buildId` and recompute both versions after editing source; do not overwrite the
+previously restored versions.
 
 Manual test prerequisites and configuration are covered in [TESTGUIDE.md](TESTGUIDE.md#manual-test-prerequisites).
 
@@ -403,16 +679,26 @@ When connecting to a server, if a protocol lower than TLS 1.2 is negotiated, a s
 
 ## Collecting Code Coverage
 
+Driver test targets in `build.proj` collect coverage by default using the repository's
+runsettings. Set `-p:TestCodeCoverage=false` to disable collection.
+
 ### Using VSTest
 
+Select a test project and a target framework with an installed runtime:
+
 ```bash
-dotnet test [test_properties...] --collect:"Code Coverage"
+dotnet test src/Microsoft.Data.SqlClient/tests/UnitTests/Microsoft.Data.SqlClient.UnitTests.csproj \
+  -f net10.0 --collect:"Code Coverage"
 ```
 
 ### Using Coverlet Collector
 
+This optional collector is not configured in the repository. The test project must reference
+`coverlet.collector` before using `--collect:"XPlat Code Coverage"`; otherwise VSTest cannot find it.
+
 ```bash
-dotnet test [test_properties...] --collect:"XPlat Code Coverage"
+dotnet test src/Microsoft.Data.SqlClient/tests/UnitTests/Microsoft.Data.SqlClient.UnitTests.csproj \
+  -f net10.0 --collect:"XPlat Code Coverage"
 ```
 
 ## Run Performance Tests
@@ -442,27 +728,32 @@ $ cd src/Microsoft.Data.SqlClient/tests/PerformanceTests
 ### Create Database
 
 Create an empty database for the benchmarks to use.  This example assumes
-a local SQL server instance using SQL authentication:
+a local SQL Server instance using SQL authentication:
 
-```bash
-$ sqlcmd -S localhost -U sa -P password
+```text
+$ sqlcmd -S localhost -U "<user>"
 1> create database [sqlclient-perf-db]
 2> go
 1> quit
 ```
 
-The default `runnerconfig.jsonc` expects a database named `sqlclient-perf-db`,
-but you may change the config to use any existing database.  The benchmarks
+Omit `-P` so `sqlcmd` prompts for the password instead of placing it in shell history.
+
+The default `runnerconfig.default.jsonc` expects a database named
+`sqlclient-perf-db`, but you may change the generated `runnerconfig.jsonc`
+to use any existing database.  The benchmarks
 create and drop their own tables (typically prefixed with `perf_`) in this
 database; other existing tables are left untouched.
 
 ### Configure Runner
 
-Configure the benchmarks by editing the `runnerconfig.jsonc` file directly in the
+Configure the benchmarks by editing the `runnerconfig.jsonc` file in the
 `PerformanceTests` directory with an appropriate connection string and benchmark
-settings:
+settings. If the file does not exist, the build creates it from
+`runnerconfig.default.jsonc`; `runnerconfig.jsonc` is ignored by git so local
+connection strings and benchmark settings can stay local.
 
-```json
+```jsonc
 {
   "ConnectionString": "Server=tcp:localhost; Integrated Security=true; Initial Catalog=sqlclient-perf-db;",
   "UseManagedSniOnWindows": false,
@@ -479,8 +770,8 @@ settings:
       "InvocationCount":30,
       "WarmupCount": 5,
       "RowCount": 0
-    },
-    ...
+    }
+    // Other benchmark configurations omitted.
   }
 }
 ```
@@ -497,25 +788,25 @@ The top-level flags control global runner behavior:
 | `WaitForProfiler` | Pauses at startup and prints the process ID so you can attach an external profiler (e.g. `dotnet-trace`) before benchmarks run. |
 | `UseNativeMemoryAndETWProfiler` | Attaches the `NativeMemoryProfiler` and `EtwProfiler` BenchmarkDotNet diagnosers. Windows only; has no effect on other OSes. |
 
-Some benchmarks (e.g. `DataTypeReaderRunner`, `DataTypeReaderAsyncRunner`) also
+Some benchmarks (e.g. `DataTypeReaderRunner`) also
 read per-type test values from `datatypes.json` in the `PerformanceTests`
 directory. Like `runnerconfig.jsonc`, this file's location can be overridden
 with the `DATATYPES_CONFIG` environment variable.
 
-After making edits to `runnerconfig.jsonc` you must perform a build which will
-copy the file into the `artifacts` directory alongside the benchmark DLL.  By
-default, the benchmarks look for `runnerconfig.jsonc` in the same directory as
-the DLL.
+By default, the benchmarks load `runnerconfig.jsonc` and `datatypes.json` from
+the current working directory. Run the commands below from the `PerformanceTests`
+directory, or set the configuration environment variables to absolute file paths.
+Configuration-only edits do not require rebuilding the benchmark binaries.
 
-Optionally, to avoid polluting your git workspace and requiring a build after
-each config change, copy `runnerconfig.jsonc` to a new file, make your edits
-there, and then specify the new file with the RUNNER_CONFIG environment
-variable. The same approach works for `datatypes.json` via the
-`DATATYPES_CONFIG` environment variable.
+Optionally, to avoid requiring a build after each config change, copy
+`runnerconfig.jsonc` to a new file, make your edits there, and then specify the
+new file with the RUNNER_CONFIG environment variable. The same approach works
+for `datatypes.json` via the `DATATYPES_CONFIG` environment variable.
 
 PowerShell:
 
 ```pwsh
+> New-Item -ItemType Directory -Force $HOME\.configs | Out-Null
 > copy runnerconfig.jsonc $HOME\.configs\runnerconfig.jsonc
 
 # Make edits to $HOME\.configs\runnerconfig.jsonc
@@ -527,11 +818,12 @@ PowerShell:
 Bash:
 
 ```bash
+$ mkdir -p ~/.configs
 $ cp runnerconfig.jsonc ~/.configs/runnerconfig.jsonc
 
 # Make edits to ~/.configs/runnerconfig.jsonc
 
-# Optionally export RUNNER_CONFIG.
+# Set RUNNER_CONFIG to use the external configuration.
 $ export RUNNER_CONFIG=~/.configs/runnerconfig.jsonc
 ```
 
@@ -542,15 +834,15 @@ All benchmarks must be compiled and run in **Release** configuration.
 PowerShell:
 
 ```pwsh
-> dotnet run -c Release -f net9.0
+> dotnet run -c Release -f net10.0
 ```
 
 Bash:
 
 ```bash
 # Omit RUNNER_CONFIG if you exported it earlier, or if you're using the
-# copy prepared by the build.
-$ dotnet run -c Release -f net9.0
+# configuration in the current PerformanceTests directory.
+$ dotnet run -c Release -f net10.0
 
-$ RUNNER_CONFIG=~/.configs/runnerconfig.jsonc dotnet run -c Release -f net9.0
+$ RUNNER_CONFIG=~/.configs/runnerconfig.jsonc dotnet run -c Release -f net10.0
 ```

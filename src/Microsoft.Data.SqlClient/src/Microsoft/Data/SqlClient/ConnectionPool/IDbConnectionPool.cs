@@ -8,6 +8,7 @@ using System.Data.Common;
 using System.Threading.Tasks;
 using System.Transactions;
 using Microsoft.Data.ProviderBase;
+using Microsoft.Data.SqlClient.Diagnostics;
 
 #nullable enable
 
@@ -30,6 +31,22 @@ namespace Microsoft.Data.SqlClient.ConnectionPool
         /// Gets the factory used to create database connections.
         /// </summary>
         SqlConnectionFactory ConnectionFactory { get; }
+
+        /// <summary>
+        /// Gets the metrics sink that the pool and the objects it owns report to.
+        /// </summary>
+        /// <remarks>
+        /// In production this is the process-wide <see cref="SqlClientDiagnostics.Metrics"/>
+        /// instance. Making it a pool property lets a test give a pool its own counters so
+        /// assertions are not perturbed by unrelated connection activity elsewhere in the process.
+        ///
+        /// The pool takes its sink independently of <see cref="SqlConnectionFactory.Metrics"/>
+        /// rather than reading it from the factory, so that a pool can be constructed and asserted
+        /// on without standing up a factory. Both default to the same process-wide instance, so
+        /// they agree in production; a test that asserts across both must pass the same instance to
+        /// the pool and to the factory it is given.
+        /// </remarks>
+        ISqlClientMetrics Metrics { get; }
 
         /// <summary>
         /// The number of connections currently managed by the pool.
@@ -56,12 +73,17 @@ namespace Microsoft.Data.SqlClient.ConnectionPool
 
         /// <summary>
         /// Gets the identity used by the connection pool when establishing connections.
+        /// Returns <see cref="DbConnectionPoolIdentity.NoIdentity"/> when no identity is used, never null.
         /// </summary>
         DbConnectionPoolIdentity Identity { get; }
 
         /// <summary>
         /// Indicates whether the connection pool is currently running.
         /// </summary>
+        /// <remarks>
+        /// Pools start running during construction, and stop running permanently once Shutdown() is called.
+        /// This flag does not indicate whether shutdown cleanup has finished.
+        /// </remarks>
         bool IsRunning { get; }
 
         /// <summary>
@@ -86,11 +108,6 @@ namespace Microsoft.Data.SqlClient.ConnectionPool
         DbConnectionPoolProviderInfo ProviderInfo { get; }
 
         /// <summary>
-        /// The current state of the connection pool.
-        /// </summary>
-        DbConnectionPoolState State { get; }
-
-        /// <summary>
         /// Holds connections that are currently enlisted in a transaction.
         /// </summary>
         TransactedConnectionPool TransactedConnectionPool { get; }
@@ -103,7 +120,7 @@ namespace Microsoft.Data.SqlClient.ConnectionPool
 
         #region Methods
         /// <summary>
-        /// Clears the connection pool, releasing all connections and resetting the state.
+        /// Clears the connection pool without changing whether it is running.
         /// </summary>
         /// <remarks>
         /// Clearing the pool is an expensive operation and should only be used if required.
@@ -132,15 +149,19 @@ namespace Microsoft.Data.SqlClient.ConnectionPool
         /// <param name="owningObject">The connection whose internal connection should be replaced.</param>
         /// <param name="oldConnection">The internal connection currently associated with the owning object.</param>
         /// <param name="timeout">The overall timeout budget for this connection request.</param>
-        /// <returns>A reference to the new DbConnectionInternal.</returns>
-        DbConnectionInternal ReplaceConnection(DbConnection owningObject, DbConnectionInternal oldConnection, TimeoutTimer timeout);
+        /// <returns>The new connection, or null if the pool was retired before admission.</returns>
+        DbConnectionInternal? ReplaceConnection(DbConnection owningObject, DbConnectionInternal oldConnection, TimeoutTimer timeout);
 
         /// <summary>
         /// Returns an internal connection to the pool.
         /// </summary>
         /// <param name="obj">The internal connection to return to the pool.</param>
-        /// <param name="owningObject">The connection that currently owns this internal connection. Used to verify ownership.</param>
-        void ReturnInternalConnection(DbConnectionInternal obj, DbConnection owningObject);
+        /// <param name="owningObject">
+        /// The connection that currently owns this internal connection. Used to verify ownership.
+        /// Null when the pool is reclaiming an emancipated connection, whose owner was garbage
+        /// collected without closing it; the ownership check then asserts that no owner is alive.
+        /// </param>
+        void ReturnInternalConnection(DbConnectionInternal obj, DbConnection? owningObject);
 
         /// <summary>
         /// Puts an internal connection from a transacted pool back into the general pool.
@@ -157,6 +178,12 @@ namespace Microsoft.Data.SqlClient.ConnectionPool
         /// Shuts down the connection pool releasing any resources. Should be called once when the pool is no longer needed.
         /// </summary>
         void Shutdown();
+
+        /// <summary>
+        /// Atomically stops admission and shuts down an empty, error-free pool only when no
+        /// requests or background creation are in flight. On success the group may remove it.
+        /// </summary>
+        bool TryPrune();
 
         /// <summary>
         /// Informs the pool that a transaction has ended. The pool will commit and reset any internal

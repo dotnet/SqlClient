@@ -13,15 +13,16 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Transactions;
 using Microsoft.Data.Common;
+using Microsoft.Data.Common.ConnectionString;
 using Microsoft.Data.ProviderBase;
 using Microsoft.Data.SqlClient.ConnectionPool;
+using Microsoft.Data.SqlClient.Diagnostics;
 using Microsoft.Data.SqlClient.Internal;
+using Microsoft.Data.SqlClient.Parser;
+using Microsoft.Data.SqlClient.Parser.Login;
+using Microsoft.Data.SqlClient.Parser.Tokens;
 using Microsoft.Data.SqlClient.Utilities;
 using IsolationLevel = System.Data.IsolationLevel;
-
-#if NETFRAMEWORK
-using Microsoft.Data.Common.ConnectionString;
-#endif
 
 namespace Microsoft.Data.SqlClient.Connection
 {
@@ -145,6 +146,42 @@ namespace Microsoft.Data.SqlClient.Connection
         // @TODO: Probably a good idea to introduce a delegate type
         internal readonly Func<SqlAuthenticationParameters, CancellationToken, Task<SqlAuthenticationToken>> _accessTokenCallback;
 
+        /// <summary>
+        /// True when the caller supplied a federated authentication access token directly, either
+        /// as a literal token via <see cref="global::Microsoft.Data.SqlClient.SqlConnection.AccessToken"/> or as a token provider
+        /// via <see cref="global::Microsoft.Data.SqlClient.SqlConnection.AccessTokenCallback"/>.
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// Use this property wherever the only question is whether the caller supplied a token at
+        /// all, and the two paths are equivalent: the prelogin FEDAUTHREQUIRED handshake, server
+        /// certificate validation, and Transparent Network IP Resolution. Those all key off the
+        /// authentication <em>mode</em>, so treating the two paths differently would be a bug.
+        /// </para>
+        /// <para>
+        /// Do <b>not</b> use this property where the two paths diverge. Login feature-extension
+        /// negotiation must keep testing the fields individually because they select different
+        /// federated authentication library types: <c>_accessTokenCallback</c> requests
+        /// <see cref="TdsEnums.FedAuthLibrary.MSAL"/>, while <c>_accessTokenInBytes</c> requests
+        /// <see cref="TdsEnums.FedAuthLibrary.SecurityToken"/> and carries the token bytes.
+        /// </para>
+        /// </remarks>
+        internal bool IsAccessTokenProvided =>
+            _accessTokenInBytes != null || _accessTokenCallback != null;
+
+        #if NETFRAMEWORK
+        /// <summary>
+        /// The Transparent Network IP Resolution decision applied by the most recent
+        /// <see cref="LoginNoFailover"/> call, or <see langword="null"/> if login has not run.
+        /// </summary>
+        /// <remarks>
+        /// Exposed for tests. <see cref="ShouldDisableTnir"/> is pure and can be tested directly,
+        /// but that leaves the wiring, in particular that <see cref="IsAccessTokenProvided"/> is
+        /// the value fed into it, unverified. This records the decision that was actually used.
+        /// </remarks>
+        internal bool? TnirDisabledDuringLogin { get; private set; }
+        #endif
+
         // @TODO: Should be private and accessed via internal property
         // @TODO: Rename to match naming conventions
         internal bool _cleanSQLDNSCaching = false;
@@ -202,6 +239,19 @@ namespace Microsoft.Data.SqlClient.Connection
 
         // @TODO: Rename for naming conventions (remove f prefix)
         private bool _fConnectionOpen = false;
+
+        /// <summary>
+        /// Whether a database <c>ENV_CHANGE</c> token arrived while the most recent login
+        /// response was being parsed.
+        /// </summary>
+        /// <remarks>
+        /// Diagnostic only. <see cref="CurrentDatabase"/> alone cannot distinguish a server
+        /// that reported a database from one that reported none, because the value a login
+        /// falls back to is the initial catalog and a server may legitimately report exactly
+        /// that. Reset immediately before the login response is parsed and read only while
+        /// completing that same login, so a later <c>USE</c> cannot leave it stale.
+        /// </remarks>
+        private bool _databaseEnvChangeReceived;
 
         private readonly SqlCredential _credential;
 
@@ -262,12 +312,36 @@ namespace Microsoft.Data.SqlClient.Connection
         // @TODO: Rename to match naming conventions (remove f prefix)
         private readonly bool _fResetConnection;
 
+        // Tracks whether a SQL Server session transaction isolation level
+        // change has been issued on this connection (via SqlTransaction or
+        // System.Transactions enlistment) but not yet undone. SQL Server's
+        // sp_reset_connection does not reset the session isolation level, so
+        // without compensation a pooled connection leaks the level to its
+        // next user.
+        private bool _isolationLevelDirty;
+
+        /// <summary>
+        /// Gets or sets whether a session transaction isolation level change is pending reset.
+        /// Exposed for tests that must observe or seed this state.
+        /// </summary>
+        internal bool IsolationLevelDirty
+        {
+            get => _isolationLevelDirty;
+            set => _isolationLevelDirty = value;
+        }
+
 
 
         // @TODO: Rename to match naming conventions
         private bool _SQLDNSRetryEnabled = false;
 
         private bool _sessionRecoveryRequested;
+
+        /// <summary>
+        /// The middleware application identity of the <see cref="SqlConnection"/> that caused
+        /// this physical connection to be created. Reported once, at login.
+        /// </summary>
+        private readonly RegisteredApplication _registeredApplication;
 
         private int _threadIdOwningParserLock = -1;
 
@@ -306,11 +380,16 @@ namespace Microsoft.Data.SqlClient.Connection
             string accessToken = null,
             IDbConnectionPool pool = null,
             Func<SqlAuthenticationParameters, CancellationToken, Task<SqlAuthenticationToken>> accessTokenCallback = null,
-            SspiContextProvider sspiContextProvider = null)
+            SspiContextProvider sspiContextProvider = null,
+            ISqlClientMetrics metrics = null,
+            RegisteredApplication registeredApplication = RegisteredApplication.Unknown)
+            : base(metrics)
         {
             Debug.Assert(connectionOptions is not null, "null connectionOptions");
 
             ConnectionOptions = connectionOptions;
+            MultiSubnetFailover = connectionOptions.MultiSubnetFailover;
+            _registeredApplication = registeredApplication;
 
             #if DEBUG
             if (reconnectSessionData != null)
@@ -425,9 +504,10 @@ namespace Microsoft.Data.SqlClient.Connection
             }
 
             SqlClientEventSource.Log.TryAdvancedTraceEvent(
-                $"SqlInternalConnectionTds.ctor | ADV | " +
-                $"Object ID {ObjectID}, " +
-                $"constructed new TDS internal connection");
+                "SqlInternalConnectionTds.ctor | ADV | " +
+                "Object ID {0}, " +
+                "constructed new TDS internal connection",
+                ObjectID);
         }
 
         #endregion
@@ -461,6 +541,38 @@ namespace Microsoft.Data.SqlClient.Connection
         /// The connection options to be used for this connection.
         /// </summary>
         internal SqlConnectionOptions ConnectionOptions { get; }
+
+        /// <summary>
+        /// MultiSubnetFailover in effect for this connection. A default (not explicit) value is
+        /// turned off when the resolved protocol is not TCP, or when the server sends a database
+        /// mirroring failover partner.
+        /// </summary>
+        internal bool MultiSubnetFailover { get; private set; }
+
+        // Turns off MultiSubnetFailover when it came from the default, so database mirroring
+        // keeps working. Returns false when it was set explicitly.
+        private bool TryDisableDefaultMultiSubnetFailover()
+        {
+            if (ConnectionOptions.IsMultiSubnetFailoverExplicit)
+            {
+                return false;
+            }
+
+            MultiSubnetFailover = false;
+            return true;
+        }
+
+        // Turns off a default MultiSubnetFailover when SNI will not use TCP only, e.g. named
+        // pipes, shared memory, LocalDB, or a non-TCP alias. An explicit value is kept, so SNI
+        // still reports its existing error for non-TCP protocols.
+        private void ApplyDefaultMultiSubnetFailoverForProtocol(ServerInfo serverInfo)
+        {
+            if (MultiSubnetFailover &&
+                !SqlConnectionOptions.UsesTcpProtocol(serverInfo.ExtendedServerName, LocalAppContextSwitches.UseManagedNetworking))
+            {
+                TryDisableDefaultMultiSubnetFailover();
+            }
+        }
 
         /// <summary>
         /// The current database for this connection. Null if the connection is not open yet.
@@ -522,6 +634,24 @@ namespace Microsoft.Data.SqlClient.Connection
             get => CurrentTransaction?.HasParentTransaction == true;
         }
 
+        #nullable enable
+        /// <summary>
+        /// Gets the mutable accumulator for the in-progress physical login attempt, or
+        /// <see langword="null"/> when no login is in progress. Allocated on the first login
+        /// attempt, reset at the start of each physical attempt, written by
+        /// <see cref="TdsParser"/> during the handshake, and released once login completes.
+        /// </summary>
+        internal EncryptionInfoAccumulator? EncryptionInfoAccumulator { get; private set; }
+        #nullable restore
+
+        /// <summary>
+        /// Gets the immutable encryption snapshot for this physical connection. Remains
+        /// <see cref="SqlConnectionEncryptionInfo.Empty"/> until login succeeds, then is shared by
+        /// every <see cref="SqlConnection"/> that later uses this physical connection (including
+        /// pooled reuse and MARS sessions).
+        /// </summary>
+        internal SqlConnectionEncryptionInfo EncryptionInfo { get; private set; } = SqlConnectionEncryptionInfo.Empty;
+
         // @TODO: Make auto-property
         internal DbConnectionPoolIdentity Identity
         {
@@ -541,11 +671,6 @@ namespace Microsoft.Data.SqlClient.Connection
         internal string InstanceName
         {
             get => _instanceName;
-        }
-
-        internal bool Is2008OrNewer
-        {
-            get => _parser.Is2008OrNewer;
         }
 
         /// <summary>
@@ -590,7 +715,12 @@ namespace Microsoft.Data.SqlClient.Connection
         /// </summary>
         internal bool IsLockedForBulkCopy
         {
-            get => !_parser.MARSOn && _parser._physicalStateObj.BcpLock;
+            get
+            {
+                // The parser is released when the connection is disposed, which can happen on another thread.
+                TdsParser parser = _parser;
+                return parser != null && !parser.MARSOn && parser._physicalStateObj.BcpLock;
+            }
         }
 
         /// <summary>
@@ -648,7 +778,7 @@ namespace Microsoft.Data.SqlClient.Connection
 
         internal string RoutingDestination { get; private set; }
 
-        internal RoutingInfo RoutingInfo { get; private set; } = null;
+        internal TdsEnvChangeRoutingInfo RoutingInfo { get; private set; } = null;
 
         internal int ServerProcessId
         {
@@ -796,7 +926,10 @@ namespace Microsoft.Data.SqlClient.Connection
             // another one, the connection simply switches enlistments. This behavior matches
             // OLEDB and ODBC.
 
-            Enlist(transaction);
+            // This is a user-initiated enlistment rather than a connection-open. Every batch this
+            // path can emit is bounded by the connect timeout, matching the other enlistment I/O
+            // in this file (EnlistNonNull, GetDTCAddress, PropagateTransactionCookie).
+            Enlist(transaction, ConnectionOptions.ConnectTimeout);
             // @TODO: CER Exception Handling was removed here (see GH#3581)
         }
 
@@ -843,9 +976,10 @@ namespace Microsoft.Data.SqlClient.Connection
         internal void BreakConnection()
         {
             SqlClientEventSource.Log.TryTraceEvent(
-                $"SqlInternalConnectionTds.BreakConnection | RES | CPOOL " +
-                $"Object ID {ObjectID}, " +
-                $"Breaking connection.");
+                "SqlInternalConnectionTds.BreakConnection | RES | CPOOL " +
+                "Object ID {0}, " +
+                "Breaking connection.",
+                ObjectID);
 
             DoomThisConnection();   // Mark connection as unusable, so it will be destroyed
             Connection?.Close();
@@ -920,8 +1054,9 @@ namespace Microsoft.Data.SqlClient.Connection
         public override void Dispose()
         {
             SqlClientEventSource.Log.TryAdvancedTraceEvent(
-                $"SqlInternalConnectionTds.Dispose | ADV | " +
-                $"Object ID {ObjectID} disposing");
+                "SqlInternalConnectionTds.Dispose | ADV | " +
+                "Object ID {0} disposing",
+                ObjectID);
 
             try
             {
@@ -950,9 +1085,10 @@ namespace Microsoft.Data.SqlClient.Connection
         internal void EnlistNull()
         {
             SqlClientEventSource.Log.TryAdvancedTraceEvent(
-                $"SqlInternalConnection.EnlistNull | ADV | " +
-                $"Object ID {ObjectID}, " +
-                $"unenlisting.");
+                "SqlInternalConnection.EnlistNull | ADV | " +
+                "Object ID {0}, " +
+                "unenlisting.",
+                ObjectID);
 
             // We were in a transaction, but now we are not - so send message to server with empty
             // transaction - confirmed proper behavior from Sameet Agarwal.
@@ -970,13 +1106,14 @@ namespace Microsoft.Data.SqlClient.Connection
             EnlistedTransaction = null;
 
             SqlClientEventSource.Log.TryAdvancedTraceEvent(
-                $"SqlInternalConnection.EnlistNull | ADV | " +
-                $"Object ID {ObjectID}, " +
-                $"unenlisted.");
+                "SqlInternalConnection.EnlistNull | ADV | " +
+                "Object ID {0}, " +
+                "unenlisted.",
+                ObjectID);
 
-            // The EnlistTransaction above will return an TransactionEnded event, which causes the
-            // TdsParser to clear the current transaction. In either case, when we're working with
-            // a 2005 or newer server we better not have a current transaction at this point.
+            // The EnlistTransaction above will return a TransactionEnded event, which causes the
+            // TdsParser to clear the current transaction. There must be no current transaction
+            // after unenlisting.
             Debug.Assert(CurrentTransaction == null, "unenlisted transaction with non-null current transaction?");
         }
 
@@ -1011,7 +1148,7 @@ namespace Microsoft.Data.SqlClient.Connection
 
             string transactionName = name ?? string.Empty;
 
-            ExecuteTransaction2005(transactionRequest, transactionName, iso, internalTransaction, isDelegateControlRequest);
+            ExecuteTransactionInternal(transactionRequest, transactionName, iso, internalTransaction, isDelegateControlRequest);
         }
 
         internal SqlDataReader FindLiveReader(SqlCommand command)
@@ -1100,6 +1237,7 @@ namespace Microsoft.Data.SqlClient.Connection
                     }
 
                     CurrentDatabase = rec._newValue;
+                    _databaseEnvChangeReceived = true;
                     break;
 
                 case TdsEnums.ENV_LANG:
@@ -1166,7 +1304,7 @@ namespace Microsoft.Data.SqlClient.Connection
                     break;
 
                 case TdsEnums.ENV_TRANSACTIONMANAGERADDRESS:
-                    // For now, we skip these 2005 only env change notifications
+                    // Ignore transaction manager address notifications.
                     break;
 
                 case TdsEnums.ENV_SPRESETCONNECTIONACK:
@@ -1180,9 +1318,10 @@ namespace Microsoft.Data.SqlClient.Connection
 
                 case TdsEnums.ENV_ROUTING:
                     SqlClientEventSource.Log.TryAdvancedTraceEvent(
-                        $"SqlInternalConnectionTds.OnEnvChange | ADV | " +
-                        $"Object ID {ObjectID}, " +
-                        $"Received routing info");
+                        "SqlInternalConnectionTds.OnEnvChange | ADV | " +
+                        "Object ID {0}, " +
+                        "Received routing info",
+                        ObjectID);
 
                     if (string.IsNullOrEmpty(rec._newRoutingInfo.ServerName) ||
                         rec._newRoutingInfo.Protocol != 0 ||
@@ -1196,9 +1335,10 @@ namespace Microsoft.Data.SqlClient.Connection
 
                 case TdsEnums.ENV_ENHANCEDROUTING:
                     SqlClientEventSource.Log.TryAdvancedTraceEvent(
-                        $"SqlInternalConnectionTds.OnEnvChange | ADV | " +
-                        $"Object ID {ObjectID}, " +
-                        $"Received enhanced routing info");
+                        "SqlInternalConnectionTds.OnEnvChange | ADV | " +
+                        "Object ID {0}, " +
+                        "Received enhanced routing info",
+                        ObjectID);
 
                     if (string.IsNullOrEmpty(rec._newRoutingInfo.ServerName) ||
                         string.IsNullOrEmpty(rec._newRoutingInfo.DatabaseName) ||
@@ -1320,16 +1460,18 @@ namespace Microsoft.Data.SqlClient.Connection
                 case TdsEnums.FEATUREEXT_GLOBALTRANSACTIONS:
                 {
                     SqlClientEventSource.Log.TryAdvancedTraceEvent(
-                        $"SqlInternalConnectionTds.OnFeatureExtAck | ADV | " +
-                        $"Object ID {ObjectID}, " +
-                        $"Received feature extension acknowledgement for GlobalTransactions");
+                        "SqlInternalConnectionTds.OnFeatureExtAck | ADV | " +
+                        "Object ID {0}, " +
+                        "Received feature extension acknowledgement for GlobalTransactions",
+                        ObjectID);
 
                     if (data.Length < 1)
                     {
                         SqlClientEventSource.Log.TryTraceEvent(
-                            $"SqlInternalConnectionTds.OnFeatureExtAck | ERR | " +
-                            $"Object ID {ObjectID}, " +
-                            $"Unknown version number for GlobalTransactions");
+                            "SqlInternalConnectionTds.OnFeatureExtAck | ERR | " +
+                            "Object ID {0}, " +
+                            "Unknown version number for GlobalTransactions",
+                            ObjectID);
 
                         throw SQL.ParsingError();
                     }
@@ -1342,16 +1484,18 @@ namespace Microsoft.Data.SqlClient.Connection
                 case TdsEnums.FEATUREEXT_FEDAUTH:
                 {
                     SqlClientEventSource.Log.TryAdvancedTraceEvent(
-                        $"SqlInternalConnectionTds.OnFeatureExtAck | ADV | " +
-                        $"Object ID {0}, " +
-                        $"Received feature extension acknowledgement for federated authentication");
+                        "SqlInternalConnectionTds.OnFeatureExtAck | ADV | " +
+                        "Object ID {0}, " +
+                        "Received feature extension acknowledgement for federated authentication",
+                        ObjectID);
 
                     if (!_federatedAuthenticationRequested)
                     {
                         SqlClientEventSource.Log.TryTraceEvent(
-                            $"SqlInternalConnectionTds.OnFeatureExtAck | ERR | " +
-                            $"Object ID {ObjectID}, " +
-                            $"Did not request federated authentication");
+                            "SqlInternalConnectionTds.OnFeatureExtAck | ERR | " +
+                            "Object ID {0}, " +
+                            "Did not request federated authentication",
+                            ObjectID);
 
                         throw SQL.ParsingErrorFeatureId(ParsingErrorState.UnrequestedFeatureAckReceived, featureId);
                     }
@@ -1367,9 +1511,10 @@ namespace Microsoft.Data.SqlClient.Connection
                             if (data.Length != 0)
                             {
                                 SqlClientEventSource.Log.TryTraceEvent(
-                                    $"SqlInternalConnectionTds.OnFeatureExtAck | ERR | " +
-                                    $"Object ID {ObjectID}, " +
-                                    $"Federated authentication feature extension ack for MSAL and Security Token includes extra data");
+                                    "SqlInternalConnectionTds.OnFeatureExtAck | ERR | " +
+                                    "Object ID {0}, " +
+                                    "Federated authentication feature extension ack for MSAL and Security Token includes extra data",
+                                    ObjectID);
 
                                 throw SQL.ParsingError(ParsingErrorState.FedAuthFeatureAckContainsExtraData);
                             }
@@ -1378,9 +1523,10 @@ namespace Microsoft.Data.SqlClient.Connection
 
                         default:
                             SqlClientEventSource.Log.TryTraceEvent(
-                                $"SqlInternalConnectionTds.OnFeatureExtAck | ERR | " +
-                                $"Object ID {ObjectID}, " +
-                                $"Attempting to use unknown federated authentication library");
+                                "SqlInternalConnectionTds.OnFeatureExtAck | ERR | " +
+                                "Object ID {0}, " +
+                                "Attempting to use unknown federated authentication library",
+                                ObjectID);
 
                             Debug.Fail("Unknown _fedAuthLibrary type");
                             throw SQL.ParsingErrorLibraryType(
@@ -1418,17 +1564,19 @@ namespace Microsoft.Data.SqlClient.Connection
                         if (newAuthenticationContextInCacheAfterAddOrUpdate == _newDbConnectionPoolAuthenticationContext)
                         {
                             SqlClientEventSource.Log.TryTraceEvent(
-                                $"SqlInternalConnectionTds.OnFeatureExtAck | ERR | " +
-                                $"Object ID {ObjectID}, " +
-                                $"Updated the new dbAuthenticationContext in the _dbConnectionPool.AuthenticationContexts.");
+                                "SqlInternalConnectionTds.OnFeatureExtAck | ERR | " +
+                                "Object ID {0}, " +
+                                "Updated the new dbAuthenticationContext in the _dbConnectionPool.AuthenticationContexts.",
+                                ObjectID);
                         }
                         else
                         {
                             SqlClientEventSource.Log.TryTraceEvent(
-                                $"SqlInternalConnectionTds.OnFeatureExtAck | ERR | " +
-                                $"Object ID {ObjectID }, " +
-                                $"AddOrUpdate attempted on _dbConnectionPool.AuthenticationContexts, " +
-                                $"but it did not update the new value.");
+                                "SqlInternalConnectionTds.OnFeatureExtAck | ERR | " +
+                                "Object ID {0}, " +
+                                "AddOrUpdate attempted on _dbConnectionPool.AuthenticationContexts, " +
+                                "but it did not update the new value.",
+                                ObjectID);
                         }
                         #endif
                     }
@@ -1438,16 +1586,18 @@ namespace Microsoft.Data.SqlClient.Connection
                 case TdsEnums.FEATUREEXT_TCE:
                 {
                     SqlClientEventSource.Log.TryAdvancedTraceEvent(
-                        $"SqlInternalConnectionTds.OnFeatureExtAck | ADV | " +
-                        $"Object ID {ObjectID}, " +
-                        $"Received feature extension acknowledgement for TCE");
+                        "SqlInternalConnectionTds.OnFeatureExtAck | ADV | " +
+                        "Object ID {0}, " +
+                        "Received feature extension acknowledgement for TCE",
+                        ObjectID);
 
                     if (data.Length < 1)
                     {
                         SqlClientEventSource.Log.TryTraceEvent(
-                            $"SqlInternalConnectionTds.OnFeatureExtAck | ERR | " +
-                            $"Object ID {ObjectID}, " +
-                            $"Unknown version number for TCE");
+                            "SqlInternalConnectionTds.OnFeatureExtAck | ERR | " +
+                            "Object ID {0}, " +
+                            "Unknown version number for TCE",
+                            ObjectID);
 
                         throw SQL.ParsingError(ParsingErrorState.TceUnknownVersion);
                     }
@@ -1456,9 +1606,10 @@ namespace Microsoft.Data.SqlClient.Connection
                     if (supportedTceVersion == 0 || supportedTceVersion > TdsEnums.MAX_SUPPORTED_TCE_VERSION)
                     {
                         SqlClientEventSource.Log.TryTraceEvent(
-                            $"SqlInternalConnectionTds.OnFeatureExtAck | ERR | " +
-                            $"Object ID {ObjectID}, " +
-                            $"Invalid version number for TCE");
+                            "SqlInternalConnectionTds.OnFeatureExtAck | ERR | " +
+                            "Object ID {0}, " +
+                            "Invalid version number for TCE",
+                            ObjectID);
 
                         throw SQL.ParsingErrorValue(ParsingErrorState.TceInvalidVersion, supportedTceVersion);
                     }
@@ -1475,9 +1626,10 @@ namespace Microsoft.Data.SqlClient.Connection
                 case TdsEnums.FEATUREEXT_AZURESQLSUPPORT:
                 {
                     SqlClientEventSource.Log.TryAdvancedTraceEvent(
-                        $"SqlInternalConnectionTds.OnFeatureExtAck | ADV | " +
-                        $"Object ID {ObjectID}, " +
-                        $"Received feature extension acknowledgement for AzureSQLSupport");
+                        "SqlInternalConnectionTds.OnFeatureExtAck | ADV | " +
+                        "Object ID {0}, " +
+                        "Received feature extension acknowledgement for AzureSQLSupport",
+                        ObjectID);
 
                     if (data.Length < 1)
                     {
@@ -1491,9 +1643,10 @@ namespace Microsoft.Data.SqlClient.Connection
                     if (Capabilities.ReadOnlyFailoverPartnerConnection && SqlClientEventSource.Log.IsTraceEnabled())
                     {
                         SqlClientEventSource.Log.TryAdvancedTraceEvent(
-                            $"SqlInternalConnectionTds.OnFeatureExtAck | ADV | " +
-                            $"Object ID {ObjectID}, " +
-                            $"FailoverPartner enabled with Readonly intent for AzureSQL DB");
+                            "SqlInternalConnectionTds.OnFeatureExtAck | ADV | " +
+                            "Object ID {0}, " +
+                            "FailoverPartner enabled with Readonly intent for AzureSQL DB",
+                            ObjectID);
                     }
 
                     break;
@@ -1501,16 +1654,18 @@ namespace Microsoft.Data.SqlClient.Connection
                 case TdsEnums.FEATUREEXT_DATACLASSIFICATION:
                 {
                     SqlClientEventSource.Log.TryAdvancedTraceEvent(
-                        $"SqlInternalConnectionTds.OnFeatureExtAck | ADV | " +
-                        $"Object ID {ObjectID}, " +
-                        $"Received feature extension acknowledgement for DATACLASSIFICATION");
+                        "SqlInternalConnectionTds.OnFeatureExtAck | ADV | " +
+                        "Object ID {0}, " +
+                        "Received feature extension acknowledgement for DATACLASSIFICATION",
+                        ObjectID);
 
                     if (data.Length < 1)
                     {
                         SqlClientEventSource.Log.TryTraceEvent(
-                            $"SqlInternalConnectionTds.OnFeatureExtAck | ERR | " +
-                            $"Object ID {ObjectID}, " +
-                            $"Unknown token for DATACLASSIFICATION");
+                            "SqlInternalConnectionTds.OnFeatureExtAck | ERR | " +
+                            "Object ID {0}, " +
+                            "Unknown token for DATACLASSIFICATION",
+                            ObjectID);
 
                         throw SQL.ParsingError(ParsingErrorState.CorruptedTdsStream);
                     }
@@ -1520,9 +1675,10 @@ namespace Microsoft.Data.SqlClient.Connection
                         supportedDataClassificationVersion > TdsEnums.DATA_CLASSIFICATION_VERSION_MAX_SUPPORTED)
                     {
                         SqlClientEventSource.Log.TryTraceEvent(
-                            $"SqlInternalConnectionTds.OnFeatureExtAck | ERR | " +
-                            $"Object ID {ObjectID}, " +
-                            $"Invalid version number for DATACLASSIFICATION");
+                            "SqlInternalConnectionTds.OnFeatureExtAck | ERR | " +
+                            "Object ID {0}, " +
+                            "Invalid version number for DATACLASSIFICATION",
+                            ObjectID);
 
                         throw SQL.ParsingErrorValue(
                             ParsingErrorState.DataClassificationInvalidVersion,
@@ -1532,9 +1688,10 @@ namespace Microsoft.Data.SqlClient.Connection
                     if (data.Length != 2)
                     {
                         SqlClientEventSource.Log.TryTraceEvent(
-                            $"SqlInternalConnectionTds.OnFeatureExtAck | ERR | " +
-                            $"Object ID {ObjectID}, " +
-                            $"Unknown token for DATACLASSIFICATION");
+                            "SqlInternalConnectionTds.OnFeatureExtAck | ERR | " +
+                            "Object ID {0}, " +
+                            "Unknown token for DATACLASSIFICATION",
+                            ObjectID);
 
                         throw SQL.ParsingError(ParsingErrorState.CorruptedTdsStream);
                     }
@@ -1550,16 +1707,18 @@ namespace Microsoft.Data.SqlClient.Connection
                 case TdsEnums.FEATUREEXT_UTF8SUPPORT:
                 {
                     SqlClientEventSource.Log.TryAdvancedTraceEvent(
-                        $"SqlInternalConnectionTds.OnFeatureExtAck | ADV | " +
-                        $"Object ID {ObjectID}, " +
-                        $"Received feature extension acknowledgement for UTF8 support");
+                        "SqlInternalConnectionTds.OnFeatureExtAck | ADV | " +
+                        "Object ID {0}, " +
+                        "Received feature extension acknowledgement for UTF8 support",
+                        ObjectID);
 
                     if (data.Length < 1)
                     {
                         SqlClientEventSource.Log.TryTraceEvent(
-                            $"SqlInternalConnectionTds.OnFeatureExtAck | ERR | " +
-                            $"Object ID {ObjectID}, " +
-                            $"Unknown value for UTF8 support", ObjectID);
+                            "SqlInternalConnectionTds.OnFeatureExtAck | ERR | " +
+                            "Object ID {0}, " +
+                            "Unknown value for UTF8 support",
+                            ObjectID);
 
                         throw SQL.ParsingError();
                     }
@@ -1571,16 +1730,18 @@ namespace Microsoft.Data.SqlClient.Connection
                 case TdsEnums.FEATUREEXT_SQLDNSCACHING:
                 {
                     SqlClientEventSource.Log.TryAdvancedTraceEvent(
-                        $"SqlInternalConnectionTds.OnFeatureExtAck | ADV | " +
-                        $"Object ID {ObjectID}, " +
-                        $"Received feature extension acknowledgement for SQLDNSCACHING");
+                        "SqlInternalConnectionTds.OnFeatureExtAck | ADV | " +
+                        "Object ID {0}, " +
+                        "Received feature extension acknowledgement for SQLDNSCACHING",
+                        ObjectID);
 
                     if (data.Length < 1)
                     {
                         SqlClientEventSource.Log.TryTraceEvent(
-                            $"SqlInternalConnectionTds.OnFeatureExtAck | ERR | " +
-                            $"Object ID {ObjectID}, " +
-                            $"Unknown token for SQLDNSCACHING");
+                            "SqlInternalConnectionTds.OnFeatureExtAck | ERR | " +
+                            "Object ID {0}, " +
+                            "Unknown token for SQLDNSCACHING",
+                            ObjectID);
 
                         throw SQL.ParsingError(ParsingErrorState.CorruptedTdsStream);
                     }
@@ -1611,16 +1772,18 @@ namespace Microsoft.Data.SqlClient.Connection
                 case TdsEnums.FEATUREEXT_JSONSUPPORT:
                 {
                     SqlClientEventSource.Log.TryAdvancedTraceEvent(
-                        $"SqlInternalConnectionTds.OnFeatureExtAck | ADV | " +
-                        $"Object ID {ObjectID}, " +
-                        $"Received feature extension acknowledgement for JSONSUPPORT");
+                        "SqlInternalConnectionTds.OnFeatureExtAck | ADV | " +
+                        "Object ID {0}, " +
+                        "Received feature extension acknowledgement for JSONSUPPORT",
+                        ObjectID);
 
                     if (data.Length != 1)
                     {
                         SqlClientEventSource.Log.TryTraceEvent(
-                            $"SqlInternalConnectionTds.OnFeatureExtAck | ERR | " +
-                            $"Object ID {ObjectID}, " +
-                            $"Unknown token for JSONSUPPORT");
+                            "SqlInternalConnectionTds.OnFeatureExtAck | ERR | " +
+                            "Object ID {0}, " +
+                            "Unknown token for JSONSUPPORT",
+                            ObjectID);
 
                         throw SQL.ParsingError(ParsingErrorState.CorruptedTdsStream);
                     }
@@ -1629,9 +1792,10 @@ namespace Microsoft.Data.SqlClient.Connection
                     if (jsonSupportVersion == 0 || jsonSupportVersion > TdsEnums.MAX_SUPPORTED_JSON_VERSION)
                     {
                         SqlClientEventSource.Log.TryTraceEvent(
-                            $"SqlInternalConnectionTds.OnFeatureExtAck | ERR | " +
-                            $"Object ID {ObjectID}, " +
-                            $"Invalid version number for JSONSUPPORT");
+                            "SqlInternalConnectionTds.OnFeatureExtAck | ERR | " +
+                            "Object ID {0}, " +
+                            "Invalid version number for JSONSUPPORT",
+                            ObjectID);
 
                         throw SQL.ParsingError();
                     }
@@ -1642,33 +1806,49 @@ namespace Microsoft.Data.SqlClient.Connection
                 case TdsEnums.FEATUREEXT_VECTORSUPPORT:
                 {
                     SqlClientEventSource.Log.TryAdvancedTraceEvent(
-                        $"SqlInternalConnectionTds.OnFeatureExtAck | ADV | " +
-                        $"Object ID {ObjectID}, " +
-                        $"Received feature extension acknowledgement for VECTORSUPPORT");
+                        "SqlInternalConnectionTds.OnFeatureExtAck | ADV | " +
+                        "Object ID {0}, " +
+                        "Received feature extension acknowledgement for VECTORSUPPORT",
+                        ObjectID);
 
                     if (data.Length != 1)
                     {
                         SqlClientEventSource.Log.TryTraceEvent(
-                            $"SqlInternalConnectionTds.OnFeatureExtAck | ERR | " +
-                            $"Object ID {ObjectID}, " +
-                            $"Unknown token for VECTORSUPPORT");
+                            "SqlInternalConnectionTds.OnFeatureExtAck | ERR | " +
+                            "Object ID {0}, " +
+                            "Unknown token for VECTORSUPPORT",
+                            ObjectID);
 
                         throw SQL.ParsingError(ParsingErrorState.CorruptedTdsStream);
                     }
 
+                    // The server is expected to cap its acknowledgement to the version the
+                    // connection asked for. Bound it here as well, so that a server which
+                    // does not cannot raise this connection above the version it opted in
+                    // to: accepting a higher one would return float16 columns in their
+                    // binary form to a connection which asked for v1, which is exactly the
+                    // change the keyword exists to prevent.
+                    byte requestedVersion =
+                        VectorTypeSupportUtilities.ToFeatureExtensionVersion(ConnectionOptions.VectorTypeSupport);
+
                     byte vectorSupportVersion = data[0];
-                    if (vectorSupportVersion == 0 || vectorSupportVersion > TdsEnums.MAX_SUPPORTED_VECTOR_VERSION)
+                    if (vectorSupportVersion == 0 || vectorSupportVersion > requestedVersion)
                     {
                         SqlClientEventSource.Log.TryTraceEvent(
-                            $"SqlInternalConnectionTds.OnFeatureExtAck | ERR | " +
-                            $"Object ID {ObjectID}, " +
-                            $"Invalid version number {vectorSupportVersion} for VECTORSUPPORT, " +
-                            $"Max supported version is {TdsEnums.MAX_SUPPORTED_VECTOR_VERSION}");
+                            "SqlInternalConnectionTds.OnFeatureExtAck | ERR | " +
+                            "Object ID {0}, " +
+                            "Invalid version number {1} for VECTORSUPPORT, " +
+                            "Requested version is {2}",
+                            ObjectID,
+                            vectorSupportVersion,
+                            requestedVersion);
 
                         throw SQL.ParsingError();
                     }
 
-                    Capabilities.Float32VectorType = true;
+                    // Record the negotiated version rather than a simple flag: it determines
+                    // which vector base types the server returns natively.
+                    Capabilities.VectorVersion = vectorSupportVersion;
 
                     break;
                 }
@@ -1677,9 +1857,10 @@ namespace Microsoft.Data.SqlClient.Connection
                     if (data.Length != 1)
                     {
                         SqlClientEventSource.Log.TryTraceEvent(
-                            $"SqlInternalConnectionTds.OnFeatureExtAck | ERR | " +
-                            $"Object ID {ObjectID}, " +
-                            $"Unknown token for ENHANCEDROUTINGSUPPORT");
+                            "SqlInternalConnectionTds.OnFeatureExtAck | ERR | " +
+                            "Object ID {0}, " +
+                            "Unknown token for ENHANCEDROUTINGSUPPORT",
+                            ObjectID);
 
                         throw SQL.ParsingError(ParsingErrorState.CorruptedTdsStream);
                     }
@@ -1688,19 +1869,22 @@ namespace Microsoft.Data.SqlClient.Connection
                     Capabilities.EnhancedRouting = data[0] == 1;
 
                     SqlClientEventSource.Log.TryAdvancedTraceEvent(
-                        $"SqlInternalConnectionTds.OnFeatureExtAck | ADV | " +
-                        $"Object ID {ObjectID}, " +
-                        $"Received feature extension acknowledgement for " +
-                        $"ENHANCEDROUTINGSUPPORT = {IsEnhancedRoutingSupportEnabled}");
+                        "SqlInternalConnectionTds.OnFeatureExtAck | ADV | " +
+                        "Object ID {0}, " +
+                        "Received feature extension acknowledgement for " +
+                        "ENHANCEDROUTINGSUPPORT = {1}",
+                        ObjectID,
+                        IsEnhancedRoutingSupportEnabled);
                     break;
                 }
                 case TdsEnums.FEATUREEXT_USERAGENT:
                 {
                     // Unexpected ack from server but we ignore it entirely
                     SqlClientEventSource.Log.TryAdvancedTraceEvent(
-                        $"SqlInternalConnectionTds.OnFeatureExtAck | ADV | " +
-                        $"Object ID {ObjectID}, " +
-                        $"Received feature extension acknowledgement for USERAGENTSUPPORT (ignored)");
+                        "SqlInternalConnectionTds.OnFeatureExtAck | ADV | " +
+                        "Object ID {0}, " +
+                        "Received feature extension acknowledgement for USERAGENTSUPPORT (ignored)",
+                        ObjectID);
 
                     break;
                 }
@@ -1772,13 +1956,19 @@ namespace Microsoft.Data.SqlClient.Connection
                         // If the authentication context is expiring within next 10 minutes, lets
                         // just re-create a token for this connection attempt. And on successful
                         // login, try to update the cache with the new token.
-                        SqlClientEventSource.Log.TryTraceEvent(
-                            $"SqlInternalConnectionTds.OnFedAuthInfo | " +
-                            $"Object ID {ObjectID}, " +
-                            $"The expiration time is less than 10 mins, trying to get new access " +
-                            $"token regardless of if an other thread is also trying to update it. " +
-                            $"The expiration time is {dbConnectionPoolAuthenticationContext.ExpirationTime:T}. " +
-                            $"Current Time is {DateTime.UtcNow:T}.");
+                        if (SqlClientEventSource.Log.IsTraceEnabled())
+                        {
+                            SqlClientEventSource.Log.TryTraceEvent(
+                                "SqlInternalConnectionTds.OnFedAuthInfo | " +
+                                "Object ID {0}, " +
+                                "The expiration time is less than 10 mins, trying to get new access " +
+                                "token regardless of if an other thread is also trying to update it. " +
+                                "The expiration time is {1}. " +
+                                "Current Time is {2}.",
+                                ObjectID,
+                                dbConnectionPoolAuthenticationContext.ExpirationTime.ToString("T"),
+                                DateTime.UtcNow.ToString("T"));
+                        }
                         attemptRefreshTokenUnLocked = true;
                     }
                     #if DEBUG
@@ -1800,12 +1990,18 @@ namespace Microsoft.Data.SqlClient.Connection
                         // If the token is expiring within the next 45 mins, try to fetch a new
                         // token, if there is no thread already doing it. If a thread is already
                         // doing the refresh, just use the existing token in the cache and proceed.
-                        SqlClientEventSource.Log.TryAdvancedTraceEvent(
-                            $"SqlInternalConnectionTds.OnFedAuthInfo | ADV | " +
-                            $"Object ID {ObjectID}, " +
-                            $"The authentication context needs a refresh. " +
-                            $"The expiration time is {dbConnectionPoolAuthenticationContext.ExpirationTime:T}. " +
-                            $"Current Time is {DateTime.UtcNow:T}.");
+                        if (SqlClientEventSource.Log.IsAdvancedTraceOn())
+                        {
+                            SqlClientEventSource.Log.TryAdvancedTraceEvent(
+                                "SqlInternalConnectionTds.OnFedAuthInfo | ADV | " +
+                                "Object ID {0}, " +
+                                "The authentication context needs a refresh. " +
+                                "The expiration time is {1}. " +
+                                "Current Time is {2}.",
+                                ObjectID,
+                                dbConnectionPoolAuthenticationContext.ExpirationTime.ToString("T"),
+                                DateTime.UtcNow.ToString("T"));
+                        }
 
                         // Call the function which tries to acquire a lock over the authentication
                         // context before trying to update. If the lock could not be obtained, it
@@ -1828,17 +2024,19 @@ namespace Microsoft.Data.SqlClient.Connection
                         if (attemptRefreshTokenLocked)
                         {
                             SqlClientEventSource.Log.TryTraceEvent(
-                                $"SqlInternalConnectionTds.OnFedAuthInfo | " +
-                                $"Object ID {ObjectID}, " +
-                                $"The attempt to get a new access token succeeded under the locked mode.");
+                                "SqlInternalConnectionTds.OnFedAuthInfo | " +
+                                "Object ID {0}, " +
+                                "The attempt to get a new access token succeeded under the locked mode.",
+                                ObjectID);
                         }
                     }
 
                     SqlClientEventSource.Log.TryAdvancedTraceEvent(
-                        $"SqlInternalConnectionTds.OnFedAuthInfo | " +
-                        $"Object ID {ObjectID}, " +
-                        $"Found an authentication context in the cache that does not need a refresh at this time. " +
-                        $"Re-using the cached token.");
+                        "SqlInternalConnectionTds.OnFedAuthInfo | " +
+                        "Object ID {0}, " +
+                        "Found an authentication context in the cache that does not need a refresh at this time. " +
+                        "Re-using the cached token.",
+                        ObjectID);
                 }
             }
 
@@ -1900,7 +2098,7 @@ namespace Microsoft.Data.SqlClient.Connection
                 _currentSessionData._tdsVersion = Capabilities.TdsVersion;
             }
         }
-        
+
         /// <summary>
         /// Selects the <see cref="TimeoutTimer"/> that governs the login phase based on
         /// <see cref="LocalAppContextSwitches.UseOverallConnectTimeoutForPoolWait"/>.
@@ -1980,28 +2178,65 @@ namespace Microsoft.Data.SqlClient.Connection
 
         #region Protected Methods
 
-        protected override void Activate(Transaction transaction)
+        protected override void Activate(Transaction transaction, TimeoutTimer timeout)
         {
             #if NETFRAMEWORK
             // Demand for unspecified failover pooled connections
             FailoverPermissionDemand();
             #endif
 
+            // sp_reset_connection does not reset the session transaction isolation level, so when a
+            // previous Begin or reassertion changed it we scrub it here, on checkout, when the opt-in switch is
+            // enabled.
+            //
+            // This runs on checkout rather than on pool return for two reasons:
+            //
+            //  - On return the connection may still be enlisted in a live TransactionScope, because
+            //    Close is routinely called inside the scope. Issuing SET there would downgrade the
+            //    isolation level for any further connection vended into that same scope from the
+            //    transacted pool, which is the defect tracked by #146.
+            //  - ResetConnection, the other pool-return hook, is also invoked from
+            //    PutObjectFromTransactedPool on the System.Transactions transaction-completion
+            //    callback thread while holding a lock on the connection. That path deliberately
+            //    avoids socket work on a thread it does not own.
+            //
+            // A delegated root can remain active after EnlistedTransaction has been detached.
+            // Preserve the dirty flag until both forms of transaction ownership have ended.
+            //
             // When we're required to automatically enlist in transactions and there is one we
             // enlist in it. On the other hand, if there isn't a transaction, and we are
             // currently enlisted in one, then we un-enlist from it.
             // Regardless of whether we're required to automatically enlist, when there is not a
             // current transaction, we cannot leave the connection enlisted in a transaction.
-            if (transaction != null)
+            try
             {
-                if (ConnectionOptions.Enlist)
+                if (_isolationLevelDirty &&
+                    LocalAppContextSwitches.EnableTransactionIsolationLevelReset &&
+                    EnlistedTransaction is null &&
+                    !IsTransactionRoot)
                 {
-                    Enlist(transaction);
+                    ResetSessionIsolationLevel(timeout);
+                }
+
+                if (transaction != null)
+                {
+                    if (ConnectionOptions.Enlist)
+                    {
+                        Enlist(transaction, ConnectionOptions.ConnectTimeout);
+                    }
+                }
+                else
+                {
+                    Enlist(null, ConnectionOptions.ConnectTimeout);
                 }
             }
-            else
+            catch (SqlException ex)
             {
-                Enlist(null);
+                // A pooled checkout is part of Open(), so a failure of the isolation-level reset or
+                // the enlistment carries the encryption info the physical connection published when
+                // it logged in.
+                AttachPublishedEncryptionInfo(ex);
+                throw;
             }
         }
 
@@ -2017,9 +2252,11 @@ namespace Microsoft.Data.SqlClient.Connection
             try
             {
                 SqlClientEventSource.Log.TryAdvancedTraceEvent(
-                    $"SqlInternalConnection.Deactivate | ADV | " +
-                    $"Object ID {ObjectID} deactivating, " +
-                    $"Client Connection Id {Connection?.ClientConnectionId}");
+                    "SqlInternalConnection.Deactivate | ADV | " +
+                    "Object ID {0} deactivating, " +
+                    "Client Connection Id {1}",
+                    ObjectID,
+                    Connection?.ClientConnectionId);
 
                 SqlReferenceCollection referenceCollection = (SqlReferenceCollection)ReferenceCollection;
                 referenceCollection?.Deactivate();
@@ -2138,6 +2375,10 @@ namespace Microsoft.Data.SqlClient.Connection
             SqlClientEventSource.Log.TryAdvancedTraceEvent("<sc.SqlInternalConnectionTds.AttemptOneLogin|ADV> {0}, timeout={1}[msec], server={2}", ObjectID, timeout.MillisecondsRemaining, serverInfo.ExtendedServerName);
             RoutingInfo = null; // forget routing information
 
+            // Each physical attempt (retry, redirect, routing, failover) starts with a clean accumulator
+            // so only the terminal attempt's values are published.
+            (EncryptionInfoAccumulator ??= new()).Reset();
+
             _parser._physicalStateObj.SniContext = SniContext.Snix_Connect;
 
             #if NETFRAMEWORK
@@ -2205,6 +2446,11 @@ namespace Microsoft.Data.SqlClient.Connection
 
         private void CompleteLogin(bool enlistOK) // @TODO: Rename as per guidelines
         {
+            // Scope the diagnostic flag to the login response parsed by the Run below, so a
+            // database ENV_CHANGE from an earlier login or a later USE cannot be mistaken
+            // for one sent by this recovery.
+            _databaseEnvChangeReceived = false;
+
             _parser.Run(
                 RunBehavior.UntilDone,
                 cmdHandler: null,
@@ -2218,18 +2464,20 @@ namespace Microsoft.Data.SqlClient.Connection
                 if (_federatedAuthenticationRequested && !_federatedAuthenticationAcknowledged)
                 {
                     SqlClientEventSource.Log.TryTraceEvent(
-                        $"SqlInternalConnectionTds.CompleteLogin | ERR | " +
-                        $"Object ID {ObjectID}, " +
-                        $"Server did not acknowledge the federated authentication request");
+                        "SqlInternalConnectionTds.CompleteLogin | ERR | " +
+                        "Object ID {0}, " +
+                        "Server did not acknowledge the federated authentication request",
+                        ObjectID);
                     throw SQL.ParsingError(ParsingErrorState.FedAuthNotAcknowledged);
                 }
 
                 if (_federatedAuthenticationInfoRequested && !_federatedAuthenticationInfoReceived)
                 {
                     SqlClientEventSource.Log.TryTraceEvent(
-                        $"SqlInternalConnectionTds.CompleteLogin | ERR | " +
-                        $"Object ID {ObjectID}, " +
-                        $"Server never sent the requested federated authentication info");
+                        "SqlInternalConnectionTds.CompleteLogin | ERR | " +
+                        "Object ID {0}, " +
+                        "Server never sent the requested federated authentication info",
+                        ObjectID);
                     throw SQL.ParsingError(ParsingErrorState.FedAuthInfoNotReceived);
                 }
 
@@ -2263,6 +2511,49 @@ namespace Microsoft.Data.SqlClient.Connection
                     _currentSessionData._encrypted = isEncrypted;
                 }
 
+                // Diagnostic only: compare the database captured before the connection
+                // dropped with the database the server reported during the recovery
+                // login, and trace a mismatch. Recovery behavior is deliberately left
+                // unchanged so that the mismatch can be observed without altering it.
+                //
+                // Compare ordinally: a case-sensitive server can host databases whose
+                // names differ only by case, so a case-insensitive match would treat two
+                // distinct recovery targets as equal and miss the mismatch.
+                if (_recoverySessionData != null)
+                {
+                    string recoveredDatabase = _recoverySessionData._database
+                        ?? _recoverySessionData._initialDatabase;
+
+                    if (recoveredDatabase != null
+                        && !string.Equals(CurrentDatabase, recoveredDatabase, StringComparison.Ordinal))
+                    {
+                        // Distinguish the two server behaviors. A server that reported the
+                        // wrong database and one that reported none are different faults,
+                        // and the fallback value is indistinguishable from a reported one.
+                        if (_databaseEnvChangeReceived)
+                        {
+                            SqlClientEventSource.Log.TryTraceEvent(
+                                "SqlInternalConnectionTds.CompleteLogin | ERR | " +
+                                "Object Id {0}, Database context mismatch after session recovery. " +
+                                "Expected database '{1}', server reported '{2}'.",
+                                ObjectID,
+                                recoveredDatabase,
+                                CurrentDatabase);
+                        }
+                        else
+                        {
+                            SqlClientEventSource.Log.TryTraceEvent(
+                                "SqlInternalConnectionTds.CompleteLogin | ERR | " +
+                                "Object Id {0}, Database context mismatch after session recovery. " +
+                                "Expected database '{1}', but the recovery response carried no " +
+                                "database ENV_CHANGE and the connection fell back to '{2}'.",
+                                ObjectID,
+                                recoveredDatabase,
+                                CurrentDatabase);
+                        }
+                    }
+                }
+
                 _recoverySessionData = null;
             }
 
@@ -2283,13 +2574,18 @@ namespace Microsoft.Data.SqlClient.Connection
             {
                 _parser._physicalStateObj.SniContext = SniContext.Snix_AutoEnlist;
                 Transaction tx = ADP.GetCurrentTransaction();
-                Enlist(tx);
+                Enlist(tx, ConnectionOptions.ConnectTimeout);
             }
 
             _parser._physicalStateObj.SniContext = SniContext.Snix_Login;
         }
 
-        private void Enlist(Transaction transaction)
+        /// <param name="transaction">Ambient transaction to attach to, or null to un-enlist.</param>
+        /// <param name="timeout">
+        /// Timeout, in seconds, for any T-SQL batch this method has to emit. All current callers
+        /// pass the connect timeout, matching the other enlistment I/O in this file.
+        /// </param>
+        private void Enlist(Transaction transaction, int timeout)
         {
             // This method should not be called while the connection has a reference to an active
             // delegated transaction. Manual enlistment via SqlConnection.EnlistTransaction should
@@ -2339,6 +2635,107 @@ namespace Microsoft.Data.SqlClient.Connection
                 // Only enlist if it's different...
                 EnlistNonNull(transaction);
             }
+            else if (_parser._fResetConnection)
+            {
+                // Same System.Transactions transaction being re-attached to the same
+                // pooled physical connection (transacted-pool re-checkout inside an
+                // open TransactionScope). The queued sp_reset_connection_keep_transaction
+                // does not preserve the SQL Server session isolation level on every
+                // server (notably Azure SQL DB), so without re-asserting the level the
+                // second and later opens inside the scope would silently run at the
+                // database default.
+                //
+                // When a SET batch is emitted, the queued reset rides along on that
+                // batch's TDS header, so the reset itself costs nothing extra and the
+                // SET is the only added round trip. For ReadCommitted no batch is sent
+                // at all (see ReassertSessionIsolationLevel), so the reset simply rides
+                // the user's next command exactly as it would have without this fix.
+                ReassertSessionIsolationLevel(transaction.IsolationLevel, timeout);
+            }
+        }
+
+        // Re-issues SET TRANSACTION ISOLATION LEVEL on the physical state object so
+        // the next batch in this pooled connection observes the System.Transactions
+        // ambient isolation level even after sp_reset_connection_keep_transaction
+        // resets the session.
+        internal void ReassertSessionIsolationLevel(System.Transactions.IsolationLevel sysIso, int timeout)
+        {
+            string isoSql;
+            switch (sysIso)
+            {
+                case System.Transactions.IsolationLevel.ReadUncommitted:
+                    isoSql = "READ UNCOMMITTED";
+                    break;
+                case System.Transactions.IsolationLevel.ReadCommitted:
+                    // sp_reset_connection_keep_transaction returns the session to READ COMMITTED,
+                    // and SQL Server has no database setting that changes that named level
+                    // (READ_COMMITTED_SNAPSHOT changes the behavior of READ COMMITTED, not its
+                    // name). Re-asserting it would therefore be a no-op, so skip the batch and
+                    // save the round trip. This is the common case for applications that opt out
+                    // of the TransactionScope default of Serializable.
+                    return;
+                case System.Transactions.IsolationLevel.RepeatableRead:
+                    isoSql = "REPEATABLE READ";
+                    break;
+                case System.Transactions.IsolationLevel.Serializable:
+                    isoSql = "SERIALIZABLE";
+                    break;
+                case System.Transactions.IsolationLevel.Snapshot:
+                    // Moving *into* SNAPSHOT part-way through a transaction that began under a
+                    // different level aborts that transaction, but the preserved transaction on
+                    // this path was itself begun under snapshot isolation by the transaction
+                    // manager request. Returning to SNAPSHOT is therefore legal, and it is
+                    // required, because sp_reset_connection_keep_transaction may have cleared
+                    // the session level.
+                    isoSql = "SNAPSHOT";
+                    break;
+                default:
+                    // Unspecified / Chaos: nothing meaningful to assert.
+                    return;
+            }
+
+            // Dedicated Synapse pools reject SET TRANSACTION ISOLATION LEVEL with error 104409;
+            // their effective isolation is service-controlled. Sending it would fail the second
+            // Open inside the same TransactionScope, so skip the reassert there.
+            if (ADP.IsAzureSynapseDedicatedPoolEndpoint(ConnectionOptions.DataSource))
+            {
+                return;
+            }
+
+            // Matches the batch/Run shape used by ChangeDatabase, including its up-front
+            // validation that the parser is usable and the physical state object is idle.
+            ValidateConnectionForExecute(null);
+
+            try
+            {
+                Task executeTask = _parser.TdsExecuteSQLBatch(
+                    $"SET TRANSACTION ISOLATION LEVEL {isoSql};",
+                    timeout,
+                    notificationRequest: null,
+                    _parser._physicalStateObj,
+                    sync: true);
+
+                Debug.Assert(executeTask == null, "Shouldn't get a task when doing sync writes");
+
+                _parser.Run(
+                    RunBehavior.UntilDone,
+                    cmdHandler: null,
+                    dataStream: null,
+                    bulkCopyHandler: null,
+                    _parser._physicalStateObj);
+
+                // This SET changed the session level directly. The connection may never have sent a
+                // TM Begin request that marks the session dirty; for example, promoted (distributed)
+                // transactions are joined by propagating a DTC transaction token instead (see
+                // PropagateTransactionCookie). Mark the session here so the next pooled checkout
+                // resets it.
+                _isolationLevelDirty = true;
+            }
+            catch (Exception e) when (ADP.IsCatchableExceptionType(e))
+            {
+                DoomThisConnection();
+                throw;
+            }
         }
 
         private void EnlistNonNull(Transaction transaction)
@@ -2346,10 +2743,12 @@ namespace Microsoft.Data.SqlClient.Connection
             Debug.Assert(transaction != null, "null transaction?");
 
             SqlClientEventSource.Log.TryAdvancedTraceEvent(
-                $"SqlInternalConnection.EnlistNonNull | ADV | " +
-                $"Object ID {ObjectID}, " +
-                $"Transaction Id {transaction?.TransactionInformation?.LocalIdentifier}, " +
-                $"attempting to delegate.");
+                "SqlInternalConnection.EnlistNonNull | ADV | " +
+                "Object ID {0}, " +
+                "Transaction Id {1}, " +
+                "attempting to delegate.",
+                ObjectID,
+                transaction?.TransactionInformation?.LocalIdentifier);
 
             bool hasDelegatedTransaction = false;
             SqlDelegatedTransaction delegatedTransaction = new(this, transaction);
@@ -2408,11 +2807,15 @@ namespace Microsoft.Data.SqlClient.Connection
                 {
                     DelegatedTransaction = delegatedTransaction;
                     SqlClientEventSource.Log.TryAdvancedTraceEvent(
-                        $"SqlInternalConnection.EnlistNonNull | ADV | " +
-                        $"Object ID {ObjectID}, " +
-                        $"Client Connection Id {Connection?.ClientConnectionId} " +
-                        $"delegated to transaction {delegatedTransaction?.ObjectID} " +
-                        $"with transactionId {delegatedTransaction?.Transaction?.TransactionInformation?.LocalIdentifier}");
+                        "SqlInternalConnection.EnlistNonNull | ADV | " +
+                        "Object ID {0}, " +
+                        "Client Connection Id {1} " +
+                        "delegated to transaction {2} " +
+                        "with transactionId {3}",
+                        ObjectID,
+                        Connection?.ClientConnectionId,
+                        delegatedTransaction?.ObjectID,
+                        delegatedTransaction?.Transaction?.TransactionInformation?.LocalIdentifier);
                 }
             }
             catch (SqlException e)
@@ -2442,9 +2845,10 @@ namespace Microsoft.Data.SqlClient.Connection
             if (!hasDelegatedTransaction)
             {
                 SqlClientEventSource.Log.TryAdvancedTraceEvent(
-                    $"SqlInternalConnection.EnlistNonNull | ADV | " +
-                    $"Object ID {ObjectID}, " +
-                    $"delegation not possible, enlisting.");
+                    "SqlInternalConnection.EnlistNonNull | ADV | " +
+                    "Object ID {0}, " +
+                    "delegation not possible, enlisting.",
+                    ObjectID);
 
                 byte[] cookie = null;
 
@@ -2473,31 +2877,31 @@ namespace Microsoft.Data.SqlClient.Connection
 
                 IsEnlistedInTransaction = true;
                 SqlClientEventSource.Log.TryAdvancedTraceEvent(
-                    $"SqlInternalConnection.EnlistNonNull | ADV | " +
-                    $"Object ID {ObjectID}, " +
-                    $"Client Connection Id {Connection?.ClientConnectionId}, " +
-                    $"Enlisted in transaction with transactionId {transaction?.TransactionInformation?.LocalIdentifier}");
+                    "SqlInternalConnection.EnlistNonNull | ADV | " +
+                    "Object ID {0}, " +
+                    "Client Connection Id {1}, " +
+                    "Enlisted in transaction with transactionId {2}",
+                    ObjectID,
+                    Connection?.ClientConnectionId,
+                    transaction?.TransactionInformation?.LocalIdentifier);
             }
 
             // Tell the base class about our enlistment
             EnlistedTransaction = transaction;
 
-            // If we're on a 2005 or newer server, and we delegate the transaction successfully, we
-            // will have begun a transaction, which produces a transaction ID that we should
-            // execute all requests on. The TdsParser will store this information as the current
-            // transaction.
+            // If we delegate the transaction successfully, we will have begun a transaction, which
+            // produces a transaction ID that we should execute all requests on. The TdsParser will
+            // store this information as the current transaction.
 
-            // Likewise, propagating a transaction to a 2005 or newer server will produce a
-            // transaction id that The TdsParser will store as the current transaction.
+            // Likewise, propagating a transaction will produce a transaction id that The TdsParser
+            // will store as the current transaction.
 
-            // In either case, when we're working with a 2005 or newer server we better have a
-            // current transaction by now.
+            // In either case, we better have a current transaction by now.
 
             Debug.Assert(CurrentTransaction != null, "delegated/enlisted transaction with null current transaction?");
         }
 
-        // @TODO: Rename to ExecuteTransactionInternal ... we don't have multiple server version implementations of this
-        private void ExecuteTransaction2005(
+        private void ExecuteTransactionInternal(
             TransactionRequest transactionRequest,
             string transactionName,
             System.Data.IsolationLevel iso, // @TODO: We have three different IsolationTypes, maybe we can indicate which one is which a bit better.
@@ -2563,9 +2967,8 @@ namespace Microsoft.Data.SqlClient.Connection
                         requestType = TdsEnums.TransactionManagerRequestType.Commit;
                         break;
                     case TransactionRequest.IfRollback:
-                        // Map IfRollback to Rollback since with 2005 and beyond we should never
-                        // need the "if" since the server will inform us when transactions have
-                        // completed as a result of an error on the server.
+                        // Map IfRollback to Rollback: the server notifies us when a transaction
+                        // completes after an error, so no conditional rollback is needed.
                     case TransactionRequest.Rollback:
                         requestType = TdsEnums.TransactionManagerRequestType.Rollback;
                         break;
@@ -2621,7 +3024,7 @@ namespace Microsoft.Data.SqlClient.Connection
 
                     if (internalTransaction.OpenResultsCount != 0)
                     {
-                        SqlClientEventSource.Log.TryTraceEvent("<sc.SqlInternalConnectionTds.ExecuteTransaction2005|DATA|CATCH> {0}, Connection is marked to be doomed when closed. Transaction ended with OpenResultsCount {1} > 0, MARSOn {2}",
+                        SqlClientEventSource.Log.TryTraceEvent("<sc.SqlInternalConnectionTds.ExecuteTransactionInternal|DATA|CATCH> {0}, Connection is marked to be doomed when closed. Transaction ended with OpenResultsCount {1} > 0, MARSOn {2}",
                                                                ObjectID,
                                                                internalTransaction.OpenResultsCount,
                                                                _parser.MARSOn);
@@ -2640,6 +3043,23 @@ namespace Microsoft.Data.SqlClient.Connection
                     internalTransaction,
                     stateObj,
                     isDelegateControlRequest);
+
+                // TdsExecuteTransactionManagerRequest throws if Begin fails, so reaching this point
+                // means a non-default isolation level was applied successfully.
+                //
+                // Dedicated Synapse pools are excluded. Note that the TM request itself does
+                // succeed there even for levels the equivalent T-SQL statement rejects with 104409,
+                // so the absence of an exception is not evidence that the session level actually
+                // changed: those pools operate exclusively at READ UNCOMMITTED and coerce the
+                // request. Marking the connection dirty would therefore schedule a reset that can
+                // only fail, for a session level that never diverged in the first place.
+                if (requestType == TdsEnums.TransactionManagerRequestType.Begin &&
+                    isoLevel != TdsEnums.TransactionManagerIsolationLevel.Unspecified &&
+                    isoLevel != TdsEnums.TransactionManagerIsolationLevel.ReadCommitted &&
+                    !ADP.IsAzureSynapseDedicatedPoolEndpoint(ConnectionOptions.DataSource))
+                {
+                    _isolationLevelDirty = true;
+                }
             }
             finally
             {
@@ -2679,10 +3099,10 @@ namespace Microsoft.Data.SqlClient.Connection
             // Username to use in error messages.
             string? username = null;
 
-            SqlAuthenticationProvider? authProvider = SqlAuthenticationProviderManager.GetProvider(ConnectionOptions.Authentication);
+            SqlAuthenticationProvider? authProvider = SqlAuthenticationProvider.GetProvider(ConnectionOptions.Authentication);
             if (authProvider == null && _accessTokenCallback == null)
             {
-                throw SQL.CannotFindAuthProvider(ConnectionOptions.Authentication);
+                throw SQL.CannotFindAuthProvider(ConnectionOptions.Authentication, this);
             }
 
             // We will perform retries if the provider indicates an error that
@@ -2948,7 +3368,6 @@ namespace Microsoft.Data.SqlClient.Connection
             }
 
             // @TODO: How about we define all the easy ones in one block, then have the conditional ones below that
-            login.authentication = ConnectionOptions.Authentication;
             login.timeout = timeoutInSeconds;
             login.userInstance = ConnectionOptions.UserInstance;
             login.hostName = ConnectionOptions.ObtainWorkstationId();
@@ -2956,6 +3375,7 @@ namespace Microsoft.Data.SqlClient.Connection
             login.password = ConnectionOptions.Password;
             login.applicationName = ConnectionOptions.ApplicationName;
             login.language = _currentLanguage;
+            login.appId = _registeredApplication;
 
             if (!login.userInstance)
             {
@@ -3053,7 +3473,17 @@ namespace Microsoft.Data.SqlClient.Connection
             // @TODO: Request all the implicit features in one place (probably at the very top)
             requestedFeatures |= TdsEnums.FeatureExtension.SQLDNSCaching;
             requestedFeatures |= TdsEnums.FeatureExtension.JsonSupport;
-            requestedFeatures |= TdsEnums.FeatureExtension.VectorSupport;
+
+            // The vector feature extension is only requested when the connection asks for a
+            // version of it. Omitting the request leaves vector columns as varchar(max)
+            // containing a JSON array, which is how they were presented before the type
+            // was introduced.
+            if (VectorTypeSupportUtilities.ToFeatureExtensionVersion(ConnectionOptions.VectorTypeSupport)
+                != TdsEnums.VECTOR_VERSION_NOT_SUPPORTED)
+            {
+                requestedFeatures |= TdsEnums.FeatureExtension.VectorSupport;
+            }
+
             requestedFeatures |= TdsEnums.FeatureExtension.EnhancedRoutingSupport;
             requestedFeatures |= TdsEnums.FeatureExtension.UserAgent;
 
@@ -3063,13 +3493,52 @@ namespace Microsoft.Data.SqlClient.Connection
         private void LoginFailure()
         {
             SqlClientEventSource.Log.TryTraceEvent(
-                $"SqlInternalConnectionTds.LoginFailure | RES | CPOOL | " +
-                $"Object ID {ObjectID}");
+                "SqlInternalConnectionTds.LoginFailure | RES | CPOOL | " +
+                "Object ID {0}",
+                ObjectID);
 
             // If the parser was allocated, and we failed, then we must have failed on either the
             // Connect or Login, either way we should call Disconnect. Disconnect can be called if
             // the connection is already closed - becomes no-op, so no issues there.
             _parser?.Disconnect();
+        }
+
+        /// <summary>
+        /// Attaches the encryption values recorded by the terminal login attempt to a
+        /// <see cref="SqlException"/> thrown while opening the connection, and releases the
+        /// accumulator. Exceptions raised before any value was recorded are left unchanged.
+        /// </summary>
+        /// <remarks>
+        /// A <see cref="SqlException"/> thrown during <c>Open</c> carries the encryption info whenever
+        /// any is available, whatever its cause. That includes automatic transaction enlistment at
+        /// the end of a non-pooled login, which runs inside the login.
+        /// </remarks>
+        /// <param name="ex">The exception thrown by the failed login.</param>
+        private void AttachEncryptionInfo(SqlException ex)
+        {
+            EncryptionInfoAccumulator accumulator = EncryptionInfoAccumulator;
+            EncryptionInfoAccumulator = null;
+
+            if (accumulator is { HasValues: true })
+            {
+                Debug.Assert(ex.EncryptionInfo.IsEmpty, "Encryption info is attached only once, by the failed open.");
+                ex.EncryptionInfo = accumulator.ToSnapshot();
+            }
+        }
+
+        /// <summary>
+        /// Attaches the snapshot this physical connection published at login to a
+        /// <see cref="SqlException"/> thrown while a pooled checkout resets the session isolation
+        /// level or enlists the connection in a transaction during <c>Open</c>.
+        /// </summary>
+        /// <param name="ex">The exception thrown by the reset or the enlistment.</param>
+        private void AttachPublishedEncryptionInfo(SqlException ex)
+        {
+            if (!EncryptionInfo.IsEmpty)
+            {
+                Debug.Assert(ex.EncryptionInfo.IsEmpty, "Encryption info is attached only once, by the failed open.");
+                ex.EncryptionInfo = EncryptionInfo;
+            }
         }
 
         /// <summary>
@@ -3103,20 +3572,26 @@ namespace Microsoft.Data.SqlClient.Connection
             ServerInfo originalServerInfo = serverInfo;
 
             SqlClientEventSource.Log.TryAdvancedTraceEvent(
-                $"SqlInternalConnectionTds.LoginNoFailover | ADV | " +
-                $"Object ID {ObjectID}, " +
-                $"Host={serverInfo.UserServerName}");
+                "SqlInternalConnectionTds.LoginNoFailover | ADV | " +
+                "Object ID {0}, " +
+                "Host={1}",
+                ObjectID,
+                serverInfo.UserServerName);
 
             // Milliseconds to sleep (back off) between attempts.
             int sleepInterval = 100;
 
             ResolveExtendedServerName(serverInfo, !redirectedUserInstance, connectionOptions);
+            ApplyDefaultMultiSubnetFailoverForProtocol(serverInfo);
 
             #if NET
-            bool isParallel = connectionOptions.MultiSubnetFailover;
+            bool isParallel = MultiSubnetFailover;
             #else
-            bool disableTnir = ShouldDisableTnir(connectionOptions);
-            bool isParallel = connectionOptions.MultiSubnetFailover ||
+            bool disableTnir = ShouldDisableTnir(
+                connectionOptions,
+                isAccessTokenProvided: IsAccessTokenProvided);
+            TnirDisabledDuringLogin = disableTnir;
+            bool isParallel = MultiSubnetFailover ||
                               (connectionOptions.TransparentNetworkIPResolution && !disableTnir);
             #endif
 
@@ -3127,7 +3602,7 @@ namespace Microsoft.Data.SqlClient.Connection
                 #if NET
                 float failoverTimeoutStep = ADP.FailoverTimeoutStep;
                 #else
-                float failoverTimeoutStep = connectionOptions.MultiSubnetFailover
+                float failoverTimeoutStep = MultiSubnetFailover
                     ? ADP.FailoverTimeoutStep
                     : ADP.FailoverTimeoutStepForTnir;
                 #endif
@@ -3226,10 +3701,11 @@ namespace Microsoft.Data.SqlClient.Connection
                         disableTnir: disableTnir);
                     #endif
 
-                    if (connectionOptions.MultiSubnetFailover && ServerProvidedFailoverPartner != null)
+                    if (MultiSubnetFailover && ServerProvidedFailoverPartner != null &&
+                        !TryDisableDefaultMultiSubnetFailover())
                     {
                         // connection succeeded: trigger exception if server sends failover partner
-                        // and MultiSubnetFailover is used
+                        // and MultiSubnetFailover is set explicitly
                         throw SQL.MultiSubnetFailoverWithFailoverPartner(
                             serverProvidedFailoverPartner: true,
                             internalConnection: this);
@@ -3242,15 +3718,16 @@ namespace Microsoft.Data.SqlClient.Connection
                         if (!string.IsNullOrEmpty(RoutingInfo.DatabaseName) && !IsEnhancedRoutingSupportEnabled)
                         {
                             SqlClientEventSource.Log.TryTraceEvent(
-                                $"SqlInternalConnectionTds.LoginNoFailover | " +
-                                $"Ignoring enhanced routing info because the server did not acknowledge the feature.");
+                                "SqlInternalConnectionTds.LoginNoFailover | " +
+                                "Ignoring enhanced routing info because the server did not acknowledge the feature.");
                             RoutingInfo = null;
                             break;
                         }
 
                         SqlClientEventSource.Log.TryTraceEvent(
-                            $"SqlInternalConnectionTds.LoginNoFailover | " +
-                            $"Routed to {serverInfo.ExtendedServerName}");
+                            "SqlInternalConnectionTds.LoginNoFailover | " +
+                            "Routed to {0}",
+                            serverInfo.ExtendedServerName);
 
                         if (routingAttempts > MaxNumberOfRedirectRoute)
                         {
@@ -3322,7 +3799,7 @@ namespace Microsoft.Data.SqlClient.Connection
                 // Switch to failover logic if the server provided a partner
                 if (ServerProvidedFailoverPartner != null)
                 {
-                    if (connectionOptions.MultiSubnetFailover)
+                    if (MultiSubnetFailover && !TryDisableDefaultMultiSubnetFailover())
                     {
                         // connection failed: do not allow failover to server-provided failover partner if MultiSubnetFailover is set
                         throw SQL.MultiSubnetFailoverWithFailoverPartner(serverProvidedFailoverPartner: true, internalConnection: this);
@@ -3355,9 +3832,11 @@ namespace Microsoft.Data.SqlClient.Connection
                 // Sleep for a bit to prevent clogging the network with requests, then update sleep
                 // interval for next iteration (max 1 second interval)
                 SqlClientEventSource.Log.TryAdvancedTraceEvent(
-                    $"SqlInternalConnectionTds.LoginNoFailover | ADV " +
-                    $"Object ID {ObjectID}, " +
-                    $"Sleeping {sleepInterval}ms");
+                    "SqlInternalConnectionTds.LoginNoFailover | ADV " +
+                    "Object ID {0}, " +
+                    "Sleeping {1}ms",
+                    ObjectID,
+                    sleepInterval);
 
                 Thread.Sleep(sleepInterval);
 
@@ -3416,15 +3895,21 @@ namespace Microsoft.Data.SqlClient.Connection
             SqlCredential credential, // @TODO: This isn't used anywhere
             TimeoutTimer timeout)
         {
-            Debug.Assert(!connectionOptions.MultiSubnetFailover,
+            // A pool group can also cache a partner learned from an earlier connection.
+            TryDisableDefaultMultiSubnetFailover();
+            Debug.Assert(!MultiSubnetFailover,
                 "MultiSubnetFailover should not be set if failover partner is used");
 
             SqlClientEventSource.Log.TryAdvancedTraceEvent(
-                $"SqlInternalConnectionTds.LoginWithFailover | ADV | " +
-                $"Object ID {ObjectID}, " +
-                $"useFailover={useFailoverHost}, " +
-                $"primary={primaryServerInfo.UserServerName}, " +
-                $"failover={failoverHost}");
+                "SqlInternalConnectionTds.LoginWithFailover | ADV | " +
+                "Object ID {0}, " +
+                "useFailover={1}, " +
+                "primary={2}, " +
+                "failover={3}",
+                ObjectID,
+                useFailoverHost,
+                primaryServerInfo.UserServerName,
+                failoverHost);
 
             #if NETFRAMEWORK
             string protocol = ConnectionOptions.NetworkLibrary;
@@ -3505,17 +3990,21 @@ namespace Microsoft.Data.SqlClient.Connection
                         if (LocalAppContextSwitches.IgnoreServerProvidedFailoverPartner)
                         {
                             SqlClientEventSource.Log.TryTraceEvent(
-                                $"SqlInternalConnectionTds.LoginWithFailover | ADV | " +
-                                $"Object ID {ObjectID}, " +
-                                $"Ignoring server provided failover partner '{ServerProvidedFailoverPartner}' " +
-                                $"due to IgnoreServerProvidedFailoverPartner AppContext switch.");
+                                "SqlInternalConnectionTds.LoginWithFailover | ADV | " +
+                                "Object ID {0}, " +
+                                "Ignoring server provided failover partner '{1}' " +
+                                "due to IgnoreServerProvidedFailoverPartner AppContext switch.",
+                                ObjectID,
+                                ServerProvidedFailoverPartner);
                         }
                         else
                         {
                             SqlClientEventSource.Log.TryAdvancedTraceEvent(
-                                $"SqlInternalConnectionTds.LoginWithFailover | ADV | " +
-                                $"Object ID {ObjectID}, " +
-                                $"new failover partner={ServerProvidedFailoverPartner}");
+                                "SqlInternalConnectionTds.LoginWithFailover | ADV | " +
+                                "Object ID {0}, " +
+                                "new failover partner={1}",
+                                ObjectID,
+                                ServerProvidedFailoverPartner);
 
                             #if NET
                             failoverServerInfo.SetDerivedNames(string.Empty, ServerProvidedFailoverPartner);
@@ -3553,8 +4042,8 @@ namespace Microsoft.Data.SqlClient.Connection
                         if (!string.IsNullOrEmpty(RoutingInfo.DatabaseName) && !IsEnhancedRoutingSupportEnabled)
                         {
                             SqlClientEventSource.Log.TryTraceEvent(
-                                $"SqlInternalConnectionTds.LoginWithFailover | " +
-                                $"Ignoring enhanced routing info because the server did not acknowledge the feature.");
+                                "SqlInternalConnectionTds.LoginWithFailover | " +
+                                "Ignoring enhanced routing info because the server did not acknowledge the feature.");
                             RoutingInfo = null;
                             continue;
                         }
@@ -3566,8 +4055,9 @@ namespace Microsoft.Data.SqlClient.Connection
                         routingAttempts++;
 
                         SqlClientEventSource.Log.TryTraceEvent(
-                            $"SqlInternalConnectionTds.LoginWithFailover | " +
-                            $"Routed to {RoutingInfo.ServerName}", RoutingInfo.ServerName);
+                            "SqlInternalConnectionTds.LoginWithFailover | " +
+                            "Routed to {0}",
+                            RoutingInfo.ServerName);
 
                         _parser?.Disconnect();
                         _parser = new TdsParser(ConnectionOptions.MARS, connectionOptions.Asynchronous);
@@ -3653,9 +4143,11 @@ namespace Microsoft.Data.SqlClient.Connection
                 if (attemptNumber % 2 == 1)
                 {
                     SqlClientEventSource.Log.TryAdvancedTraceEvent(
-                        $"SqlInternalConnectionTds.LoginWithFailover | ADV | " +
-                        $"Object ID {ObjectID}, " +
-                        $"sleeping {sleepInterval}ms");
+                        "SqlInternalConnectionTds.LoginWithFailover | ADV | " +
+                        "Object ID {0}, " +
+                        "sleeping {1}ms",
+                        ObjectID,
+                        sleepInterval);
 
                     Thread.Sleep(sleepInterval);
 
@@ -3819,13 +4311,23 @@ namespace Microsoft.Data.SqlClient.Connection
 
                 _timeoutErrorInternal.EndPhase(SqlConnectionTimeoutErrorPhase.PostLogin);
             }
+            catch (SqlException ex)
+            {
+                AttachEncryptionInfo(ex);
+                LoginFailure();
+                throw;
+            }
             catch (Exception e) when (ADP.IsCatchableExceptionType(e))
             {
+                EncryptionInfoAccumulator = null;
                 LoginFailure();
                 throw;
             }
 
             _timeoutErrorInternal.SetAllCompleteMarker();
+
+            EncryptionInfo = EncryptionInfoAccumulator?.ToSnapshot() ?? SqlConnectionEncryptionInfo.Empty;
+            EncryptionInfoAccumulator = null;
 
             #if DEBUG
             _parser._physicalStateObj.InvalidateDebugOnlyCopyOfSniContext();
@@ -3846,16 +4348,156 @@ namespace Microsoft.Data.SqlClient.Connection
 
             if (_fResetConnection)
             {
-                // Pooled connections that are enlisted in a transaction must have their transaction
-                // preserved when resetting the connection state. Otherwise, future uses of the connection
-                // from the pool will execute outside the transaction, in auto-commit mode.
-                // https://github.com/dotnet/SqlClient/issues/2970
-                _parser.PrepareResetConnection(EnlistedTransaction is not null && Pool is not null);
+                // Pooled connections that are tied to a transaction must have that transaction
+                // preserved when resetting the connection state. Otherwise, future uses of the
+                // connection from the pool will execute outside the transaction, in auto-commit
+                // mode. See ShouldPreserveTransactionOnReset for the full rationale.
+                _parser.PrepareResetConnection(ShouldPreserveTransactionOnReset(
+                    isPooled: Pool is not null,
+                    isTransactionRoot: IsTransactionRoot,
+                    hasEnlistedTransaction: EnlistedTransaction is not null));
 
                 // Reset dictionary values, since calling reset will not send us env_changes.
                 CurrentDatabase = _originalDatabase;
                 _currentLanguage = _originalLanguage;
             }
+        }
+
+        // Issues "SET TRANSACTION ISOLATION LEVEL READ COMMITTED;" on the physical state object so
+        // this user of the pooled connection observes the default session isolation level.
+        internal void ResetSessionIsolationLevel(TimeoutTimer timeout)
+        {
+            if (IsConnectionDoomed)
+            {
+                return;
+            }
+
+            // Consumed unconditionally: whether the statement succeeds, is skipped, or is rejected
+            // by the server, there is no point re-issuing it on every subsequent checkout of this
+            // connection. On the failure paths below the connection is doomed and destroyed, so the
+            // flag's value stops mattering.
+            _isolationLevelDirty = false;
+
+            // Dedicated Synapse pools reject this SET statement with error 104409. Their effective
+            // isolation is controlled by the service/database configuration, not this reset.
+            if (ADP.IsAzureSynapseDedicatedPoolEndpoint(ConnectionOptions.DataSource))
+            {
+                Debug.Fail("A dedicated Synapse connection should never require an isolation level reset.");
+                return;
+            }
+
+            try
+            {
+                // Use the caller's remaining Open budget, including time spent in the pool.
+                // Only Connect Timeout=0 intentionally permits an unlimited reset.
+                long timeoutMilliseconds = 0;
+                if (!timeout.IsInfinite)
+                {
+                    timeoutMilliseconds = timeout.MillisecondsRemaining;
+                    if (timeoutMilliseconds == 0)
+                    {
+                        // A zero value would mean "no timeout" to the parser, so fail before sending.
+                        throw ADP.IsolationLevelResetTimeout();
+                    }
+                }
+
+                // A Broken or Closed parser makes the send and Run below silent no-ops, which would
+                // hand out a connection whose session level was never scrubbed. Fail instead.
+                ValidateConnectionForExecute(null);
+
+                _parser.TdsExecuteSQLBatchWithMillisecondTimeout(
+                        text: "SET TRANSACTION ISOLATION LEVEL READ COMMITTED;",
+                        timeoutMilliseconds: timeoutMilliseconds,
+                        notificationRequest: null,
+                        stateObj: _parser._physicalStateObj,
+                        sync: true);
+                _parser.Run(RunBehavior.UntilDone, null, null, null, _parser._physicalStateObj);
+
+                if (_parser.State is not TdsParserState.OpenLoggedIn)
+                {
+                    throw ADP.ClosedConnectionError();
+                }
+            }
+            catch (Exception e) when (ADP.IsCatchableExceptionType(e))
+            {
+                // We could not confirm that the session isolation level was scrubbed. This covers a
+                // timeout, where an attention was sent and the batch may or may not have taken
+                // effect, as well as any other catchable failure. Because the state is unknown, the
+                // connection may still be carrying an elevated isolation level and is not safe to
+                // hand to the caller or to return to the pool.
+                //
+                // Doom it and rethrow. Both pool implementations wrap ActivateConnection in a
+                // try/catch that calls ReturnInternalConnection and rethrows, so the doomed
+                // connection is destroyed rather than pooled and the caller's Open observes the
+                // original error instead of receiving an unusable connection.
+                DoomThisConnection();
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// Decides whether a connection reset must preserve the server-side transaction, i.e.
+        /// whether <c>ST_RESET_CONNECTION_PRESERVE_TRANSACTION</c> should be sent instead of a
+        /// plain <c>ST_RESET_CONNECTION</c>.
+        /// </summary>
+        /// <param name="isPooled">Whether this connection belongs to a pool.</param>
+        /// <param name="isTransactionRoot">
+        /// Whether this connection is the root of a delegated transaction, i.e.
+        /// <see cref="IsTransactionRoot"/>.
+        /// </param>
+        /// <param name="hasEnlistedTransaction">
+        /// Whether this connection has a non-null <see cref="DbConnectionInternal.EnlistedTransaction"/>.
+        /// </param>
+        /// <remarks>
+        /// <para>
+        /// A pooled connection can be tied to a transaction in two independent ways, and both
+        /// must be preserved across a reset:
+        /// </para>
+        /// <list type="bullet">
+        /// <item>
+        /// It is the <b>root of a delegated transaction</b>: the transaction was delegated to
+        /// this connection, so it lives on the server session this connection owns. Missing this
+        /// case resets the server-side transaction out from under System.Transactions, which
+        /// later breaks the connection while it is being recycled through the pool.
+        /// See https://github.com/dotnet/SqlClient/issues/4001.
+        /// </item>
+        /// <item>
+        /// It has <b>enlisted in a transaction</b>, so <c>EnlistedTransaction</c> is set. Missing
+        /// this case causes subsequent uses of the connection to run outside the transaction, in
+        /// auto-commit mode. See https://github.com/dotnet/SqlClient/issues/2970.
+        /// </item>
+        /// </list>
+        /// <para>
+        /// These two conditions overlap but neither implies the other. A freshly delegated root
+        /// has both flags set, because enlistment sets <c>EnlistedTransaction</c> unconditionally.
+        /// However, once the transaction is no longer <c>Active</c>,
+        /// <c>DetachCurrentTransactionIfEnded</c> clears <c>EnlistedTransaction</c> while the
+        /// delegated transaction can still report itself as active. That transient half-state is
+        /// root-only, and it is exactly the state issue #4001 reproduces in.
+        /// </para>
+        /// <para>
+        /// There is deliberately no server-version guard here. Before
+        /// https://github.com/dotnet/SqlClient/pull/3019, a delegated root on a pre-2008 server
+        /// was excluded via <c>IsNonPoolableTransactionRoot</c>, but that property also routed
+        /// such connections into stasis rather than back into the pool, which is what made
+        /// suppressing the preserve bit safe. #3019 removed the property, and neither pool puts a
+        /// poolable root into stasis today, so a version guard would now return the connection to
+        /// the general pool with its transaction silently reset. That is issue #4001 again.
+        /// SQL Server 2005 is also outside the supported matrix.
+        /// </para>
+        /// </remarks>
+        internal static bool ShouldPreserveTransactionOnReset(
+            bool isPooled,
+            bool isTransactionRoot,
+            bool hasEnlistedTransaction)
+        {
+            // A connection with no pool is not recycled, so there is nothing to preserve for.
+            if (!isPooled)
+            {
+                return false;
+            }
+
+            return isTransactionRoot || hasEnlistedTransaction;
         }
 
         private void ResolveExtendedServerName(ServerInfo serverInfo, bool aliasLookup, SqlConnectionOptions options)
@@ -3901,7 +4543,6 @@ namespace Microsoft.Data.SqlClient.Connection
                         // Verify LocalHost for |DataDirectory| usage
                         SqlConnectionOptions.VerifyLocalHostAndFixup(
                             ref host,
-                            enforceLocalHost: true,
                             fixup: true);
                     }
                 }
@@ -3911,12 +4552,29 @@ namespace Microsoft.Data.SqlClient.Connection
         }
 
         #if NETFRAMEWORK
-        private bool ShouldDisableTnir(SqlConnectionOptions connectionOptions)
+        /// <summary>
+        /// Determines whether Transparent Network IP Resolution (TNIR) should be disabled for this
+        /// connection attempt.
+        /// </summary>
+        /// <param name="connectionOptions">The parsed connection options.</param>
+        /// <param name="isAccessTokenProvided">
+        /// True when the caller supplied a federated authentication access token directly, either
+        /// via <see cref="global::Microsoft.Data.SqlClient.SqlConnection.AccessToken"/> or
+        /// <see cref="global::Microsoft.Data.SqlClient.SqlConnection.AccessTokenCallback"/>.
+        /// </param>
+        /// <returns>
+        /// True when TNIR should be disabled. TNIR is disabled by default for Azure SQL endpoints
+        /// and for federated authentication, but an explicit
+        /// <c>TransparentNetworkIPResolution</c> keyword always takes precedence.
+        /// </returns>
+        internal static bool ShouldDisableTnir(
+            SqlConnectionOptions connectionOptions,
+            bool isAccessTokenProvided)
         {
             bool isAzureEndPoint = ADP.IsAzureSqlServerEndpoint(connectionOptions.DataSource);
 
             // @TODO: Turn into a HashSet and just check the list instead of this MESS.
-            bool isFedAuthEnabled = _accessTokenInBytes != null ||
+            bool isFedAuthEnabled = isAccessTokenProvided ||
                                     #pragma warning disable 0618 // Type or member is obsolete
                                     connectionOptions.Authentication == SqlAuthenticationMethod.ActiveDirectoryPassword ||
                                     #pragma warning restore 0618 // Type or member is obsolete
@@ -3973,21 +4631,28 @@ namespace Microsoft.Data.SqlClient.Connection
                 // proceed forward with the existing token in the cache.
                 if (dbConnectionPoolAuthenticationContext.LockToUpdate())
                 {
-                    SqlClientEventSource.Log.TryTraceEvent(
-                        $"SqlInternalConnectionTds.TryGetFedAuthTokenLocked | " +
-                        $"Object ID {ObjectID}, " +
-                        $"Acquired the lock to update the authentication context. " +
-                        $"The expiration time is {dbConnectionPoolAuthenticationContext.ExpirationTime:T}. " +
-                        $"Current Time is {DateTime.UtcNow:T}.");
+                    if (SqlClientEventSource.Log.IsTraceEnabled())
+                    {
+                        SqlClientEventSource.Log.TryTraceEvent(
+                            "SqlInternalConnectionTds.TryGetFedAuthTokenLocked | " +
+                            "Object ID {0}, " +
+                            "Acquired the lock to update the authentication context. " +
+                            "The expiration time is {1}. " +
+                            "Current Time is {2}.",
+                            ObjectID,
+                            dbConnectionPoolAuthenticationContext.ExpirationTime.ToString("T"),
+                            DateTime.UtcNow.ToString("T"));
+                    }
 
                     authenticationContextLocked = true;
                 }
                 else
                 {
                     SqlClientEventSource.Log.TryTraceEvent(
-                        $"SqlInternalConnectionTds.TryGetFedAuthTokenLocked | " +
-                        $"Object ID {ObjectID}, " +
-                        $"Refreshing the context is already in progress by another thread.");
+                        "SqlInternalConnectionTds.TryGetFedAuthTokenLocked | " +
+                        "Object ID {0}, " +
+                        "Refreshing the context is already in progress by another thread.",
+                        ObjectID);
                 }
 
                 if (authenticationContextLocked)

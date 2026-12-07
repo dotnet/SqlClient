@@ -25,12 +25,22 @@
         </ApplicationClientId>
         <UseWamBroker>
             <summary>
-                Controls whether the provider uses the native authentication broker for interactive authentication: the Windows Account Manager (WAM) on Windows, and the msalruntime broker on Linux and macOS. 
+                Controls whether the provider uses the native authentication broker for interactive authentication: the Windows Account Manager (WAM) on Windows, and the msalruntime broker on Linux and macOS.
                 Defaults to <see langword="false"/> when you provide a custom <see cref="ApplicationClientId"/>.
                 Otherwise, broker mode is used automatically.
             </summary>
             <remarks>
-                Broker mode requires the Entra ID app registration for <see cref="ApplicationClientId"/> to list a redirect URI under "Mobile and desktop applications". Each broker uses a different one:
+                Setting this property to <see langword="false"/> does not disable the broker for SqlClient's first-party application ID,
+                including when that ID is supplied explicitly. Disabling the broker requires a custom application registration.
+                <para>
+                    WAM interactive authentication on Windows requires a valid parent window handle. Applications with a window can supply
+                    its handle using <see cref="M:Microsoft.Data.SqlClient.ActiveDirectoryAuthenticationProvider.SetParentActivityOrWindowFunc(System.Func{System.Object})"/>.
+                    Windowless Windows hosts should use a non-interactive credential with <c>Authentication=Active Directory Default</c>,
+                    or use their own application registration with WAM disabled if interactive sign-in is required.
+                </para>
+                <para>
+                    Broker mode requires the Entra ID app registration for <see cref="ApplicationClientId"/> to list a redirect URI under "Mobile and desktop applications". Each broker uses a different one:
+                </para>
                 <list type="bullet">
                     <item><description>Windows: <c>ms-appx-web://microsoft.aad.brokerplugin/{clientId}</c>.</description></item>
                     <item><description>Linux: <c>https://login.microsoftonline.com/common/oauth2/nativeclient</c>. This URI must be explicitly enabled on the app registration.</description></item>

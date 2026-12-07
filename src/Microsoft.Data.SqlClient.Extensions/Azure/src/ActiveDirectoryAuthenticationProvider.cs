@@ -4,6 +4,7 @@
 
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Diagnostics.Tracing;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -25,7 +26,8 @@ public sealed partial class ActiveDirectoryAuthenticationProvider : SqlAuthentic
     /// The purpose of this cache is to allow re-use of Access Tokens fetched for a user interactively or with any other mode
     /// to avoid interactive authentication request every-time, within application scope making use of MSAL's userTokenCache.
     /// </summary>
-    private static readonly ConcurrentDictionary<PublicClientAppKey, IPublicClientApplication> s_pcaMap = new();
+    // Internal for test access.
+    internal static readonly ConcurrentDictionary<PublicClientAppKey, IPublicClientApplication> s_pcaMap = new();
     private static readonly ConcurrentDictionary<TokenCredentialKey, TokenCredentialData> s_tokenCredentialMap = new();
     private static readonly SemaphoreSlim s_pcaMapModifierSemaphore = new(1, 1);
     private static readonly SemaphoreSlim s_tokenCredentialMapModifierSemaphore = new(1, 1);
@@ -211,9 +213,31 @@ public sealed partial class ActiveDirectoryAuthenticationProvider : SqlAuthentic
         _parentActivityOrWindowFunc = parentActivityOrWindowFunc;
     }
 
+    /// <summary>Writes a SqlClient token acquisition event that names the authentication method.</summary>
+    /// <param name="level">The event severity.</param>
+    /// <param name="outcome">The stage reached: started, succeeded, or failed.</param>
+    /// <param name="parameters">The request; only its method and connection ID are logged.</param>
+    private static void WriteTokenEvent(EventLevel level, string outcome, SqlAuthenticationParameters parameters) =>
+        AuthenticationLogger.Write(level, $"Token acquisition {outcome} for {parameters.AuthenticationMethod}.",
+            "SqlClient", parameters.ConnectionId);
+
     /// <include file='../doc/ActiveDirectoryAuthenticationProvider.xml' path='docs/members[@name="ActiveDirectoryAuthenticationProvider"]/AcquireTokenAsync/*'/>
     public override async Task<SqlAuthenticationToken> AcquireTokenAsync(SqlAuthenticationParameters parameters)
     {
+        if (parameters.AuthenticationMethod
+            is SqlAuthenticationMethod.ActiveDirectoryDefault
+            or SqlAuthenticationMethod.ActiveDirectoryManagedIdentity
+            or SqlAuthenticationMethod.ActiveDirectoryMSI
+            or SqlAuthenticationMethod.ActiveDirectoryServicePrincipal
+            or SqlAuthenticationMethod.ActiveDirectoryWorkloadIdentity)
+        {
+            // These methods acquire tokens through Azure.Identity. The first such request creates the process-wide
+            // listener bridge, which tracks every supported Azure-Identity event source for the rest of the process.
+            // It subscribes to those sources only while a collector enables SqlClient's AuthenticationTrace keyword,
+            // and then forwards a curated, non-PII subset of their events through SqlClientEventSource.
+            _ = AzureAuthenticationEventListener.Instance;
+        }
+
         try
         {
             using CancellationTokenSource cts = new();
@@ -232,79 +256,94 @@ public sealed partial class ActiveDirectoryAuthenticationProvider : SqlAuthentic
                 cts.CancelAfter(timeout);
             }
 
+            WriteTokenEvent(EventLevel.Informational, "started", parameters);
+
             string scope = parameters.Resource.EndsWith(s_defaultScopeSuffix, StringComparison.Ordinal) ? parameters.Resource : parameters.Resource + s_defaultScopeSuffix;
             string[] scopes = [scope];
-            TokenRequestContext tokenRequestContext = new(scopes);
+            // The parent request ID lets the event listener correlate Azure-Identity failures to this connection.
+            TokenRequestContext tokenRequestContext = new(scopes, parentRequestId: AuthenticationLogger.GetParentRequestId(parameters.ConnectionId));
 
-            // We split audience from Authority URL here. Audience can be one of
+            // We split the tenant from the Authority URL here. The tenant can be one of
             // the following:
             //
-            //   - The Entra ID authority audience enumeration
             //   - The tenant ID, which can be:
             //     - A GUID (the ID of your Entra ID instance), for
             //       single-tenant applications
             //     - A domain name associated with your Entra ID instance (also
             //       for single-tenant applications)
-            //   - One of these placeholders as a tenant ID in place of the
-            //     Entra ID authority audience enumeration:
+            //   - One of these placeholders, which select an Entra ID authority
+            //     audience instead of a specific tenant:
             //     - `organizations` for a multitenant application
             //     - `consumers` to sign in users only with their personal
             //       accounts
             //     - `common` to sign in users with their work and school
             //       accounts or their personal Microsoft accounts
             //
-            // MSAL will throw a meaningful exception if you specify both the
-            // Entra ID authority audience and the tenant ID.
-            //
-            // If you don't specify an audience, your app will target Entra ID
-            // and personal Microsoft accounts as an audience.  (That is, it
-            // will behave as though `common` were specified.)
+            // If no tenant is specified, the app targets Entra ID and personal
+            // Microsoft accounts as an audience.  (That is, it behaves as though
+            // `common` were specified.)  We always have a tenant here, because the
+            // server supplies one in the STSURL.
             //
             // More information:
             //
             //   https://docs.microsoft.com/azure/active-directory/develop/msal-client-application-configuration
+            //
+            // The authority URL provided by the server may be a bare tenant endpoint
+            // ("https://login.microsoftonline.com/{tenantId}") or an ADAL v1 style endpoint
+            // ("https://login.microsoftonline.com/{tenantId}/oauth2/authorize"), so the tenant is
+            // taken from the first path segment rather than the last.
 
-            int separatorIndex = parameters.Authority.LastIndexOf('/');
-            string authority = parameters.Authority.Remove(separatorIndex + 1);
-            string audience = parameters.Authority.Substring(separatorIndex + 1);
+            if (!TryParseAuthority(parameters.Authority, out string authorityUrl, out string tenant))
+            {
+                throw new Extensions.Azure.AuthenticationException(
+                    parameters.AuthenticationMethod,
+                    $"The authority '{parameters.Authority}' is not a valid Entra ID authority. " +
+                    "Expected an absolute HTTPS URL containing a tenant, " +
+                    "e.g. 'https://login.microsoftonline.com/<tenant>'.");
+            }
+
             string? clientId = string.IsNullOrWhiteSpace(parameters.UserId) ? null : parameters.UserId;
 
             if (parameters.AuthenticationMethod == SqlAuthenticationMethod.ActiveDirectoryDefault)
             {
-                // Cache DefaultAzureCredenial based on scope, authority, audience, and clientId
-                TokenCredentialKey tokenCredentialKey = new(typeof(DefaultAzureCredential), authority, scope, audience, clientId);
+                // Cache DefaultAzureCredential based on scope, authority host, tenant, and clientId
+                TokenCredentialKey tokenCredentialKey = new(typeof(DefaultAzureCredential), authorityUrl, scope, tenant, clientId);
                 AccessToken accessToken = await GetTokenAsync(tokenCredentialKey, string.Empty, tokenRequestContext, cts.Token).ConfigureAwait(false);
                 SqlClientEventSource.Log.TryTraceEvent("AcquireTokenAsync | Acquired access token for Default auth mode. Expiry Time: {0}", accessToken.ExpiresOn);
+                WriteTokenEvent(EventLevel.Informational, "succeeded", parameters);
                 return new SqlAuthenticationToken(accessToken.Token, accessToken.ExpiresOn);
             }
 
             if (parameters.AuthenticationMethod == SqlAuthenticationMethod.ActiveDirectoryManagedIdentity || parameters.AuthenticationMethod == SqlAuthenticationMethod.ActiveDirectoryMSI)
             {
-                // Cache ManagedIdentityCredential based on scope, authority, and clientId
-                TokenCredentialKey tokenCredentialKey = new(typeof(ManagedIdentityCredential), authority, scope, string.Empty, clientId);
+                // Cache ManagedIdentityCredential based on scope, authority host, and clientId
+                TokenCredentialKey tokenCredentialKey = new(typeof(ManagedIdentityCredential), authorityUrl, scope, string.Empty, clientId);
                 AccessToken accessToken = await GetTokenAsync(tokenCredentialKey, string.Empty, tokenRequestContext, cts.Token).ConfigureAwait(false);
                 SqlClientEventSource.Log.TryTraceEvent("AcquireTokenAsync | Acquired access token for Managed Identity auth mode. Expiry Time: {0}", accessToken.ExpiresOn);
+                WriteTokenEvent(EventLevel.Informational, "succeeded", parameters);
                 return new SqlAuthenticationToken(accessToken.Token, accessToken.ExpiresOn);
             }
 
             if (parameters.AuthenticationMethod == SqlAuthenticationMethod.ActiveDirectoryServicePrincipal)
             {
-                // Cache ClientSecretCredential based on scope, authority, audience, and clientId
-                TokenCredentialKey tokenCredentialKey = new(typeof(ClientSecretCredential), authority, scope, audience, clientId);
+                // Cache ClientSecretCredential based on scope, authority host, tenant, and clientId
+                TokenCredentialKey tokenCredentialKey = new(typeof(ClientSecretCredential), authorityUrl, scope, tenant, clientId);
                 string password = parameters.Password is null ? string.Empty : parameters.Password;
                 AccessToken accessToken = await GetTokenAsync(tokenCredentialKey, password, tokenRequestContext, cts.Token).ConfigureAwait(false);
                 SqlClientEventSource.Log.TryTraceEvent("AcquireTokenAsync | Acquired access token for Active Directory Service Principal auth mode. Expiry Time: {0}", accessToken.ExpiresOn);
+                WriteTokenEvent(EventLevel.Informational, "succeeded", parameters);
                 return new SqlAuthenticationToken(accessToken.Token, accessToken.ExpiresOn);
             }
 
             if (parameters.AuthenticationMethod == SqlAuthenticationMethod.ActiveDirectoryWorkloadIdentity)
             {
-                // Cache WorkloadIdentityCredential based on authority and clientId
-                TokenCredentialKey tokenCredentialKey = new(typeof(WorkloadIdentityCredential), authority, string.Empty, string.Empty, clientId);
+                // Cache WorkloadIdentityCredential based on authority host and clientId
+                TokenCredentialKey tokenCredentialKey = new(typeof(WorkloadIdentityCredential), authorityUrl, string.Empty, string.Empty, clientId);
                 // If either tenant id, client id, or the token file path are not specified when fetching the token,
                 // a CredentialUnavailableException will be thrown instead
                 AccessToken accessToken = await GetTokenAsync(tokenCredentialKey, string.Empty, tokenRequestContext, cts.Token).ConfigureAwait(false);
                 SqlClientEventSource.Log.TryTraceEvent("AcquireTokenAsync | Acquired access token for Workload Identity auth mode. Expiry Time: {0}", accessToken.ExpiresOn);
+                WriteTokenEvent(EventLevel.Informational, "succeeded", parameters);
                 return new SqlAuthenticationToken(accessToken.Token, accessToken.ExpiresOn);
             }
 
@@ -321,11 +360,12 @@ public sealed partial class ActiveDirectoryAuthenticationProvider : SqlAuthentic
             */
             string redirectUri = GetRedirectUri(parameters.AuthenticationMethod);
 
+            string msalAuthorityUrl = authorityUrl + tenant;
             PublicClientAppKey pcaKey =
             #if NETFRAMEWORK
-                new(parameters.Authority, redirectUri, _applicationClientId, _iWin32WindowFunc);
+                new(msalAuthorityUrl, redirectUri, _applicationClientId, _iWin32WindowFunc);
             #else
-                new(parameters.Authority, redirectUri, _applicationClientId);
+                new(msalAuthorityUrl, redirectUri, _applicationClientId);
             #endif
 
             AuthenticationResult? result = null;
@@ -363,7 +403,7 @@ public sealed partial class ActiveDirectoryAuthenticationProvider : SqlAuthentic
             else if (parameters.AuthenticationMethod == SqlAuthenticationMethod.ActiveDirectoryPassword)
             #pragma warning restore CS0618 // Type or member is obsolete
             {
-                string pwCacheKey = GetAccountPwCacheKey(parameters);
+                string pwCacheKey = GetAccountPwCacheKey(msalAuthorityUrl, parameters.UserId);
                 object? previousPw = s_accountPwCache.Get(pwCacheKey);
                 string password = parameters.Password is null ? string.Empty : parameters.Password;
                 byte[] currPwHash = GetHash(password);
@@ -440,10 +480,43 @@ public sealed partial class ActiveDirectoryAuthenticationProvider : SqlAuthentic
                     "Internal error - authentication result is null");
             }
 
+            WriteTokenEvent(EventLevel.Informational, "succeeded", parameters);
             return new SqlAuthenticationToken(result.AccessToken, result.ExpiresOn);
+        }
+        catch (Extensions.Azure.AuthenticationException)
+        {
+            WriteTokenEvent(EventLevel.Error, "failed", parameters);
+            // Already shaped for the caller; don't re-wrap it below.
+            throw;
+        }
+        // MSAL raises window_handle_required only on Windows, where WAM needs a parent window.
+        // If WAM support is added for other platforms, revisit this filter and message.
+        catch (MsalClientException ex) when (
+            parameters.AuthenticationMethod == SqlAuthenticationMethod.ActiveDirectoryInteractive &&
+            RuntimeInformation.IsOSPlatform(OSPlatform.Windows) &&
+            _useWamBroker &&
+            ex.ErrorCode == "window_handle_required")
+        {
+            WriteTokenEvent(EventLevel.Error, "failed", parameters);
+            SqlClientEventSource.Log.TryTraceEvent("AcquireTokenAsync | WAM interactive authentication requires a valid parent window handle.");
+
+            // TODO: Localize this message: https://github.com/dotnet/SqlClient/issues/4904
+            throw new Extensions.Azure.AuthenticationException(
+                parameters.AuthenticationMethod,
+                ex.ErrorCode,
+                shouldRetry: false,
+                retryPeriod: 0,
+                "Active Directory Interactive authentication with Windows Web Account Manager (WAM) requires a valid parent window handle. " +
+                "Supply an application-owned window handle using ActiveDirectoryAuthenticationProvider.SetParentActivityOrWindowFunc. " +
+                "For windowless hosts, such as Azure Functions local workers, use Authentication=Active Directory Default with a configured non-interactive credential. " +
+                "To use interactive authentication without WAM, provide your own ApplicationClientId and set UseWamBroker=false. " +
+                "WAM cannot be disabled for SqlClient's first-party application ID. " +
+                ex.Message,
+                ex);
         }
         catch (MsalException ex)
         {
+            WriteTokenEvent(EventLevel.Error, "failed", parameters);
             // Check for an explicitly retryable error.
             if (ex is MsalServiceException svcEx &&
                 svcEx.StatusCode == MsalRetryStatusCode)
@@ -518,6 +591,7 @@ public sealed partial class ActiveDirectoryAuthenticationProvider : SqlAuthentic
                  or AuthenticationRequiredException
                  or CredentialUnavailableException)
         {
+            WriteTokenEvent(EventLevel.Error, "failed", parameters);
             // These errors aren't retryable.
             throw new Extensions.Azure.AuthenticationException(
                 parameters.AuthenticationMethod,
@@ -529,6 +603,7 @@ public sealed partial class ActiveDirectoryAuthenticationProvider : SqlAuthentic
         }
         catch (Exception ex) when (ex is not Extensions.Azure.AuthenticationException)
         {
+            WriteTokenEvent(EventLevel.Error, "failed", parameters);
             // These errors aren't retryable. AuthenticationException is excluded because it is
             // already the shape we want to surface; re-wrapping it would bury its message behind
             // "Unexpected error" and reset its failure code to "Unknown".
@@ -540,6 +615,64 @@ public sealed partial class ActiveDirectoryAuthenticationProvider : SqlAuthentic
                 $"Unexpected error: {ex.Message}",
                 ex);
         }
+    }
+
+    /// <summary>
+    /// Splits the STSURL provided by the server in the FEDAUTHINFO TDS token into the Entra ID
+    /// authority URL and tenant.
+    /// </summary>
+    /// <param name="stsUrl">
+    /// The STSURL, e.g. <c>https://login.microsoftonline.com/{tenantId}</c>. Some services
+    /// (for example the Dataverse/Dynamics 365 TDS endpoint) return an ADAL v1 style URL such as
+    /// <c>https://login.microsoftonline.com/{tenantId}/oauth2/authorize</c>.
+    /// </param>
+    /// <param name="authorityUrl">
+    /// Receives the authority URL with a trailing slash, e.g. <c>https://login.microsoftonline.com/</c>.
+    /// </param>
+    /// <param name="tenant">
+    /// Receives the tenant (the first path segment of the authority URL), which may be a tenant id,
+    /// a domain name, or one of the <c>common</c>/<c>organizations</c>/<c>consumers</c> placeholders.
+    /// </param>
+    /// <returns>
+    /// <c>true</c> if the STSURL is a well-formed, absolute HTTPS URL carrying a tenant
+    /// segment; otherwise <c>false</c>.
+    /// </returns>
+    /// <remarks>
+    /// <para>
+    /// The tenant is taken from the first path segment rather than the last so that trailing
+    /// endpoint suffixes (<c>/oauth2/authorize</c>, <c>/oauth2/v2.0/token</c>, etc.) are ignored.
+    /// </para>
+    /// <para>
+    /// Entra ID authorities are always absolute HTTPS URLs, so anything else is rejected rather
+    /// than guessed at. Both MSAL (<c>WithAuthority</c>) and Azure.Identity
+    /// (<c>TokenCredentialOptions.AuthorityHost</c>) require an absolute URL as well, so an
+    /// unparseable authority cannot produce a working credential.
+    /// </para>
+    /// </remarks>
+    internal static bool TryParseAuthority(
+        string stsUrl,
+        out string authorityUrl,
+        out string tenant)
+    {
+        if (Uri.TryCreate(stsUrl, UriKind.Absolute, out Uri? uri) &&
+            uri.Scheme == Uri.UriSchemeHttps &&
+            uri.Segments.Length > 1)
+        {
+            // Segments[0] is always the leading "/", so the tenant is Segments[1]. Each segment
+            // keeps its trailing separator when further segments follow, e.g. the segments of
+            // "/{tenant}/oauth2/authorize" are [ "/", "{tenant}/", "oauth2/", "authorize" ].
+            tenant = uri.Segments[1].TrimEnd('/');
+
+            if (tenant.Length > 0)
+            {
+                authorityUrl = uri.GetLeftPart(UriPartial.Authority) + "/";
+                return true;
+            }
+        }
+
+        authorityUrl = string.Empty;
+        tenant = string.Empty;
+        return false;
     }
 
     private static async Task<AuthenticationResult?> TryAcquireTokenSilent(IPublicClientApplication app, SqlAuthenticationParameters parameters,
@@ -576,7 +709,7 @@ public sealed partial class ActiveDirectoryAuthenticationProvider : SqlAuthentic
         {
             // If 'account' is available in 'app', we use the same to acquire token silently.
             // Read More on API docs: https://docs.microsoft.com/dotnet/api/microsoft.identity.client.clientapplicationbase.acquiretokensilent
-            result = await app.AcquireTokenSilent(scopes, account).ExecuteAsync(cancellationToken: cts.Token).ConfigureAwait(false);
+            result = await app.AcquireTokenSilent(scopes, account).WithCorrelationId(parameters.ConnectionId).ExecuteAsync(cancellationToken: cts.Token).ConfigureAwait(false);
             SqlClientEventSource.Log.TryTraceEvent("AcquireTokenAsync | Acquired access token (silent) for {0} auth mode. Expiry Time: {1}", parameters.AuthenticationMethod, result?.ExpiresOn);
         }
 
@@ -706,7 +839,11 @@ public sealed partial class ActiveDirectoryAuthenticationProvider : SqlAuthentic
             => _acquireAuthorizationCodeAsyncCallback.Invoke(authorizationUri, redirectUri, cancellationToken);
     }
 
-    private async Task<IPublicClientApplication> GetPublicClientAppInstanceAsync(PublicClientAppKey publicClientAppKey, CancellationToken cancellationToken)
+    /// <summary>Gets or creates the cached MSAL public client for the given key.</summary>
+    /// <param name="publicClientAppKey">The authority, application, and UI cache identity.</param>
+    /// <param name="cancellationToken">Cancels waiting for serialized cache creation.</param>
+    /// <returns>The cached client. Its non-PII logs are correlated by MSAL correlation ID.</returns>
+    internal async Task<IPublicClientApplication> GetPublicClientAppInstanceAsync(PublicClientAppKey publicClientAppKey, CancellationToken cancellationToken)
     {
         if (!s_pcaMap.TryGetValue(publicClientAppKey, out IPublicClientApplication? clientApplicationInstance))
         {
@@ -729,6 +866,13 @@ public sealed partial class ActiveDirectoryAuthenticationProvider : SqlAuthentic
         return clientApplicationInstance;
     }
 
+    /// <summary>Reuses an extension-owned Azure credential for compatible authentication requests.</summary>
+    /// <param name="tokenCredentialKey">The credential type and authentication configuration, excluding logging settings.</param>
+    /// <param name="secret">The credential secret used to detect credential replacement; never logged.</param>
+    /// <param name="tokenRequestContext">The requested token scopes.</param>
+    /// <param name="cancellationToken">Cancels token acquisition.</param>
+    /// <returns>The credential's token, using its SDK-managed cache where supported.</returns>
+    /// <remarks>Azure-Identity failures are correlated by the request's parent request ID.</remarks>
     private static async Task<AccessToken> GetTokenAsync(TokenCredentialKey tokenCredentialKey, string secret,
         TokenRequestContext tokenRequestContext, CancellationToken cancellationToken)
     {
@@ -769,9 +913,18 @@ public sealed partial class ActiveDirectoryAuthenticationProvider : SqlAuthentic
         return await tokenCredentialInstance._tokenCredential.GetTokenAsync(tokenRequestContext, cancellationToken);
     }
 
-    private static string GetAccountPwCacheKey(SqlAuthenticationParameters parameters)
+    /// <summary>
+    /// Builds the cache key used to remember which password was last validated for an account.
+    /// </summary>
+    /// <param name="msalAuthorityUrl">
+    /// The normalized MSAL authority URL (authority URL + tenant). The
+    /// normalized form is used so that two spellings of the same tenant (for example a bare
+    /// tenant endpoint and an OAuth v1 <c>/oauth2/authorize</c> endpoint) share a single entry.
+    /// </param>
+    /// <param name="userId">The user id being authenticated, which may be null.</param>
+    private static string GetAccountPwCacheKey(string msalAuthorityUrl, string? userId)
     {
-        return parameters.Authority + "+" + parameters.UserId;
+        return msalAuthorityUrl + "+" + userId;
     }
 
     private static byte[] GetHash(string input)
@@ -800,6 +953,9 @@ public sealed partial class ActiveDirectoryAuthenticationProvider : SqlAuthentic
         return a1.AsSpan().SequenceEqual(a2.AsSpan());
     }
 
+    /// <summary>Builds a cached client with stateless, non-PII diagnostics.</summary>
+    /// <param name="publicClientAppKey">The authority, redirect URI, application, and UI identity.</param>
+    /// <returns>A client with PII disabled and logging controlled by EventSource collectors.</returns>
     private IPublicClientApplication CreateClientAppInstance(PublicClientAppKey publicClientAppKey)
     {
         PublicClientApplicationBuilder builder = PublicClientApplicationBuilder
@@ -807,7 +963,7 @@ public sealed partial class ActiveDirectoryAuthenticationProvider : SqlAuthentic
             {
                 ClientId = publicClientAppKey.ApplicationClientId,
                 ClientName = typeof(ActiveDirectoryAuthenticationProvider).FullName,
-                ClientVersion = Extensions.Azure.ThisAssembly.InformationalVersion,
+                ClientVersion = Extensions.Azure.ThisAssembly.FileVersion,
                 RedirectUri = publicClientAppKey.RedirectUri,
             })
             // The Authority contains the tenant-specific Entra ID endpoint, e.g.
@@ -839,6 +995,8 @@ public sealed partial class ActiveDirectoryAuthenticationProvider : SqlAuthentic
             // Linux, the Company Portal on macOS) can only be determined at request time.
             builder.WithBroker(new BrokerOptions(s_brokerOperatingSystem.Value));
         }
+
+        builder.WithLogging(AuthenticationLogger.MsalLogger, enablePiiLogging: false);
 
         if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
         {
@@ -881,10 +1039,11 @@ public sealed partial class ActiveDirectoryAuthenticationProvider : SqlAuthentic
         {
             DefaultAzureCredentialOptions defaultAzureCredentialOptions = new()
             {
-                AuthorityHost = new Uri(tokenCredentialKey._authority),
-                TenantId = tokenCredentialKey._audience,
+                AuthorityHost = new Uri(tokenCredentialKey._authorityHost),
+                TenantId = tokenCredentialKey._tenant,
                 ExcludeInteractiveBrowserCredential = true // Force disabled, even though it's disabled by default to respect driver specifications.
             };
+            ConfigureCredentialLogging(defaultAzureCredentialOptions);
 
             // Optionally set clientId when available
             if (tokenCredentialKey._clientId is not null)
@@ -926,23 +1085,26 @@ public sealed partial class ActiveDirectoryAuthenticationProvider : SqlAuthentic
                 : ManagedIdentityId.FromUserAssignedClientId(tokenCredentialKey._clientId);
             ManagedIdentityCredentialOptions managedIdentityCredentialOptions = new(managedIdentityId)
             {
-                AuthorityHost = new Uri(tokenCredentialKey._authority)
+                AuthorityHost = new Uri(tokenCredentialKey._authorityHost)
             };
+            ConfigureCredentialLogging(managedIdentityCredentialOptions);
 
             return new TokenCredentialData(new ManagedIdentityCredential(managedIdentityCredentialOptions), GetHash(secret));
         }
         else if (tokenCredentialKey._tokenCredentialType == typeof(ClientSecretCredential))
         {
-            TokenCredentialOptions tokenCredentialOptions = new() { AuthorityHost = new Uri(tokenCredentialKey._authority) };
+            TokenCredentialOptions tokenCredentialOptions = new() { AuthorityHost = new Uri(tokenCredentialKey._authorityHost) };
+            ConfigureCredentialLogging(tokenCredentialOptions);
 
-            return new TokenCredentialData(new ClientSecretCredential(tokenCredentialKey._audience, tokenCredentialKey._clientId, secret, tokenCredentialOptions), GetHash(secret));
+            return new TokenCredentialData(new ClientSecretCredential(tokenCredentialKey._tenant, tokenCredentialKey._clientId, secret, tokenCredentialOptions), GetHash(secret));
         }
         else if (tokenCredentialKey._tokenCredentialType == typeof(WorkloadIdentityCredential))
         {
             // The WorkloadIdentityCredentialOptions object initialization populates its instance members
             // from the environment variables AZURE_TENANT_ID, AZURE_CLIENT_ID, AZURE_FEDERATED_TOKEN_FILE,
             // and AZURE_ADDITIONALLY_ALLOWED_TENANTS. AZURE_CLIENT_ID may be overridden by the User Id.
-            WorkloadIdentityCredentialOptions options = new() { AuthorityHost = new Uri(tokenCredentialKey._authority) };
+            WorkloadIdentityCredentialOptions options = new() { AuthorityHost = new Uri(tokenCredentialKey._authorityHost) };
+            ConfigureCredentialLogging(options);
 
             if (tokenCredentialKey._clientId is not null)
             {
@@ -954,6 +1116,16 @@ public sealed partial class ActiveDirectoryAuthenticationProvider : SqlAuthentic
 
         // This should never be reached, but if it is, throw an exception that will be noticed during development
         throw new ArgumentException(nameof(ActiveDirectoryAuthenticationProvider));
+    }
+
+    /// <summary>Disables sensitive SDK output before an extension-owned credential is constructed.</summary>
+    /// <param name="options">The credential options, including options inherited by credential-chain members.</param>
+    /// <remarks>Azure-Identity MSAL events omit the PII marker, so these flags must remain off for the bridge.</remarks>
+    internal static void ConfigureCredentialLogging(TokenCredentialOptions options)
+    {
+        options.IsUnsafeSupportLoggingEnabled = false;
+        options.Diagnostics.IsAccountIdentifierLoggingEnabled = false;
+        options.Diagnostics.IsLoggingContentEnabled = false;
     }
 
     internal class PublicClientAppKey
@@ -1022,17 +1194,27 @@ public sealed partial class ActiveDirectoryAuthenticationProvider : SqlAuthentic
     internal class TokenCredentialKey
     {
         public readonly Type _tokenCredentialType;
-        public readonly string _authority;
+
+        /// <summary>The authority host with a trailing slash, e.g. "https://login.microsoftonline.com/".</summary>
+        public readonly string _authorityHost;
+
         public readonly string _scope;
-        public readonly string _audience;
+
+        /// <summary>
+        /// The tenant, which may be a tenant id, a domain name, or one of the
+        /// `common` / `organizations` / `consumers` placeholders. Empty when the credential
+        /// type doesn't take a tenant.
+        /// </summary>
+        public readonly string _tenant;
+
         public readonly string? _clientId;
 
-        public TokenCredentialKey(Type tokenCredentialType, string authority, string scope, string audience, string? clientId)
+        public TokenCredentialKey(Type tokenCredentialType, string authorityHost, string scope, string tenant, string? clientId)
         {
             _tokenCredentialType = tokenCredentialType;
-            _authority = authority;
+            _authorityHost = authorityHost;
             _scope = scope;
-            _audience = audience;
+            _tenant = tenant;
             _clientId = clientId;
         }
 
@@ -1041,15 +1223,15 @@ public sealed partial class ActiveDirectoryAuthenticationProvider : SqlAuthentic
             if (obj != null && obj is TokenCredentialKey tcKey)
             {
                 return _tokenCredentialType == tcKey._tokenCredentialType
-                    && string.CompareOrdinal(_authority, tcKey._authority) == 0
+                    && string.CompareOrdinal(_authorityHost, tcKey._authorityHost) == 0
                     && string.CompareOrdinal(_scope, tcKey._scope) == 0
-                    && string.CompareOrdinal(_audience, tcKey._audience) == 0
+                    && string.CompareOrdinal(_tenant, tcKey._tenant) == 0
                     && string.CompareOrdinal(_clientId, tcKey._clientId) == 0
                 ;
             }
             return false;
         }
 
-        public override int GetHashCode() => Tuple.Create(_tokenCredentialType, _authority, _scope, _audience, _clientId).GetHashCode();
+        public override int GetHashCode() => Tuple.Create(_tokenCredentialType, _authorityHost, _scope, _tenant, _clientId).GetHashCode();
     }
 }

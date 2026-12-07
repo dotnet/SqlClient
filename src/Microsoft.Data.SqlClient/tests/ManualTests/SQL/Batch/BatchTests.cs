@@ -6,12 +6,14 @@ using System;
 using System.Collections.Generic;
 using System.Data;
 using System.Data.Common;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Data.SqlClient.Tests.Common.Fixtures.DatabaseObjects;
 using Xunit;
 
 namespace Microsoft.Data.SqlClient.ManualTesting.Tests
 {
+    /// <summary>Verifies batch execution, command attribution, and reader behavior.</summary>
     [Trait("Set", "3")]
     public static class BatchTests
     {
@@ -19,7 +21,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup))]
         public static void MissingCommandTextThrows()
         {
-            using (var connection = new SqlConnection(DataTestUtility.TCPConnectionString))
+            using (var connection = DataTestUtility.CreateConnection())
             using (var batch = new SqlBatch { Connection = connection, BatchCommands = { new SqlBatchCommand() } })
             {
                 connection.Open();
@@ -30,7 +32,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup))]
         public static async Task MissingCommandsThrows()
         {
-            using (var connection = new SqlConnection(DataTestUtility.TCPConnectionString))
+            using (var connection = DataTestUtility.CreateConnection())
             using (var batch = new SqlBatch { Connection = connection })
             {
                 connection.Open();
@@ -50,7 +52,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup))]
         public static void ConnectionCanCreateBatch()
         {
-            using (var connection = new SqlConnection(DataTestUtility.TCPConnectionString))
+            using (var connection = DataTestUtility.CreateConnection())
             {
                 #if NET
                 Assert.True(connection.CanCreateBatch);
@@ -72,7 +74,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup))]
         public static void SqlBatchCanCreateParameter()
         {
-            using var connection = new SqlConnection(DataTestUtility.TCPConnectionString);
+            using var connection = DataTestUtility.CreateConnection();
             connection.Open();
 #if NET
             using DbBatch batch = connection.CreateBatch();
@@ -97,7 +99,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             SqlRetryLogicOption rto = new() { NumberOfTries = 3, DeltaTime = TimeSpan.FromMilliseconds(100), TransientErrors = new[] { 1205 } }; // Retry on 1205 / Deadlock
             SqlRetryLogicBaseProvider prov = SqlConfigurableRetryFactory.CreateIncrementalRetryProvider(rto);
 
-            using (var connection = new SqlConnection(DataTestUtility.TCPConnectionString))
+            using (var connection = DataTestUtility.CreateConnection())
             using (var batch = new SqlBatch { Connection = connection, BatchCommands = { new SqlBatchCommand("sp_help", CommandType.StoredProcedure, new List<SqlParameter> { new("@objname", "sys.indexes") }) } })
             {
                 connection.RetryLogicProvider = prov;
@@ -109,7 +111,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup))]
         public static void CommandTextBatchSupported()
         {
-            using (var connection = new SqlConnection(DataTestUtility.TCPConnectionString))
+            using (var connection = DataTestUtility.CreateConnection())
             using (var batch = new SqlBatch { Connection = connection, BatchCommands = { new SqlBatchCommand("select @@SPID", CommandType.Text) } })
             {
                 connection.Open();
@@ -129,7 +131,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             SqlRetryLogicOption rto = new() { NumberOfTries = 3, DeltaTime = TimeSpan.FromMilliseconds(100), TransientErrors = new[] { 1205 } }; // Retry on 1205 / Deadlock
             SqlRetryLogicBaseProvider prov = SqlConfigurableRetryFactory.CreateIncrementalRetryProvider(rto);
 
-            using (var connection = new SqlConnection(DataTestUtility.TCPConnectionString))
+            using (var connection = DataTestUtility.CreateConnection())
             using (var batch = new SqlBatch
                    {
                        Connection = connection,
@@ -167,7 +169,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             #else
             SqlBatch batch = new SqlBatch();
             #endif
-            using (var connection = new SqlConnection(DataTestUtility.TCPConnectionString))
+            using (var connection = DataTestUtility.CreateConnection())
             {
                 connection.Open();
                 using (var transaction = connection.BeginTransaction())
@@ -247,7 +249,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             int rowCount = 0;
 
             SqlException exception = null;
-            using (var connection = new SqlConnection(DataTestUtility.TCPConnectionString))
+            using (var connection = DataTestUtility.CreateConnection())
             {
                 connection.Open();
                 using (var transaction = connection.BeginTransaction())
@@ -314,7 +316,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         public static void ExceptionInBatchContainsBatch()
         {
             SqlException exception = null;
-            using (var connection = new SqlConnection(DataTestUtility.TCPConnectionString))
+            using (var connection = DataTestUtility.CreateConnection())
             {
                 connection.Open();
                 using (var transaction = connection.BeginTransaction())
@@ -351,7 +353,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         public static void ExceptionWithoutBatchContainsNoBatch()
         {
             SqlException exception = null;
-            using (var connection = new SqlConnection(DataTestUtility.TCPConnectionString))
+            using (var connection = DataTestUtility.CreateConnection())
             {
                 connection.Open();
                 using (var transaction = connection.BeginTransaction())
@@ -384,7 +386,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             SqlParameter output = CreateParameter("@Output", SqlDbType.Int, DBNull.Value, ParameterDirection.Output);
             SqlParameter returned = CreateParameter("@RETURN_VALUE", SqlDbType.Int, DBNull.Value, ParameterDirection.ReturnValue);
 
-            using (SqlConnection conn = new(DataTestUtility.TCPConnectionString))
+            using (SqlConnection conn = DataTestUtility.CreateConnection())
             using (StoredProcedure spTestInAndOutParams = new(conn, "TestInAndOutParams", @"
 	@Input int, 
 	@InOut int OUTPUT,
@@ -451,7 +453,7 @@ END"))
                     }
                 }
             };
-            using (var connection = new SqlConnection(DataTestUtility.TCPConnectionString))
+            using (var connection = DataTestUtility.CreateConnection())
             {
                 connection.Open();
                 using (var transaction = connection.BeginTransaction())
@@ -512,7 +514,7 @@ END"))
                     }
                 }
             };
-            using (var connection = new SqlConnection(DataTestUtility.TCPConnectionString))
+            using (var connection = DataTestUtility.CreateConnection())
             {
                 await connection.OpenAsync();
                 using (var transaction = connection.BeginTransaction())
@@ -544,7 +546,7 @@ END"))
         {
             int value = 0;
 
-            using (SqlConnection conn = new SqlConnection(DataTestUtility.TCPConnectionString))
+            using (SqlConnection conn = DataTestUtility.CreateConnection())
             using (SqlBatch batch = new SqlBatch(conn))
             {
                 conn.Open();
@@ -563,7 +565,7 @@ END"))
         {
             int value = 0;
 
-            using (SqlConnection conn = new SqlConnection(DataTestUtility.TCPConnectionString))
+            using (SqlConnection conn = DataTestUtility.CreateConnection())
             using (SqlBatch batch = new SqlBatch(conn))
             {
                 await conn.OpenAsync();
@@ -583,7 +585,7 @@ END"))
             int resultSetCount = 0;
             int resultRowCount = 0;
 
-            using (SqlConnection conn = new SqlConnection(DataTestUtility.TCPConnectionString))
+            using (SqlConnection conn = DataTestUtility.CreateConnection())
             using (SqlBatch batch = new SqlBatch(conn))
             {
                 conn.Open();
@@ -614,7 +616,7 @@ END"))
             int resultSetCount = 0;
             int resultRowCount = 0;
 
-            using (SqlConnection conn = new SqlConnection(DataTestUtility.TCPConnectionString))
+            using (SqlConnection conn = DataTestUtility.CreateConnection())
             using (SqlBatch batch = new SqlBatch(conn))
             {
                 await conn.OpenAsync();
@@ -644,7 +646,7 @@ END"))
         {
             System.Collections.ObjectModel.ReadOnlyCollection<DbColumn> schema;
 
-            using (SqlConnection conn = new SqlConnection(DataTestUtility.TCPConnectionString))
+            using (SqlConnection conn = DataTestUtility.CreateConnection())
             using (SqlBatch batch = new SqlBatch(conn))
             {
                 conn.Open();
@@ -669,7 +671,7 @@ END"))
         {
             System.Collections.ObjectModel.ReadOnlyCollection<DbColumn> schema;
 
-            using (SqlConnection conn = new SqlConnection(DataTestUtility.TCPConnectionString))
+            using (SqlConnection conn = DataTestUtility.CreateConnection())
             await using (SqlBatch batch = new SqlBatch(conn))
             {
                 await conn.OpenAsync();
@@ -695,7 +697,7 @@ END"))
             int resultSetCount = 0;
             int resultRowCount = 0;
 
-            using (SqlConnection conn = new SqlConnection(DataTestUtility.TCPConnectionString))
+            using (SqlConnection conn = DataTestUtility.CreateConnection())
             using (SqlBatch batch = new SqlBatch(conn))
             {
                 conn.Open();
@@ -728,7 +730,7 @@ END"))
             int resultSetCount = 0;
             int resultRowCount = 0;
 
-            using (SqlConnection conn = new SqlConnection(DataTestUtility.TCPConnectionString))
+            using (SqlConnection conn = DataTestUtility.CreateConnection())
             await using (SqlBatch batch = new SqlBatch(conn))
             {
                 await conn.OpenAsync();
@@ -753,6 +755,67 @@ END"))
 
             Assert.Equal(2, resultSetCount);
             Assert.Equal(2, resultRowCount);
+        }
+
+        /// <summary>Cancelling an executing batch preserves the SQL cancellation error.</summary>
+        [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup),
+            nameof(DataTestUtility.IsNotAzureSynapse))]
+        public static void ExecuteNonQuery_CancelledBatch_ThrowsSqlException()
+        {
+            // Arrange
+            using SqlConnection connection = DataTestUtility.CreateConnection();
+            connection.Open();
+            // Deliver the signal before WAITFOR finishes instead of accumulating warnings.
+            connection.FireInfoMessageEventOnUserErrors = true;
+            using SqlBatch batch = new(connection);
+            batch.BatchCommands.Add(new SqlBatchCommand(
+                "RAISERROR ('Cancel batch', 10, 1) WITH NOWAIT; WAITFOR DELAY '00:00:10';"));
+            connection.InfoMessage += (_, _) => batch.Cancel();
+
+            // Act
+            SqlException exception = Assert.Throws<SqlException>(() => batch.ExecuteNonQuery());
+
+            // Assert
+            Assert.Contains("Operation cancelled by user", exception.Message);
+            Assert.Equal(0, exception.Number);
+            using SqlCommand verify = new("SELECT 1", connection);
+            Assert.Equal(1, verify.ExecuteScalar());
+        }
+
+        /// <summary>Token cancellation preserves its exception and leaves the connection usable.</summary>
+        [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup),
+            nameof(DataTestUtility.IsNotAzureSynapse))]
+        public static async Task ExecuteNonQueryAsync_CancelledBatch_ThrowsCancellationException()
+        {
+            // Arrange
+            using SqlConnection connection = DataTestUtility.CreateConnection();
+            await connection.OpenAsync();
+            // Deliver the signal before WAITFOR finishes instead of accumulating warnings.
+            connection.FireInfoMessageEventOnUserErrors = true;
+            using SqlBatch batch = new(connection);
+            batch.BatchCommands.Add(new SqlBatchCommand(
+                "RAISERROR ('Cancel batch', 10, 1) WITH NOWAIT; WAITFOR DELAY '00:00:10';"));
+            using CancellationTokenSource cancellation = new();
+            connection.InfoMessage += (_, _) => cancellation.Cancel();
+
+            // Act
+            Exception exception = await Record.ExceptionAsync(
+                () => batch.ExecuteNonQueryAsync(cancellation.Token));
+
+            // Assert
+            Assert.True(cancellation.IsCancellationRequested);
+            // Depending on timing, token cancellation surfaces as either exception type.
+            if (exception is SqlException sqlException)
+            {
+                Assert.Contains("Operation cancelled by user", sqlException.Message);
+                Assert.Equal(0, sqlException.Number);
+            }
+            else
+            {
+                Assert.IsAssignableFrom<OperationCanceledException>(exception);
+            }
+            using SqlCommand verify = new("SELECT 1", connection);
+            Assert.Equal(1, await verify.ExecuteScalarAsync());
         }
 
         private static SqlParameter CreateParameter<T>(string name, SqlDbType type, T value, ParameterDirection direction = ParameterDirection.Input)

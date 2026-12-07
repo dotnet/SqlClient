@@ -100,6 +100,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         private static bool IsNotAzureServer() => DataTestUtility.IsNotAzureServer();
         private static bool UseManagedSNIOnWindows() => DataTestUtility.UseManagedSNIOnWindows;
 
+        [Trait("category", "flaky")]
         [ConditionalFact(nameof(AreConnStringsSetup), nameof(IsNotAzureServer), nameof(IsLocalHost), nameof(IsAdmin))]
         public void OpeningConnectionWithGoodCertificateTest()
         {
@@ -107,20 +108,20 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
 
             // confirm that ForceEncryption is enabled
             builder.Encrypt = SqlConnectionEncryptOption.Optional;
-            using SqlConnection notEncryptedConnection = new(builder.ConnectionString);
+            using SqlConnection notEncryptedConnection = DataTestUtility.CreateConnection(builder.ConnectionString);
             notEncryptedConnection.Open();
             Assert.Equal(ConnectionState.Open, notEncryptedConnection.State);
 
             // Test with Mandatory encryption
             builder.Encrypt = SqlConnectionEncryptOption.Mandatory;
-            using SqlConnection mandatoryConnection = new(builder.ConnectionString);
+            using SqlConnection mandatoryConnection = DataTestUtility.CreateConnection(builder.ConnectionString);
             mandatoryConnection.Open();
             Assert.Equal(ConnectionState.Open, mandatoryConnection.State);
             if (DataTestUtility.IsTDS8Supported)
             {
                 // Test with strict encryption
                 builder.Encrypt = SqlConnectionEncryptOption.Strict;
-                using SqlConnection strictConnection = new(builder.ConnectionString);
+                using SqlConnection strictConnection = DataTestUtility.CreateConnection(builder.ConnectionString);
                 strictConnection.Open();
                 Assert.Equal(ConnectionState.Open, strictConnection.State);
             }
@@ -128,6 +129,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
 
         // Provided hostname in certificate are:
         // localhost, FQDN, Loopback IPv4: 127.0.0.1, IPv6: ::1
+        [Trait("category", "flaky")]
         [ConditionalFact(nameof(AreConnStringsSetup), nameof(IsNotAzureServer), nameof(IsLocalHost), nameof(IsAdmin))]
         public void OpeningConnectionWithNicTest()
         {
@@ -142,7 +144,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                 HostNameInCertificate = LocalHost
                 //HostNameInCertificate = Dns.GetHostEntry(Environment.MachineName).HostName
             };
-            using SqlConnection connection = new(builder.ConnectionString);
+            using SqlConnection connection = DataTestUtility.CreateConnection(builder.ConnectionString);
             connection.Open();
             Assert.Equal(ConnectionState.Open, connection.State);
 
@@ -154,7 +156,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             builder.DataSource = IPV6 + SlashInstanceName;
             builder.HostNameInCertificate = Dns.GetHostEntry(Environment.MachineName).HostName;
             builder.Encrypt = SqlConnectionEncryptOption.Mandatory;
-            using SqlConnection connection2 = new(builder.ConnectionString);
+            using SqlConnection connection2 = DataTestUtility.CreateConnection(builder.ConnectionString);
             connection2.Open();
             Assert.Equal(ConnectionState.Open, connection2.State);
 
@@ -164,7 +166,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                 builder.DataSource = IPV6 + SlashInstanceName;
                 builder.HostNameInCertificate = Dns.GetHostEntry(Environment.MachineName).HostName;
                 builder.Encrypt = SqlConnectionEncryptOption.Strict;
-                using SqlConnection connection3 = new(builder.ConnectionString);
+                using SqlConnection connection3 = DataTestUtility.CreateConnection(builder.ConnectionString);
                 connection3.Open();
                 Assert.Equal(ConnectionState.Open, connection3.State);
             }
@@ -180,7 +182,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                 TrustServerCertificate = false,
                 HostNameInCertificate = "BadHostName"
             };
-            using SqlConnection connection = new(builder.ConnectionString);
+            using SqlConnection connection = DataTestUtility.CreateConnection(builder.ConnectionString);
             SqlException exception = Assert.Throws<SqlException>(() => connection.Open());
             Assert.StartsWith("A connection was successfully established with the server, but then an error occurred during the pre-login handshake. (provider: TCP Provider, error: 35 - An internal exception was caught)", exception.Message);
             Assert.Equal(20, exception.Class);

@@ -13,6 +13,7 @@ using Microsoft.Data.Common;
 using Microsoft.Data.ProviderBase;
 using Microsoft.Data.SqlClient.Connection;
 using Microsoft.Data.SqlClient.Internal;
+using Microsoft.Data.SqlClient.Parser;
 using Microsoft.Data.SqlClient.Utilities;
 
 #if NETFRAMEWORK
@@ -32,14 +33,14 @@ namespace Microsoft.Data.SqlClient
         public IAsyncResult BeginExecuteReader() =>
             BeginExecuteReader(callback: null, stateObject: null, CommandBehavior.Default);
 
-        /// <include file='../../../../../../doc/snippets/Microsoft.Data.SqlClient/SqlCommand.xml' path='docs/members[@name="SqlCommand"]/BeginExecuteReader[@name="AsyncCallbackAndstateObject"]/*'/>
+        /// <include file='../../../../../../doc/snippets/Microsoft.Data.SqlClient/SqlCommand.xml' path='docs/members[@name="SqlCommand"]/BeginExecuteReader[@name="AsyncCallbackAndStateObject"]/*'/>
         #if NETFRAMEWORK
         [HostProtection(ExternalThreading = true)]
         #endif
         public IAsyncResult BeginExecuteReader(AsyncCallback callback, object stateObject) =>
             BeginExecuteReader(callback, stateObject, CommandBehavior.Default);
 
-        /// <include file='../../../../../../doc/snippets/Microsoft.Data.SqlClient/SqlCommand.xml' path='docs/members[@name="SqlCommand"]/BeginExecuteReader[@name="AsyncCallbackAndstateObjectAndCommandBehavior"]/*'/>
+        /// <include file='../../../../../../doc/snippets/Microsoft.Data.SqlClient/SqlCommand.xml' path='docs/members[@name="SqlCommand"]/BeginExecuteReader[@name="AsyncCallbackAndStateObjectAndCommandBehavior"]/*'/>
         #if NETFRAMEWORK
         [HostProtection(ExternalThreading = true)]
         #endif
@@ -60,7 +61,7 @@ namespace Microsoft.Data.SqlClient
         public IAsyncResult BeginExecuteReader(CommandBehavior behavior) =>
             BeginExecuteReader(callback: null, stateObject: null, behavior);
 
-        /// <include file='../../../../../../doc/snippets/Microsoft.Data.SqlClient/SqlCommand.xml' path='docs/members[@name="SqlCommand"]/EndExecuteReader[@name="IAsyncResult2"]/*'/>
+        /// <include file='../../../../../../doc/snippets/Microsoft.Data.SqlClient/SqlCommand.xml' path='docs/members[@name="SqlCommand"]/EndExecuteReader[@name="IAsyncResult"]/*'/>
         public SqlDataReader EndExecuteReader(IAsyncResult asyncResult)
         {
             try
@@ -71,10 +72,14 @@ namespace Microsoft.Data.SqlClient
             {
                 SqlClientEventSource.Log.TryCorrelationTraceEvent(
                     "SqlCommand.EndExecuteReader | API | Correlation | " +
-                    $"Object Id {ObjectID}, " +
-                    $"Activity Id {ActivityCorrelator.Current}, " +
-                    $"Client Connection Id {_activeConnection?.ClientConnectionId}, " +
-                    $"Command Text '{CommandText}'");
+                    "Object Id {0}, " +
+                    "Activity Id {1}, " +
+                    "Client Connection Id {2}, " +
+                    "Command Text '{3}'",
+                    ObjectID,
+                    ActivityCorrelator.Current,
+                    _activeConnection?.ClientConnectionId,
+                    CommandText);
             }
         }
 
@@ -83,10 +88,14 @@ namespace Microsoft.Data.SqlClient
         {
             SqlClientEventSource.Log.TryCorrelationTraceEvent(
                 "SqlCommand.ExecuteReader | API | Correlation | " +
-                $"Object Id {ObjectID}, " +
-                $"Activity Id {ActivityCorrelator.Current}, " +
-                $"Client Connection Id {_activeConnection?.ClientConnectionId}, " +
-                $"Command Text '{CommandText}'");
+                "Object Id {0}, " +
+                "Activity Id {1}, " +
+                "Client Connection Id {2}, " +
+                "Command Text '{3}'",
+                ObjectID,
+                ActivityCorrelator.Current,
+                _activeConnection?.ClientConnectionId,
+                CommandText);
 
             SqlStatistics statistics = null;
             try
@@ -212,10 +221,14 @@ namespace Microsoft.Data.SqlClient
             // @TODO: Yknow, we use this all over the place. It could be factored out.
             SqlClientEventSource.Log.TryCorrelationTraceEvent(
                 "SqlCommand.ExecuteDbDataReader | API | Correlation | " +
-                $"Object Id {ObjectID}, " +
-                $"Activity Id {ActivityCorrelator.Current}, " +
-                $"Client Connection Id {_activeConnection?.ClientConnectionId}, " +
-                $"Command Text '{CommandText}'");
+                "Object Id {0}, " +
+                "Activity Id {1}, " +
+                "Client Connection Id {2}, " +
+                "Command Text '{3}'",
+                ObjectID,
+                ActivityCorrelator.Current,
+                _activeConnection?.ClientConnectionId,
+                CommandText);
 
             return ExecuteReader(behavior);
         }
@@ -247,7 +260,8 @@ namespace Microsoft.Data.SqlClient
             object stateObject,
             int timeout,
             bool isRetry,
-            bool asyncWrite = false)
+            bool asyncWrite = false,
+            CancellationToken cancellationToken = default)
         {
             TaskCompletionSource<object> globalCompletion = new TaskCompletionSource<object>(stateObject);
             TaskCompletionSource<object> localCompletion = new TaskCompletionSource<object>(stateObject);
@@ -288,7 +302,8 @@ namespace Microsoft.Data.SqlClient
                         out usedCache,
                         asyncWrite,
                         isRetry,
-                        nameof(BeginExecuteReader));
+                        nameof(BeginExecuteReader),
+                        cancellationToken);
                 }
                 catch (Exception e) when (ADP.IsCatchableOrSecurityExceptionType(e))
                 {
@@ -304,6 +319,7 @@ namespace Microsoft.Data.SqlClient
 
                 if (writeTask is not null)
                 {
+                    _asyncReadStagePending = true;
                     AsyncHelper.ContinueTaskWithState(
                         writeTask,
                         localCompletion,
@@ -312,7 +328,9 @@ namespace Microsoft.Data.SqlClient
                         {
                             var parameters = (Tuple<SqlCommand, TaskCompletionSource<object>>)state;
                             parameters.Item1.BeginExecuteReaderInternalReadStage(parameters.Item2);
-                        });
+                        },
+                        onFailure: static (state, _) => state.Item1._asyncReadStagePending = false,
+                        onCancellation: static state => state.Item1._asyncReadStagePending = false);
                 }
                 else
                 {
@@ -336,11 +354,12 @@ namespace Microsoft.Data.SqlClient
                         {
                             return command.InternalEndExecuteReader(asyncResult, isInternal, endMethod);
                         },
-                        retryFunc: static (SqlCommand command, CommandBehavior behavior, AsyncCallback callback, object stateObject, int timeout, bool isRetry, bool asyncWrite) =>
+                        retryFunc: (SqlCommand command, CommandBehavior behavior, AsyncCallback callback, object stateObject, int timeout, bool isRetry, bool asyncWrite) =>
                         {
-                            return command.BeginExecuteReaderInternal(behavior, callback, stateObject, timeout, isRetry, asyncWrite);
+                            return command.BeginExecuteReaderInternal(behavior, callback, stateObject, timeout, isRetry, asyncWrite, cancellationToken);
                         },
-                        nameof(EndExecuteReader)))
+                        nameof(EndExecuteReader),
+                        cancellationToken))
                 {
                     globalCompletion = localCompletion;
                 }
@@ -367,10 +386,14 @@ namespace Microsoft.Data.SqlClient
 
             SqlClientEventSource.Log.TryCorrelationTraceEvent(
                 "SqlCommand.BeginExecuteReaderInternalReadStage | INFO | Correlation | " +
-                $"Object Id {ObjectID}, " +
-                $"Activity Id {ActivityCorrelator.Current}, " +
-                $"Client Connection Id {_activeConnection?.ClientConnectionId}, " +
-                $"Command Text '{CommandText}'");
+                "Object Id {0}, " +
+                "Activity Id {1}, " +
+                "Client Connection Id {2}, " +
+                "Command Text '{3}'",
+                ObjectID,
+                ActivityCorrelator.Current,
+                _activeConnection?.ClientConnectionId,
+                CommandText);
 
             // Read SNI does not have catches for async exceptions, handle here.
             try
@@ -378,11 +401,13 @@ namespace Microsoft.Data.SqlClient
                 // Must finish caching information before ReadSni which can activate the callback
                 // before returning
                 CachedAsyncState.SetActiveConnectionAndResult(completion, nameof(EndExecuteReader), _activeConnection);
+                _asyncReadStagePending = false;
                 _stateObj.ReadSni(completion);
             }
             // @TODO: CER Exception Handling was removed here (see GH#3581)
             catch (Exception e) when (ADP.IsCatchableExceptionType(e))
             {
+                _asyncReadStagePending = false;
                 // Similarly, if an exception occurs put the stateObj back into the pool.
                 // and reset async cache information to allow a second async execute
                 CachedAsyncState?.ResetAsyncState();
@@ -610,7 +635,7 @@ namespace Microsoft.Data.SqlClient
             }
         }
 
-        private SqlDataReader CompleteAsyncExecuteReader(bool isInternal, bool forDescribeParameterEncryption)
+        private SqlDataReader CompleteAsyncExecutionSynchronously(bool isInternal, bool forDescribeParameterEncryption)
         {
             SqlDataReader reader = CachedAsyncState.CachedAsyncReader;
             // TODO(GH-3604): Fix this failing assertion.
@@ -649,16 +674,20 @@ namespace Microsoft.Data.SqlClient
             }
         }
 
-        private SqlDataReader EndExecuteReaderAsync(IAsyncResult asyncResult)
+        internal SqlDataReader EndExecuteReaderAsync(IAsyncResult asyncResult)
         {
             Debug.Assert(!_internalEndExecuteInitiated || _stateObj is null);
 
             SqlClientEventSource.Log.TryCorrelationTraceEvent(
                 "SqlCommand.EndExecuteReaderAsync | API | Correlation | " +
-                $"Object Id {ObjectID}, " +
-                $"Activity Id {ActivityCorrelator.Current}, " +
-                $"Client Connection Id {_activeConnection?.ClientConnectionId}, " +
-                $"Command Text '{CommandText}'");
+                "Object Id {0}, " +
+                "Activity Id {1}, " +
+                "Client Connection Id {2}, " +
+                "Command Text '{3}'",
+                ObjectID,
+                ActivityCorrelator.Current,
+                _activeConnection?.ClientConnectionId,
+                CommandText);
 
             Exception asyncException = ((Task)asyncResult).Exception;
             if (asyncException is not null)
@@ -670,6 +699,11 @@ namespace Microsoft.Data.SqlClient
             }
 
             ThrowIfReconnectionHasBeenCanceled();
+
+            if (((Task)asyncResult).IsCanceled && _stateObj is null)
+            {
+                throw new TaskCanceledException((Task)asyncResult);
+            }
 
             // Lock on _stateObj prevents race with close/cancel
             if (!_internalEndExecuteInitiated)
@@ -687,10 +721,14 @@ namespace Microsoft.Data.SqlClient
         {
             SqlClientEventSource.Log.TryTraceEvent(
                 "SqlCommand.EndExecuteReaderInternal | API | " +
-                $"Object Id {ObjectID}, " +
-                $"Client Connection Id {_activeConnection?.ClientConnectionId}, " +
-                $"MARS={_activeConnection?.Parser?.MARSOn}, " +
-                $"AsyncCommandInProgress={_activeConnection?.AsyncCommandInProgress}");
+                "Object Id {0}, " +
+                "Client Connection Id {1}, " +
+                "MARS={2}, " +
+                "AsyncCommandInProgress={3}",
+                ObjectID,
+                _activeConnection?.ClientConnectionId,
+                _activeConnection?.Parser?.MARSOn,
+                _activeConnection?.AsyncCommandInProgress);
 
             SqlStatistics statistics = null;
             bool success = false;
@@ -935,16 +973,24 @@ namespace Microsoft.Data.SqlClient
         {
             SqlClientEventSource.Log.TryCorrelationTraceEvent(
                 "SqlCommand.InternalExecuteReaderAsync | API | Correlation | " +
-                $"Object Id {ObjectID}, " +
-                $"Behavior {(int)commandBehavior}, " +
-                $"Activity Id {ActivityCorrelator.Current}, " +
-                $"Client Connection Id {_activeConnection?.ClientConnectionId}, " +
-                $"Command Text '{CommandText}'");
+                "Object Id {0}, " +
+                "Behavior {1}, " +
+                "Activity Id {2}, " +
+                "Client Connection Id {3}, " +
+                "Command Text '{4}'",
+                ObjectID,
+                (int)commandBehavior,
+                ActivityCorrelator.Current,
+                _activeConnection?.ClientConnectionId,
+                CommandText);
             SqlClientEventSource.Log.TryTraceEvent(
                 "SqlCommand.InternalExecuteReaderAsync | INFO | " +
-                $"Object Id {ObjectID}, " +
-                $"Client Connection Id {_activeConnection?.ClientConnectionId}, " +
-                $"Command Text '{CommandText}'");
+                "Object Id {0}, " +
+                "Client Connection Id {1}, " +
+                "Command Text '{2}'",
+                ObjectID,
+                _activeConnection?.ClientConnectionId,
+                CommandText);
 
             Guid operationId = !_parentOperationStarted ? s_diagnosticListener.WriteCommandBefore(this, _transaction) : Guid.Empty;
 
@@ -979,6 +1025,7 @@ namespace Microsoft.Data.SqlClient
 
                 context ??= new ExecuteReaderAsyncCallContext();
                 context.Set(this, source, registration, commandBehavior, operationId);
+                context.CancellationToken = cancellationToken;
 
                 Task<SqlDataReader>.Factory.FromAsync(
                     beginMethod: static (callback, state) =>
@@ -990,7 +1037,8 @@ namespace Microsoft.Data.SqlClient
                             state,
                             args.Command.CommandTimeout,
                             isRetry: false, // @TODO: Wait, this *is* a retry if the we're on the retry part of the reliability helper!
-                            asyncWrite: true);
+                            asyncWrite: true,
+                            args.CancellationToken);
                     },
                     endMethod: static asyncResult =>
                     {
@@ -1018,8 +1066,15 @@ namespace Microsoft.Data.SqlClient
                     s_diagnosticListener.WriteCommandError(operationId, this, _transaction, e);
                 }
 
+                if (context is not null)
+                {
+                    context.Dispose();
+                }
+                else
+                {
+                    registration.Dispose();
+                }
                 source.SetException(e);
-                context?.Dispose();
             }
 
             return returnedTask;
@@ -1039,10 +1094,14 @@ namespace Microsoft.Data.SqlClient
         {
             SqlClientEventSource.Log.TryTraceEvent(
                 "SqlCommand.InternalEndExecuteReader | INFO | " +
-                $"Object Id {ObjectID}, " +
-                $"Client Connection Id {_activeConnection?.ClientConnectionId}, " +
-                $"MARS={_activeConnection?.Parser?.MARSOn}, " +
-                $"AsyncCommandInProgress={_activeConnection?.AsyncCommandInProgress}");
+                "Object Id {0}, " +
+                "Client Connection Id {1}, " +
+                "MARS={2}, " +
+                "AsyncCommandInProgress={3}",
+                ObjectID,
+                _activeConnection?.ClientConnectionId,
+                _activeConnection?.Parser?.MARSOn,
+                _activeConnection?.AsyncCommandInProgress);
 
             VerifyEndExecuteState((Task)asyncResult, endMethod);
             WaitForAsyncResults(asyncResult, isInternal);
@@ -1056,7 +1115,7 @@ namespace Microsoft.Data.SqlClient
 
             CheckThrowSNIException();
 
-            SqlDataReader reader = CompleteAsyncExecuteReader(isInternal, forDescribeParameterEncryption: false);
+            SqlDataReader reader = CompleteAsyncExecutionSynchronously(isInternal, forDescribeParameterEncryption: false);
             Debug.Assert(_stateObj is null, "non-null state object in InternalEndExecuteReader");
             return reader;
             // @TODO: CER Exception Handling was removed here (see GH#3581)
@@ -1074,7 +1133,8 @@ namespace Microsoft.Data.SqlClient
             out bool usedCache, // @TODO: This can be eliminated if we do not retry via recursion
             bool asyncWrite = false,
             bool isRetry = false,
-            [CallerMemberName] string method = "")
+            [CallerMemberName] string method = "",
+            CancellationToken cancellationToken = default)
         {
             bool isAsync = completion is not null;
 
@@ -1127,7 +1187,8 @@ namespace Microsoft.Data.SqlClient
                     out Task prepareEncryptionTask,
                     asyncWrite: asyncWrite && isAsync,
                     out usedCache,
-                    isRetry);
+                    isRetry,
+                    cancellationToken);
 
                 long firstAttemptStart = ADP.TimerCurrent();
                 try
@@ -1157,6 +1218,14 @@ namespace Microsoft.Data.SqlClient
                     // First invalidate the entry from the cache, so that we refresh our encryption
                     // metadata.
                     SqlQueryMetadataCache.GetInstance().InvalidateCacheEntry(this);
+                    if (isAsync)
+                    {
+                        executeTask = RetryEnclaveCommandAsync(
+                            cmdBehavior, runBehavior, returnStream, completion,
+                            timeout, firstAttemptStart, asyncWrite, method, cancellationToken);
+                        return null;
+                    }
+
                     InvalidateEnclaveSession();
 
                     return RunExecuteReader(
@@ -1201,6 +1270,14 @@ namespace Microsoft.Data.SqlClient
                     // First invalidate the entry from the cache, so that we refresh our encryption
                     // metadata.
                     SqlQueryMetadataCache.GetInstance().InvalidateCacheEntry(this);
+                    if (isAsync)
+                    {
+                        executeTask = RetryEnclaveCommandAsync(
+                            cmdBehavior, runBehavior, returnStream, completion,
+                            timeout, firstAttemptStart, asyncWrite, method, cancellationToken);
+                        return null;
+                    }
+
                     InvalidateEnclaveSession();
 
                     return RunExecuteReader(
@@ -1230,6 +1307,28 @@ namespace Microsoft.Data.SqlClient
                     isRetry);
             }
             // @TODO: CER Exception Handling was removed here (see GH#3581)
+        }
+
+        private async Task RetryEnclaveCommandAsync(
+            CommandBehavior behavior,
+            RunBehavior runBehavior,
+            bool returnStream,
+            TaskCompletionSource<object> completion,
+            int timeout,
+            long firstAttemptStart,
+            bool asyncWrite,
+            string method,
+            CancellationToken cancellationToken)
+        {
+            await InvalidateEnclaveSessionAsync(cancellationToken).ConfigureAwait(false);
+            RunExecuteReader(
+                behavior, runBehavior, returnStream, completion,
+                TdsParserStaticMethods.GetRemainingTimeout(timeout, firstAttemptStart),
+                out Task task, out _, asyncWrite, isRetry: true, method, cancellationToken);
+            if (task is not null)
+            {
+                await task.ConfigureAwait(false);
+            }
         }
 
         // @TODO: This method *needs* to be broken up into separate ones for each type of execution
@@ -1274,7 +1373,8 @@ namespace Microsoft.Data.SqlClient
                         ds,
                         reconnectTask,
                         reconnectionStart,
-                        completion);
+                        completion,
+                        describeParameterEncryptionRequest);
 
                     task = completion.Task;
                     return ds;
@@ -1304,7 +1404,12 @@ namespace Microsoft.Data.SqlClient
 
             if (isAsync)
             {
-                _activeConnection.GetOpenTdsConnection().IncrementAsyncCount();
+                SqlConnectionInternal innerConnection = _activeConnection.GetOpenTdsConnection();
+                innerConnection.IncrementAsyncCount();
+                if (describeParameterEncryptionRequest)
+                {
+                    _describeParameterEncryptionConnection = innerConnection;
+                }
                 decrementAsyncCountOnFailure = true;
             }
 
@@ -1366,11 +1471,15 @@ namespace Microsoft.Data.SqlClient
                     {
                         SqlClientEventSource.Log.TryTraceEvent(
                             "SqlCommand.RunExecuteReaderTds | Info | " +
-                            $"Object Id {ObjectID}, " +
-                            $"Activity Id {ActivityCorrelator.Current}, " +
-                            $"Client Connection Id {_activeConnection?.ClientConnectionId}, " +
-                            $"Command executed as SQLBATCH, " +
-                            $"Command Text '{CommandText}'");
+                            "Object Id {0}, " +
+                            "Activity Id {1}, " +
+                            "Client Connection Id {2}, " +
+                            "Command executed as SQLBATCH, " +
+                            "Command Text '{3}'",
+                            ObjectID,
+                            ActivityCorrelator.Current,
+                            _activeConnection?.ClientConnectionId,
+                            CommandText);
                     }
 
                     string text = GetCommandText(cmdBehavior) + GetOptionsResetString(cmdBehavior);
@@ -1453,11 +1562,15 @@ namespace Microsoft.Data.SqlClient
                     {
                         SqlClientEventSource.Log.TryTraceEvent(
                             "SqlCommand.RunExecuteReaderTds | Info | " +
-                            $"Object Id {ObjectID}, " +
-                            $"Activity Id {ActivityCorrelator.Current}, " +
-                            $"Client Connection Id {_activeConnection?.ClientConnectionId}, " +
-                            $"Command executed as RPC, " +
-                            $"RPC Name '{rpc.rpcName}'");
+                            "Object Id {0}, " +
+                            "Activity Id {1}, " +
+                            "Client Connection Id {2}, " +
+                            "Command executed as RPC, " +
+                            "RPC Name '{3}'",
+                            ObjectID,
+                            ActivityCorrelator.Current,
+                            _activeConnection?.ClientConnectionId,
+                            rpc.rpcName);
                     }
 
                     Debug.Assert(_rpcArrayOf1[0] == rpc);
@@ -1487,11 +1600,15 @@ namespace Microsoft.Data.SqlClient
                     {
                         SqlClientEventSource.Log.TryTraceEvent(
                             "SqlCommand.RunExecuteReaderTds | Info | " +
-                            $"Object Id {ObjectID}, " +
-                            $"Activity Id {ActivityCorrelator.Current}, " +
-                            $"Client Connection Id {_activeConnection?.ClientConnectionId}, " +
-                            $"Command executed as RPC, " +
-                            $"RPC Name '{CommandText}'");
+                            "Object Id {0}, " +
+                            "Activity Id {1}, " +
+                            "Client Connection Id {2}, " +
+                            "Command executed as RPC, " +
+                            "RPC Name '{3}'",
+                            ObjectID,
+                            ActivityCorrelator.Current,
+                            _activeConnection?.ClientConnectionId,
+                            CommandText);
                     }
 
                     // Turn set options ON
@@ -1543,7 +1660,8 @@ namespace Microsoft.Data.SqlClient
                     decrementAsyncCountOnFailure = false;
                     if (writeTask is not null)
                     {
-                        task = RunExecuteReaderTdsSetupContinuation(runBehavior, ds, optionSettings, writeTask);
+                        task = RunExecuteReaderTdsSetupContinuation(
+                            runBehavior, ds, optionSettings, writeTask, describeParameterEncryptionRequest);
                     }
                     else
                     {
@@ -1568,7 +1686,11 @@ namespace Microsoft.Data.SqlClient
 
                 if (decrementAsyncCountOnFailure)
                 {
-                    if (_activeConnection.InnerConnection is SqlConnectionInternal innerConnectionTds)
+                    if (describeParameterEncryptionRequest)
+                    {
+                        ReleaseDescribeParameterEncryptionConnection();
+                    }
+                    else if (_activeConnection.InnerConnection is SqlConnectionInternal innerConnectionTds)
                     {
                         // It may be closed
                         innerConnectionTds.DecrementAsyncCount();
@@ -1594,7 +1716,8 @@ namespace Microsoft.Data.SqlClient
             RunBehavior runBehavior,
             SqlDataReader ds,
             string optionSettings,
-            Task writeTask)
+            Task writeTask,
+            bool describeParameterEncryptionRequest = false)
         {
             // @TODO: Why use the state version if we can't make this a static helper?
             return AsyncHelper.CreateContinuationTaskWithState(
@@ -1607,9 +1730,13 @@ namespace Microsoft.Data.SqlClient
                     sqlConnection.GetOpenTdsConnection();
                     CachedAsyncState.SetAsyncReaderState(ds, runBehavior, optionSettings);
                 },
-                onFailure: static (sqlConnection, _) =>
+                onFailure: (sqlConnection, _) =>
                 {
-                    sqlConnection.GetOpenTdsConnection().DecrementAsyncCount();
+                    // Describe completion owns its reservation across both write and read phases.
+                    if (!describeParameterEncryptionRequest)
+                    {
+                        sqlConnection.GetOpenTdsConnection().DecrementAsyncCount();
+                    }
                 });
         }
 
@@ -1625,7 +1752,8 @@ namespace Microsoft.Data.SqlClient
             SqlDataReader ds,
             Task reconnectTask,
             long reconnectionStart,
-            TaskCompletionSource<object> completion) // @TODO: I think this can be an untyped TCS.
+            TaskCompletionSource<object> completion, // @TODO: I think this can be an untyped TCS.
+            bool describeParameterEncryptionRequest)
         {
             CancellationTokenSource timeoutCts = new CancellationTokenSource();
             AsyncHelper.SetTimeoutException(
@@ -1660,7 +1788,8 @@ namespace Microsoft.Data.SqlClient
                         out Task subTask,
                         asyncWrite,
                         isRetry,
-                        ds);
+                        ds,
+                        describeParameterEncryptionRequest);
 
                     if (subTask is null)
                     {
@@ -1714,12 +1843,14 @@ namespace Microsoft.Data.SqlClient
                 // @TODO: This can totally be a non-generic TCS
                 // @TODO: This is a prime candidate for proper async-await execution
                 TaskCompletionSource<object> completion = new TaskCompletionSource<object>();
+                SqlConnectionInternal retryConnection = _enclaveRetryConnection;
                 AsyncHelper.ContinueTaskWithState(
                     taskToContinue: describeParameterEncryptionTask,
                     taskCompletionSource: completion,
                     state: this,
                     onSuccess: sqlCommand =>
                     {
+                        sqlCommand.ValidateConnectionForEnclaveExecution(retryConnection);
                         sqlCommand.GenerateEnclavePackage();
                         sqlCommand.RunExecuteReaderTds(
                             cmdBehavior,
@@ -1799,6 +1930,8 @@ namespace Microsoft.Data.SqlClient
 
             public Guid OperationId { get; set; }
 
+            public CancellationToken CancellationToken { get; set; }
+
             public TaskCompletionSource<SqlDataReader> TaskCompletionSource => _source;
 
             public void Set(
@@ -1826,6 +1959,7 @@ namespace Microsoft.Data.SqlClient
             {
                 OperationId = Guid.Empty;
                 CommandBehavior = CommandBehavior.Default;
+                CancellationToken = default;
             }
         }
     }

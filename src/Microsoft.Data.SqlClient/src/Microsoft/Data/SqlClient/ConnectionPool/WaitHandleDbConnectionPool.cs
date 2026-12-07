@@ -14,7 +14,7 @@ using System.Threading.Tasks;
 using System.Transactions;
 using Microsoft.Data.Common;
 using Microsoft.Data.ProviderBase;
-using static Microsoft.Data.SqlClient.ConnectionPool.DbConnectionPoolState;
+using Microsoft.Data.SqlClient.Diagnostics;
 using Microsoft.Data.SqlClient.Internal;
 
 namespace Microsoft.Data.SqlClient.ConnectionPool
@@ -50,25 +50,57 @@ namespace Microsoft.Data.SqlClient.ConnectionPool
     {
 
         private static int _objectTypeCount;
+        private readonly PoolPruningGuard _pruningGuard = new();
 
         public int Id => Interlocked.Increment(ref _objectTypeCount);
 
-        public DbConnectionPoolState State { get; set; }
+        // Non-zero once Shutdown's one-time cleanup has started.
+        private int _shutdownInitiated;
 
         // This class is a way to stash our cloned Tx key for later disposal when it's no longer needed.
         // We can't get at the key in the dictionary without enumerating entries, so we stash an extra
         // copy as part of the value.
 
-        private sealed class PendingGetConnection
+        internal sealed class PendingGetConnection
         {
-            public PendingGetConnection(long dueTime, DbConnection owner, TaskCompletionSource<DbConnectionInternal> completion, TimeoutTimer timeout)
+            public PendingGetConnection(long dueTime, DbConnection owner, TaskCompletionSource<DbConnectionInternal> completion, TimeoutTimer timeout, PoolPruningGuard.Lease lease)
             {
                 DueTime = dueTime;
                 Owner = owner;
                 Completion = completion;
                 Timeout = timeout;
+                _lease = lease;
             }
             public long DueTime { get; private set; }
+            // Pruning lease owned by this request. A field (not a property) so releasing it mutates
+            // this storage and repeated releases are no-ops.
+            private PoolPruningGuard.Lease _lease;
+            /// <summary>Releases the pruning lease once the request is processed; idempotent.</summary>
+            public void ReleaseLease() => _lease.Dispose();
+
+            // 0 = unclaimed, 1 = claimed by a worker or abandoned by a failed scheduler.
+            private int _claimed;
+
+            /// <summary>
+            /// Claims the request for a worker. Only the claimant may process it and release its
+            /// lease, so a worker never loses admission while it is creating a connection.
+            /// </summary>
+            public bool TryClaim() => Interlocked.CompareExchange(ref _claimed, 1, 0) == 0;
+
+            /// <summary>
+            /// Releases the lease of a request no worker has claimed. Returns
+            /// <see langword="false"/> when a worker already owns it; that worker keeps the
+            /// lease until it finishes and releases it itself.
+            /// </summary>
+            public bool TryAbandon()
+            {
+                if (!TryClaim())
+                {
+                    return false;
+                }
+                ReleaseLease();
+                return true;
+            }
             public DbConnection Owner { get; private set; }
             public TaskCompletionSource<DbConnectionInternal> Completion { get; private set; }
             public TimeoutTimer Timeout { get; private set; }
@@ -208,11 +240,12 @@ namespace Microsoft.Data.SqlClient.ConnectionPool
             DbConnectionPoolGroup connectionPoolGroup,
             DbConnectionPoolIdentity identity,
             DbConnectionPoolProviderInfo connectionPoolProviderInfo,
-            TimeProvider timeProvider = null)
+            TimeProvider timeProvider = null,
+            ISqlClientMetrics metrics = null)
         {
             Debug.Assert(connectionPoolGroup != null, "null connectionPoolGroup");
 
-            if (identity != null && identity.IsRestricted)
+            if (identity.IsRestricted)
             {
                 throw ADP.InternalError(ADP.InternalErrorCode.AttemptingToPoolOnRestrictedToken);
             }
@@ -241,6 +274,9 @@ namespace Microsoft.Data.SqlClient.ConnectionPool
             }
 
             _connectionFactory = connectionFactory;
+            // metrics is injected only by tests, so a pool's counters can be asserted without
+            // interference from unrelated connection activity elsewhere in the process.
+            Metrics = metrics ?? SqlClientDiagnostics.Metrics;
             _connectionPoolGroup = connectionPoolGroup;
             _connectionPoolGroupOptions = connectionPoolGroup.PoolGroupOptions;
             _connectionPoolProviderInfo = connectionPoolProviderInfo;
@@ -263,10 +299,9 @@ namespace Microsoft.Data.SqlClient.ConnectionPool
             _pooledDbAuthenticationContexts = new ConcurrentDictionary<DbConnectionPoolAuthenticationContextKey, DbConnectionPoolAuthenticationContext>(concurrencyLevel: 4 * Environment.ProcessorCount /* default value in ConcurrentDictionary*/,
                                                                                                                                                         capacity: 2);
 
-            _transactedConnectionPool = new TransactedConnectionPool(this);
+            _transactedConnectionPool = new TransactedConnectionPool(this, Metrics);
 
             _poolCreateRequest = new WaitCallback(PoolCreateRequest); // used by CleanupCallback
-            State = Running;
             SqlClientEventSource.Log.TryPoolerTraceEvent("<prov.DbConnectionPool.DbConnectionPool|RES|CPOOL> {0}, Constructed.", Id);
 
             //_cleanupTimer & QueuePoolCreateRequest is delayed until DbConnectionPoolGroup calls
@@ -286,6 +321,9 @@ namespace Microsoft.Data.SqlClient.ConnectionPool
 
         public SqlConnectionFactory ConnectionFactory => _connectionFactory;
 
+        /// <inheritdoc/>
+        public ISqlClientMetrics Metrics { get; }
+
         public bool ErrorOccurred => _errorState.HasError;
 
         private bool HasTransactionAffinity => PoolGroupOptions.HasTransactionAffinity;
@@ -296,7 +334,7 @@ namespace Microsoft.Data.SqlClient.ConnectionPool
         {
             get
             {
-                if (State is not Running) // Don't allow connection create when not running.
+                if (!IsRunning) // Don't allow connection create when not running.
                 {
                     return false;
                 }
@@ -323,10 +361,12 @@ namespace Microsoft.Data.SqlClient.ConnectionPool
 
         public DbConnectionPoolIdentity Identity => _identity;
 
-        public bool IsRunning
-        {
-            get { return State is Running; }
-        }
+        /// <inheritdoc/>
+        /// <remarks>
+        /// Derived from the pruning guard's single atomic state, so the pool stops running in the
+        /// same step that refuses new admission.
+        /// </remarks>
+        public bool IsRunning => _pruningGuard.IsRunning;
 
         internal int MaxPoolSize => PoolGroupOptions.MaxPoolSize;
 
@@ -345,16 +385,30 @@ namespace Microsoft.Data.SqlClient.ConnectionPool
 
         public bool UseLoadBalancing => PoolGroupOptions.UseLoadBalancing;
 
-        private bool UsingIntegrateSecurity => _identity != null && DbConnectionPoolIdentity.NoIdentity != _identity;
+        private bool UsingIntegrateSecurity => DbConnectionPoolIdentity.NoIdentity != _identity;
 
         public TransactedConnectionPool TransactedConnectionPool => _transactedConnectionPool;
 
-        internal void CleanupCallback(object state)
+        /// <summary>
+        /// Periodic pruning callback invoked by <see cref="_cleanupTimer"/>. Destroys idle
+        /// connections that have aged out of the general pool (those above
+        /// <see cref="MinPoolSize"/> that have been on <c>_stackOld</c> for a full cleanup
+        /// period) and promotes the remaining <c>_stackNew</c> entries onto <c>_stackOld</c>
+        /// so they become eligible for pruning on the next tick. Connections held in the
+        /// <see cref="TransactedConnectionPool"/> are not touched here; the transaction-end
+        /// event is responsible for releasing them.
+        /// </summary>
+        /// <remarks>
+        /// Exposed as <c>internal</c> (rather than <c>private</c>) solely so unit tests can
+        /// invoke a deterministic prune cycle without waiting on the cleanup timer.
+        /// </remarks>
+#nullable enable annotations
+        internal void CleanupCallback(object? state)
         {
-            // If the pool is not Running, skip work. Shutdown disposes the timer, but
+            // If the pool is not running, skip work. Shutdown disposes the timer, but
             // a callback may already be in-flight when Shutdown runs; this guard ensures it does
             // not perform pruning or re-arm pool create requests.
-            if (State is not Running)
+            if (!IsRunning)
             {
                 return;
             }
@@ -402,7 +456,7 @@ namespace Microsoft.Data.SqlClient.ConnectionPool
 
                         // If we obtained one from the old stack, destroy it.
 
-                        SqlClientDiagnostics.Metrics.ExitFreeConnection();
+                        Metrics.ExitFreeConnection();
 
                         // Transaction roots must survive even aging out (TxEnd event will clean them up).
                         bool shouldDestroy = true;
@@ -475,6 +529,7 @@ namespace Microsoft.Data.SqlClient.ConnectionPool
             // Queue up a request to bring us up to MinPoolSize
             QueuePoolCreateRequest();
         }
+#nullable restore annotations
 
         public void Clear()
         {
@@ -502,14 +557,14 @@ namespace Microsoft.Data.SqlClient.ConnectionPool
             {
                 Debug.Assert(obj != null, "null connection is not expected");
 
-                SqlClientDiagnostics.Metrics.ExitFreeConnection();
+                Metrics.ExitFreeConnection();
                 DestroyObject(obj);
             }
             while (_stackOld.TryPop(out obj))
             {
                 Debug.Assert(obj != null, "null connection is not expected");
 
-                SqlClientDiagnostics.Metrics.ExitFreeConnection();
+                Metrics.ExitFreeConnection();
                 DestroyObject(obj);
             }
 
@@ -526,6 +581,8 @@ namespace Microsoft.Data.SqlClient.ConnectionPool
                 _cleanupWait,
                 _cleanupWait);
 
+        // Callers must already hold a pruning guard lease (admission, replacement, or pool-create lease),
+        // so already-admitted work can finish after Shutdown closes the guard.
         private DbConnectionInternal CreateObject(DbConnection owningObject, DbConnectionInternal oldConnection, TimeoutTimer timeout)
         {
             DbConnectionInternal newObj = null;
@@ -541,12 +598,18 @@ namespace Microsoft.Data.SqlClient.ConnectionPool
                 {
                     if ((oldConnection != null) && (oldConnection.Pool == this))
                     {
-                        _objectList.Remove(oldConnection);
+                        // The replacement takes over the old connection's place in the pool. The
+                        // caller disposes the old connection once the replacement is in place, so
+                        // account for its departure here rather than leaving the gauge inflated.
+                        if (_objectList.Remove(oldConnection))
+                        {
+                            Metrics.ExitPooledConnection();
+                        }
                     }
                     _objectList.Add(newObj);
                     _totalObjects = _objectList.Count;
 
-                    SqlClientDiagnostics.Metrics.EnterPooledConnection();
+                    Metrics.EnterPooledConnection();
                 }
 
                 SqlClientEventSource.Log.TryPoolerTraceEvent("<prov.DbConnectionPool.CreateObject|RES|CPOOL> {0}, Connection {1}, Added to pool.", Id, newObj?.ObjectID);
@@ -604,7 +667,7 @@ namespace Microsoft.Data.SqlClient.ConnectionPool
                     // transaction object will ensure that it is owned (not lost),
                     // and it will be certain to put it back into the pool.
 
-                    if (State is ShuttingDown)
+                    if (!IsRunning)
                     {
                         if (obj.IsTransactionRoot)
                         {
@@ -642,7 +705,7 @@ namespace Microsoft.Data.SqlClient.ConnectionPool
                             Transaction transaction = obj.EnlistedTransaction;
                             if (transaction != null)
                             {
-                                // NOTE: we're not locking on _state, so it's possible that its
+                                // NOTE: we're not locking around IsRunning, so it's possible that its
                                 //   value could change between the conditional check and here.
                                 //   Although perhaps not ideal, this is OK because the
                                 //   DelegatedTransactionEnded event will clean up the
@@ -738,12 +801,12 @@ namespace Microsoft.Data.SqlClient.ConnectionPool
                 {
                     SqlClientEventSource.Log.TryPoolerTraceEvent("<prov.DbConnectionPool.DestroyObject|RES|CPOOL> {0}, Connection {1}, Removed from pool.", Id, obj.ObjectID);
 
-                    SqlClientDiagnostics.Metrics.ExitPooledConnection();
+                    Metrics.ExitPooledConnection();
                 }
                 obj.Dispose();
                 SqlClientEventSource.Log.TryPoolerTraceEvent("<prov.DbConnectionPool.DestroyObject|RES|CPOOL> {0}, Connection {1}, Disposed.", Id, obj.ObjectID);
 
-                SqlClientDiagnostics.Metrics.HardDisconnectRequest();
+                Metrics.HardDisconnectRequest();
             }
         }
 
@@ -767,8 +830,15 @@ namespace Microsoft.Data.SqlClient.ConnectionPool
 
                     while (_pendingOpens.TryDequeue(out next))
                     {
+                        if (!next.TryClaim())
+                        {
+                            // Abandoned after a scheduling failure; its lease is already released.
+                            continue;
+                        }
+
                         if (next.Completion.Task.IsCompleted)
                         {
+                            next.ReleaseLease();
                             continue;
                         }
 
@@ -803,22 +873,29 @@ namespace Microsoft.Data.SqlClient.ConnectionPool
                             caughtException = e;
                         }
 
-                        if (caughtException != null)
+                        try
                         {
-                            next.Completion.TrySetException(caughtException);
-                        }
-                        else if (timeout)
-                        {
-                            next.Completion.TrySetException(ADP.ExceptionWithStackTrace(ADP.PooledOpenTimeout()));
-                        }
-                        else
-                        {
-                            Debug.Assert(connection != null, "connection should never be null in success case");
-                            if (!next.Completion.TrySetResult(connection))
+                            if (caughtException != null)
                             {
-                                // if the completion was cancelled, lets try and get this connection back for the next try
-                                ReturnInternalConnection(connection, next.Owner);
+                                next.Completion.TrySetException(caughtException);
                             }
+                            else if (timeout)
+                            {
+                                next.Completion.TrySetException(ADP.ExceptionWithStackTrace(ADP.PooledOpenTimeout()));
+                            }
+                            else
+                            {
+                                Debug.Assert(connection != null, "connection should never be null in success case");
+                                if (!next.Completion.TrySetResult(connection))
+                                {
+                                    // if the completion was cancelled, lets try and get this connection back for the next try
+                                    ReturnInternalConnection(connection, next.Owner);
+                                }
+                            }
+                        }
+                        finally
+                        {
+                            next.ReleaseLease();
                         }
                     }
                 }
@@ -859,6 +936,25 @@ namespace Microsoft.Data.SqlClient.ConnectionPool
 
         public bool TryGetConnection(DbConnection owningObject, TaskCompletionSource<DbConnectionInternal> taskCompletionSource, TimeoutTimer timeout, out DbConnectionInternal connection)
         {
+            PoolPruningGuard.Lease lease = _pruningGuard.TryEnter();
+            if (!lease.IsActive)
+            {
+                connection = null;
+                return true;
+            }
+            try
+            {
+                // TryGetConnectionCore clears 'lease' when it transfers ownership to a pending request.
+                return TryGetConnectionCore(owningObject, taskCompletionSource, timeout, out connection, ref lease);
+            }
+            finally
+            {
+                lease.Dispose();
+            }
+        }
+
+        private bool TryGetConnectionCore(DbConnection owningObject, TaskCompletionSource<DbConnectionInternal> taskCompletionSource, TimeoutTimer timeout, out DbConnectionInternal connection, ref PoolPruningGuard.Lease lease)
+        {
             uint waitForMultipleObjectsTimeout = 0;
             bool allowCreate = false;
 
@@ -868,9 +964,9 @@ namespace Microsoft.Data.SqlClient.ConnectionPool
                 allowCreate = true;
             }            
             
-            if (State is not Running)
+            if (!IsRunning)
             {
-                SqlClientEventSource.Log.TryPoolerTraceEvent("<prov.DbConnectionPool.GetConnection|RES|CPOOL> {0}, DbConnectionInternal State != Running.", Id);
+                SqlClientEventSource.Log.TryPoolerTraceEvent("<prov.DbConnectionPool.GetConnection|RES|CPOOL> {0}, Pool is not running.", Id);
                 connection = null;
                 return true;
             }
@@ -886,16 +982,12 @@ namespace Microsoft.Data.SqlClient.ConnectionPool
                 return true;
             }
 
-            // Shutdown short-circuit for the async path. The inner TryGetConnection returns false
-            // when it observes State is not Running mid-WaitAny. Without this re-check, we would
-            // enqueue a PendingGetConnection and spin up a WaitForPendingOpen background thread
-            // against an already-shut-down pool; the caller would eventually surface a misleading
-            // PooledOpenTimeout instead of a deterministic shutdown signal. Returning (true, null)
-            // matches the sync path and the channel pool's TryGetConnection convention.
-            if (State is not Running)
+            // Before queueing, the factory can still redirect this request to a new pool.
+            // Once queued, the request must finish on this pool, even if it is retired.
+            if (!IsRunning)
             {
                 SqlClientEventSource.Log.TryPoolerTraceEvent(
-                    "<prov.DbConnectionPool.GetConnection|RES|CPOOL> {0}, Pool not Running after inner TryGetConnection; short-circuit async path.", Id);
+                    "<prov.DbConnectionPool.GetConnection|RES|CPOOL> {0}, Pool is not running after inner TryGetConnection; short-circuit async path.", Id);
                 connection = null;
                 return true;
             }
@@ -921,15 +1013,30 @@ namespace Microsoft.Data.SqlClient.ConnectionPool
                     dueTime,
                     owningObject,
                     taskCompletionSource,
-                    timeout);
+                    timeout,
+                    lease);
             _pendingOpens.Enqueue(pendingGetConnection);
+            // Ownership of the lease moves to the queued request; the worker releases it.
+            lease = default;
 
             // it is better to StartNew too many times than not enough
             if (_pendingOpensWaiting == 0)
             {
-                Thread waitOpenThread = new Thread(WaitForPendingOpen);
-                waitOpenThread.IsBackground = true;
-                waitOpenThread.Start();
+                try
+                {
+                    Thread waitOpenThread = new Thread(WaitForPendingOpen);
+                    waitOpenThread.IsBackground = true;
+                    waitOpenThread.Start();
+                }
+                catch (Exception e)
+                {
+                    // Fail the request. Release its lease only if no worker has claimed it; a worker
+                    // that already dequeued it keeps the lease until its create finishes, and its
+                    // TrySetResult then fails so it returns the connection to the pool.
+                    pendingGetConnection.TryAbandon();
+                    taskCompletionSource.TrySetException(e);
+                    throw;
+                }
             }
 
             connection = null;
@@ -965,34 +1072,6 @@ namespace Microsoft.Data.SqlClient.ConnectionPool
                     try
                     {
                         waitResult = WaitHandle.WaitAny(_waitHandles.GetHandles(allowCreate), unchecked((int)waitForMultipleObjectsTimeout));
-
-                        // After waking, observe shutdown state and bail out so waiters
-                        // do not spin against a drained pool. If WaitAny consumed a
-                        // PoolSemaphore slot, release it back so the accounting stays
-                        // balanced; otherwise the slot would leak and other waiters
-                        // (or callers that arrive after Shutdown completes its own
-                        // Release loop) would starve. CreationSemaphore does NOT need
-                        // compensation here because the outer finally below already
-                        // releases it whenever waitResult == CREATION_HANDLE, and
-                        // that finally runs even on this early return.
-                        if (State is not Running)
-                        {
-                            SqlClientEventSource.Log.TryPoolerTraceEvent("<prov.DbConnectionPool.GetConnection|RES|CPOOL> {0}, Pool is shutting down; abandoning wait.", Id);
-                            if (waitResult == SEMAPHORE_HANDLE || waitResult == WAIT_ABANDONED + SEMAPHORE_HANDLE)
-                            {
-                                try
-                                {
-                                    _waitHandles.PoolSemaphore.Release(1);
-                                }
-                                catch (SemaphoreFullException)
-                                {
-                                    // Pool semaphore was already saturated by Shutdown's bulk release; safe to ignore.
-                                }
-                            }
-                            Interlocked.Decrement(ref _waitCount);
-                            connection = null;
-                            return false;
-                        }
 
                         // From the WaitAny docs: "If more than one object became signaled during
                         // the call, this is the array index of the signaled object with the
@@ -1138,17 +1217,20 @@ namespace Microsoft.Data.SqlClient.ConnectionPool
 
             if (obj != null)
             {
-                PrepareConnection(owningObject, obj, transaction);
+                // Counted before activation: if PrepareConnection fails it returns the connection
+                // to the pool, which emits the matching soft disconnect. Counting after would leave
+                // that disconnect unpaired and drive the active-soft-connects gauge negative.
+                // Counted inside this branch so that no connection vended means no soft connect.
+                Metrics.SoftConnectRequest();
+                PrepareConnection(owningObject, obj, transaction, timeout);
             }
 
             connection = obj;
 
-            SqlClientDiagnostics.Metrics.SoftConnectRequest();
-
             return true;
         }
 
-        private void PrepareConnection(DbConnection owningObject, DbConnectionInternal obj, Transaction transaction)
+        private void PrepareConnection(DbConnection owningObject, DbConnectionInternal obj, Transaction transaction, TimeoutTimer timeout)
         {
             lock (obj)
             {   // Protect against Clear and ReclaimEmancipatedObjects, which call IsEmancipated, which is affected by PrePush and PostPop
@@ -1156,7 +1238,7 @@ namespace Microsoft.Data.SqlClient.ConnectionPool
             }
             try
             {
-                obj.ActivateConnection(transaction);
+                obj.ActivateConnection(transaction, timeout);
             }
             catch
             {
@@ -1173,18 +1255,54 @@ namespace Microsoft.Data.SqlClient.ConnectionPool
         /// <param name="owningObject">Outer connection that currently owns <paramref name="oldConnection"/></param>
         /// <param name="oldConnection">Inner connection that will be replaced</param>
         /// <param name="timeout">Overall timeout budget for this connection request.</param>
-        /// <returns>A new inner connection that is attached to the <paramref name="owningObject"/></returns>
+        /// <returns>A new inner connection that is attached to the <paramref name="owningObject"/>, or null if the pool was retired before admission.</returns>
         public DbConnectionInternal ReplaceConnection(DbConnection owningObject, DbConnectionInternal oldConnection, TimeoutTimer timeout)
+        {
+            using PoolPruningGuard.Lease lease = _pruningGuard.TryEnter();
+            if (!lease.IsActive)
+            {
+                return null;
+            }
+            return ReplaceConnectionCore(owningObject, oldConnection, timeout);
+        }
+
+        private DbConnectionInternal ReplaceConnectionCore(DbConnection owningObject, DbConnectionInternal oldConnection, TimeoutTimer timeout)
         {
             SqlClientEventSource.Log.TryPoolerTraceEvent("<prov.DbConnectionPool.ReplaceConnection|RES|CPOOL> {0}, replacing connection.", Id);
             DbConnectionInternal newConnection = UserCreateRequest(owningObject, timeout, oldConnection);
 
             if (newConnection != null)
             {
-                SqlClientDiagnostics.Metrics.SoftConnectRequest();
-                PrepareConnection(owningObject, newConnection, oldConnection.EnlistedTransaction);
+                Metrics.SoftConnectRequest();
+                PrepareConnection(owningObject, newConnection, oldConnection.EnlistedTransaction, timeout);
+
+                if (oldConnection.Pool is { } ownerPool && !ReferenceEquals(ownerPool, this))
+                {
+                    // The factory redirected this replacement because the old connection's pool
+                    // was retired. CreateObject only removes connections this pool owns, so doom
+                    // the old connection and return it to its owner, which removes it from that
+                    // pool's inventory exactly once.
+                    oldConnection.DoomThisConnection();
+                    ownerPool.ReturnInternalConnection(oldConnection, owningObject);
+                    SqlClientEventSource.Log.TryPoolerTraceEvent(
+                        "<prov.DbConnectionPool.ReplaceConnection|RES|CPOOL> {0}, "
+                            + "Replaced old {1} from pool {2} with new {3}.",
+                        Id,
+                        oldConnection.ObjectID,
+                        ownerPool.Id,
+                        newConnection.ObjectID);
+                    return newConnection;
+                }
+
                 oldConnection.DeactivateConnection();
                 oldConnection.Dispose();
+
+                // The old connection was vended to the caller and is now destroyed rather than
+                // returned to the pool, so balance both the soft gauge (it was counted as a
+                // checkout) and the hard gauge (its physical connection is going away). The pooled
+                // gauge is settled in CreateObject, which removed it from the pool's object list.
+                Metrics.SoftDisconnectRequest();
+                Metrics.HardDisconnectRequest();
             }
 
             return newConnection;
@@ -1219,7 +1337,7 @@ namespace Microsoft.Data.SqlClient.ConnectionPool
             {
                 SqlClientEventSource.Log.TryPoolerTraceEvent("<prov.DbConnectionPool.GetFromGeneralPool|RES|CPOOL> {0}, Connection {1}, Popped from general pool.", Id, obj.ObjectID);
 
-                SqlClientDiagnostics.Metrics.ExitFreeConnection();
+                Metrics.ExitFreeConnection();
             }
             return obj;
         }
@@ -1237,7 +1355,7 @@ namespace Microsoft.Data.SqlClient.ConnectionPool
                 {
                     SqlClientEventSource.Log.TryPoolerTraceEvent("<prov.DbConnectionPool.GetFromTransactedPool|RES|CPOOL> {0}, Connection {1}, Popped from transacted pool.", Id, obj.ObjectID);
 
-                    SqlClientDiagnostics.Metrics.ExitFreeConnection();
+                    Metrics.ExitFreeConnection();
 
                     if (obj.IsTransactionRoot)
                     {
@@ -1272,7 +1390,7 @@ namespace Microsoft.Data.SqlClient.ConnectionPool
             long scopeID = SqlClientEventSource.Log.TryPoolerScopeEnterEvent("<prov.DbConnectionPool.PoolCreateRequest|RES|INFO|CPOOL> {0}", Id);
             try
             {
-                if (State is Running)
+                if (IsRunning)
                 {
                     // in case WaitForPendingOpen ever failed with no subsequent OpenAsync calls,
                     // start it back up again
@@ -1366,6 +1484,11 @@ namespace Microsoft.Data.SqlClient.ConnectionPool
             }
             finally
             {
+                // Release the lease handed over by QueuePoolCreateRequest.
+                if (state is PoolPruningGuard.Lease lease)
+                {
+                    lease.Dispose();
+                }
                 SqlClientEventSource.Log.TryPoolerScopeLeaveEvent(scopeID);
             }
         }
@@ -1389,7 +1512,7 @@ namespace Microsoft.Data.SqlClient.ConnectionPool
             _stackNew.Push(obj);
             _waitHandles.PoolSemaphore.Release(1);
 
-            SqlClientDiagnostics.Metrics.EnterFreeConnection();
+            Metrics.EnterFreeConnection();
 
         }
 
@@ -1414,7 +1537,7 @@ namespace Microsoft.Data.SqlClient.ConnectionPool
         {
             Debug.Assert(obj != null, "null obj?");
 
-            SqlClientDiagnostics.Metrics.SoftDisconnectRequest();
+            Metrics.SoftDisconnectRequest();
 
             // Once a connection is closing (which is the state that we're in at
             // this point in time) you cannot delegate a transaction to or enlist
@@ -1451,7 +1574,7 @@ namespace Microsoft.Data.SqlClient.ConnectionPool
             // done and all transactions are ended.
             SqlClientEventSource.Log.TryPoolerTraceEvent("<prov.DbConnectionPool.PutObjectFromTransactedPool|RES|CPOOL> {0}, Connection {1}, Transaction has ended.", Id, obj.ObjectID);
 
-            if (State is Running && obj.CanBePooled)
+            if (IsRunning && obj.CanBePooled)
             {
                 obj.ResetConnection();
                 PutNewObject(obj);
@@ -1465,10 +1588,32 @@ namespace Microsoft.Data.SqlClient.ConnectionPool
 
         private void QueuePoolCreateRequest()
         {
-            if (State is Running)
+            // The lease is handed to PoolCreateRequest so a queued replenishment keeps
+            // the pool from being pruned before the worker runs.
+            if (!IsRunning)
             {
-                // Make sure we're at quota by posting a callback to the threadpool.
-                ThreadPool.QueueUserWorkItem(_poolCreateRequest);
+                return;
+            }
+
+            PoolPruningGuard.Lease lease = _pruningGuard.TryEnter();
+            if (!lease.IsActive)
+            {
+                return;
+            }
+
+            bool queued = false;
+            try
+            {
+                // Make sure we're at quota by posting a callback to the threadpool. Boxing the
+                // lease allocates, but only on this replenishment path, not on checkout.
+                queued = ThreadPool.QueueUserWorkItem(_poolCreateRequest, lease);
+            }
+            finally
+            {
+                if (!queued)
+                {
+                    lease.Dispose();
+                }
             }
         }
 
@@ -1531,7 +1676,11 @@ namespace Microsoft.Data.SqlClient.ConnectionPool
                 DbConnectionInternal obj = reclaimedObjects[i];
                 SqlClientEventSource.Log.TryPoolerTraceEvent("<prov.DbConnectionPool.ReclaimEmancipatedObjects|RES|CPOOL> {0}, Connection {1}, Reclaiming.", Id, obj.ObjectID);
 
-                SqlClientDiagnostics.Metrics.ReclaimedConnectionRequest();
+                Metrics.ReclaimedConnectionRequest();
+
+                // PrePush already claimed this checkout under the connection lock. Balance it
+                // here; ReturnInternalConnection would attempt to claim it a second time.
+                Metrics.SoftDisconnectRequest();
 
                 emancipatedObjectFound = true;
 
@@ -1549,7 +1698,7 @@ namespace Microsoft.Data.SqlClient.ConnectionPool
             // Shutdown() would create a fresh _cleanupTimer and queue a PoolCreateRequest
             // against a pool that will never accept connections back, leaking the timer
             // and scheduling background work that immediately short-circuits.
-            if (State is not Running)
+            if (!IsRunning)
             {
                 return;
             }
@@ -1562,48 +1711,31 @@ namespace Microsoft.Data.SqlClient.ConnectionPool
             }
         }
 
+        public bool TryPrune() => _pruningGuard.TryPrune(this);
+
         public void Shutdown()
         {
             SqlClientEventSource.Log.TryPoolerTraceEvent("<prov.DbConnectionPool.Shutdown|RES|INFO|CPOOL> {0}", Id);
 
-            // Idempotent: subsequent calls observe ShuttingDown and bail.
-            if (State == ShuttingDown)
+            // Stop admission. A prune may already have closed the guard; the cleanup below
+            // must still run exactly once.
+            _pruningGuard.TryClose();
+            if (Interlocked.Exchange(ref _shutdownInitiated, 1) != 0)
             {
                 return;
             }
-            State = ShuttingDown;
 
-            // Dispose all background timers so they no longer schedule new work.
-            // Note that any timer callback already in flight may still observe State == ShuttingDown
-            // and short-circuit (see CleanupCallback / ErrorCallback).
+            // Stop maintenance, but let admitted requests finish. Their connections are
+            // destroyed by DeactivateObject when returned to this retired pool.
             Timer cleanup = Interlocked.Exchange(ref _cleanupTimer, null);
             cleanup?.Dispose();
 
-            _errorState.Dispose();
+            // Keep the cached error and its expiry timer available to admitted waiters.
+            // Disposing the error state here leaves ErrorEvent signaled without an error.
 
-            // Wake any threads parked in WaitHandle.WaitAny by releasing as many semaphore
-            // slots as there are recorded waiters. Using _waitCount (rather than MaxPoolSize)
-            // avoids ArgumentOutOfRangeException when MaxPoolSize == 0 (unlimited) and ensures
-            // we wake every parked waiter even when _waitCount exceeds MaxPoolSize. Waiters
-            // observe State is not Running after wake-up and bail.
-            int waitersToWake = Volatile.Read(ref _waitCount);
-            if (waitersToWake > 0)
-            {
-                try
-                {
-                    _waitHandles.PoolSemaphore.Release(waitersToWake);
-                }
-                catch (SemaphoreFullException)
-                {
-                    // Semaphore already saturated; nothing to do.
-                }
-            }
-
-            // Reuse Clear() to doom every connection (including active checked-out ones), drain
-            // both idle stacks, and reclaim emancipated objects. Active connections destroy
-            // themselves on return either via the doom flag or via DeactivateObject's
-            // State == ShuttingDown branch.
-            Clear();
+            // Leave Clear() to the factory's explicit-clear or deferred-pruning path.
+            // Shutdown can run under the pool-group lock, where reclamation and connection
+            // disposal must not be added before the pool is queued for release.
         }
 
         // TransactionEnded merely provides the plumbing for DbConnectionInternal to access the transacted pool

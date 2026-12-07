@@ -8,6 +8,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Security.Cryptography;
 using System.Text;
+using System.Threading;
 
 namespace Microsoft.Data.SqlClient
 {
@@ -56,7 +57,9 @@ namespace Microsoft.Data.SqlClient
 
             foreach (SqlTceCipherInfoEntry cipherInfo in keysTobeSentToEnclave.Values)
             {
-                SqlSecurityUtility.DecryptSymmetricKey(cipherInfo, out SqlClientSymmetricKey sqlClientSymmetricKey, out SqlEncryptionKeyInfo encryptionkeyInfoChosen, connection, command);
+                (SymmetricKey sqlClientSymmetricKey, _) = SqlSecurityUtility.DecryptSymmetricKey(
+                    cipherInfo, connection, command, isAsync: false, CancellationToken.None)
+                    .GetAwaiter().GetResult();
 
                 if (sqlClientSymmetricKey == null)
                 {
@@ -151,10 +154,10 @@ namespace Microsoft.Data.SqlClient
 
             try
             {
-                SqlClientSymmetricKey symmetricKey = new SqlClientSymmetricKey(sessionKey);
+                SymmetricKey symmetricKey = new SymmetricKey(sessionKey);
                 SqlClientEncryptionAlgorithm sqlClientEncryptionAlgorithm = AeadAes256CbcHmac256Factory.Instance.Create(
                     symmetricKey,
-                    SqlClientEncryptionType.Randomized,
+                    EncryptionType.Randomized,
                     SqlAeadAes256CbcHmac256Algorithm.AlgorithmName
                 );
                 return sqlClientEncryptionAlgorithm.EncryptData(bytePackage);

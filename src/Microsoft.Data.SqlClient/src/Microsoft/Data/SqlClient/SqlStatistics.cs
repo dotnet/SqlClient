@@ -39,7 +39,6 @@ namespace Microsoft.Data.SqlClient
         internal long _closeTimestamp;
         internal long _openTimestamp;
         internal long? _startExecutionTimestamp;
-        internal long _startFetchTimestamp;
         internal long _startNetworkServerTimestamp;
 
         // internal values that are exposed through properties
@@ -81,7 +80,6 @@ namespace Microsoft.Data.SqlClient
         internal void ContinueOnNewConnection()
         {
             _startExecutionTimestamp = null;
-            _startFetchTimestamp = 0;
             _waitForDoneAfterRow = false;
             _waitForReply = false;
         }
@@ -137,9 +135,11 @@ namespace Microsoft.Data.SqlClient
 
         internal void ReleaseAndUpdateExecutionTimer()
         {
-            if (_startExecutionTimestamp.HasValue)
+            // Use one snapshot so a concurrent release cannot invalidate the checked value.
+            long? start = _startExecutionTimestamp;
+            if (start.HasValue)
             {
-                uint elapsed = ADP.CalculateTickCountElapsed(_startExecutionTimestamp.Value, ADP.FastTimerCurrent());
+                uint elapsed = ADP.CalculateTickCountElapsed(start.Value, ADP.FastTimerCurrent());
                 _executionTime += elapsed;
                 _startExecutionTimestamp = null;
             }

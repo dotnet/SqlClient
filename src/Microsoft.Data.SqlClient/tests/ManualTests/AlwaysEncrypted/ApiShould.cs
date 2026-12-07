@@ -1999,7 +1999,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests.AlwaysEncrypted
             }
         }
 
-        [Trait("Category", "flaky")] // System.AggregateException : One or more errors occurred. (Assert.ThrowsAny() Failure: No exception was thrown
+        [Trait("category", "flaky")] // System.AggregateException : One or more errors occurred. (Assert.ThrowsAny() Failure: No exception was thrown
                                      // Expected: typeof(System.Exception))
         [ConditionalTheory(typeof(DataTestUtility), nameof(DataTestUtility.IsTargetReadyForAeWithKeyStore))]
         [ClassData(typeof(AEConnectionStringProviderWithExecutionMethod))]
@@ -2232,7 +2232,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests.AlwaysEncrypted
         // fixed CancelAfter window races a real, network-latency-dependent Always Encrypted
         // query and the exact-message assertion flakes. Quarantine it only for non-DEBUG
         // builds; under DEBUG the failpoint keeps it deterministic and gating.
-        [Trait("Category", "flaky")]
+        [Trait("category", "flaky")]
 #endif
         [ConditionalTheory(typeof(DataTestUtility), nameof(DataTestUtility.IsTargetReadyForAeWithKeyStore))]
         [ClassData(typeof(AEConnectionStringProviderWithCancellationTime))]
@@ -2292,7 +2292,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests.AlwaysEncrypted
             builder.AttestationProtocol = SqlConnectionAttestationProtocol.None;
             builder.EnclaveAttestationUrl = string.Empty;
 
-            using (SqlConnection connection = new(builder.ConnectionString))
+            using (SqlConnection connection = DataTestUtility.CreateConnection(builder.ConnectionString))
             {
                 InvalidOperationException ex = Assert.Throws<InvalidOperationException>(() => connection.Open());
                 string expectedErrorMessage = string.Format(
@@ -2496,6 +2496,269 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests.AlwaysEncrypted
             cmd.Parameters.Clear();
             cmd.CommandText = string.Format(alterCekQueryFormatString, _tableName, table.columnEncryptionKey1.Name);
             cmd.ExecuteNonQuery();
+        }
+
+        /// <summary>
+        /// Enclave queries reuse a same-policy session across connections and establish a new
+        /// session after invalidation, for both synchronous and asynchronous execution.
+        /// Run with each configured HGS, AAS, and None enclave connection.
+        /// </summary>
+        [ConditionalTheory(typeof(DataTestUtility), nameof(DataTestUtility.IsTargetReadyForAeWithKeyStore), nameof(DataTestUtility.EnclaveEnabled))]
+        [ClassData(typeof(AEConnectionStringProviderWithBooleanVariable))]
+        public async Task TestEnclaveSessionReuseAcrossConnections(string connectionString, bool isAsync)
+        {
+            CleanUpTable(connectionString, _tableName);
+            const int customerId = 50;
+            InsertRows(_tableName, 1, GetValues(dataHint: customerId), connectionString);
+
+            object originalSession = null;
+            for (int attempt = 0; attempt < 3; attempt++)
+            {
+                using SqlConnection connection = new(connectionString);
+                if (isAsync)
+                {
+                    await connection.OpenAsync();
+                }
+                else
+                {
+                    connection.Open();
+                }
+
+                using SqlCommand command = new(
+                    $"SELECT CustomerId FROM [{_tableName}] WHERE CustomerId > @CustomerId",
+                    connection, null, SqlCommandColumnEncryptionSetting.Enabled);
+                command.Parameters.Add("@CustomerId", SqlDbType.Int).Value = 0;
+                using SqlDataReader reader = isAsync
+                    ? await command.ExecuteReaderAsync()
+                    : command.ExecuteReader();
+                object session = CommandHelper.GetEnclaveSession(command);
+
+                Assert.True(isAsync ? await reader.ReadAsync() : reader.Read());
+                Assert.Equal(customerId, reader.GetInt32(0));
+                Assert.False(isAsync ? await reader.ReadAsync() : reader.Read());
+
+                if (attempt == 0)
+                {
+                    originalSession = session;
+                }
+                else if (attempt == 1)
+                {
+                    Assert.Same(originalSession, session);
+                    CommandHelper.InvalidateEnclaveSession(command);
+                }
+                else
+                {
+                    Assert.NotSame(originalSession, session);
+                }
+            }
+        }
+
+        /// <summary>
+        /// An enclave session established under one attestation protocol must not be reused by a
+        /// connection that requests a different attestation protocol, even when the server, database
+        /// and attestation URL are identical. The HGS connection must perform its own attestation.
+        /// </summary>
+        [ConditionalTheory(typeof(ApiShould), nameof(IsHgsVbsEnclaveSetup))]
+        [InlineData(false, false)]
+        [InlineData(false, true)]
+        [InlineData(true, false)]
+        [InlineData(true, true)]
+        public async Task TestEnclaveSessionIsNotSharedAcrossAttestationProtocols(bool noneFirst, bool isAsync)
+        {
+            string hgsConnectionString = DataTestUtility.TCPConnectionStringHGSVBS;
+
+            // Derive the None connection from the HGS one so the attestation protocol is the only
+            // difference; server, database and attestation URL stay identical.
+            SqlConnectionStringBuilder noneBuilder = new(hgsConnectionString)
+            {
+                AttestationProtocol = SqlConnectionAttestationProtocol.None
+            };
+            string noneConnectionString = noneBuilder.ConnectionString;
+
+            const int customerId = 51;
+            CleanUpTable(hgsConnectionString, _tableName);
+            InsertRows(_tableName, 1, GetValues(dataHint: customerId), hgsConnectionString);
+
+            // Start from an empty cache for both protocols.
+            await ExecuteEnclaveQueryAsync(noneConnectionString, customerId, isAsync, invalidateSession: true);
+            await ExecuteEnclaveQueryAsync(hgsConnectionString, customerId, isAsync, invalidateSession: true);
+            await ExecuteEnclaveQueryAsync(noneConnectionString, customerId, isAsync, invalidateSession: true);
+
+            string firstConnectionString = noneFirst ? noneConnectionString : hgsConnectionString;
+            string secondConnectionString = noneFirst ? hgsConnectionString : noneConnectionString;
+
+            object firstSession = await ExecuteEnclaveQueryAsync(firstConnectionString, customerId, isAsync);
+            object secondSession = await ExecuteEnclaveQueryAsync(secondConnectionString, customerId, isAsync);
+
+            Assert.NotSame(firstSession, secondSession);
+
+            // Each protocol continues to reuse its own session.
+            Assert.Same(firstSession, await ExecuteEnclaveQueryAsync(firstConnectionString, customerId, isAsync));
+            Assert.Same(secondSession, await ExecuteEnclaveQueryAsync(secondConnectionString, customerId, isAsync));
+        }
+
+        /// <summary>
+        /// All execution APIs establish an enclave session after invalidation and reuse it on the next call.
+        /// XML projects plaintext while the randomized encrypted predicate requires enclave evaluation.
+        /// </summary>
+        [ConditionalTheory(typeof(DataTestUtility), nameof(DataTestUtility.IsTargetReadyForAeWithKeyStore), nameof(DataTestUtility.EnclaveEnabled))]
+        [ClassData(typeof(AEConnectionStringProviderWithBooleanVariable))]
+        public async Task TestEnclaveExecutionApis(string connectionString, bool isAsync)
+        {
+            const int customerId = 52;
+            CleanUpTable(connectionString, _tableName);
+            InsertRows(_tableName, 1, GetValues(dataHint: customerId), connectionString);
+
+            for (int api = 0; api < 4; api++)
+            {
+                await ExecuteEnclaveQueryAsync(connectionString, customerId, isAsync, invalidateSession: true);
+                using SqlConnection connection = new(connectionString);
+                if (isAsync)
+                {
+                    await connection.OpenAsync();
+                }
+                else
+                {
+                    connection.Open();
+                }
+
+                string predicate = $"FROM [{_tableName}] WHERE CustomerId > @CustomerId";
+                string query = api switch
+                {
+                    1 => $"UPDATE [{_tableName}] SET FirstName = FirstName WHERE CustomerId > @CustomerId",
+                    3 => $"SELECT 1 AS [value] {predicate} FOR XML PATH('row')",
+                    _ => $"SELECT CustomerId {predicate}"
+                };
+                using SqlCommand command = new(query, connection, null, SqlCommandColumnEncryptionSetting.Enabled);
+                command.CommandTimeout = 90;
+                command.Parameters.Add("@CustomerId", SqlDbType.Int).Value = 0;
+                using CancellationTokenSource cancellation = new(TimeSpan.FromSeconds(90));
+                object session = null;
+                for (int attempt = 0; attempt < 2; attempt++)
+                {
+                    switch (api)
+                    {
+                        case 0:
+                            using (SqlDataReader reader = isAsync
+                                ? await command.ExecuteReaderAsync(cancellation.Token)
+                                : command.ExecuteReader())
+                            {
+                                Assert.True(isAsync ? await reader.ReadAsync(cancellation.Token) : reader.Read());
+                                Assert.Equal(customerId, reader.GetInt32(0));
+                                Assert.False(isAsync ? await reader.ReadAsync(cancellation.Token) : reader.Read());
+                            }
+                            break;
+                        case 1:
+                            Assert.Equal(1, isAsync
+                                ? await command.ExecuteNonQueryAsync(cancellation.Token)
+                                : command.ExecuteNonQuery());
+                            break;
+                        case 2:
+                            Assert.Equal(customerId, isAsync
+                                ? await command.ExecuteScalarAsync(cancellation.Token)
+                                : command.ExecuteScalar());
+                            break;
+                        default:
+                            using (System.Xml.XmlReader reader = isAsync
+                                ? await command.ExecuteXmlReaderAsync(cancellation.Token)
+                                : command.ExecuteXmlReader())
+                            {
+                                Assert.True(reader.Read());
+                                Assert.Equal("<row><value>1</value></row>", reader.ReadOuterXml());
+                            }
+                            break;
+                    }
+
+                    object currentSession = CommandHelper.GetEnclaveSession(command);
+                    Assert.NotNull(currentSession);
+                    if (attempt == 0)
+                    {
+                        session = currentSession;
+                    }
+                    else
+                    {
+                        Assert.Same(session, currentSession);
+                        CommandHelper.InvalidateEnclaveSession(command);
+                    }
+                }
+            }
+        }
+
+        /// <summary>A warm parameterless batch keeps a non-MARS connection busy until its reader is closed.</summary>
+        [ConditionalTheory(typeof(DataTestUtility), nameof(DataTestUtility.IsTargetReadyForAeWithKeyStore), nameof(DataTestUtility.EnclaveEnabled))]
+        [ClassData(typeof(AEConnectionStringProvider))]
+        public async Task TestParameterlessEnclaveBatchKeepsConnectionBusy(string connectionString)
+        {
+            connectionString = new SqlConnectionStringBuilder(connectionString)
+            {
+                MultipleActiveResultSets = false
+            }.ConnectionString;
+            const int customerId = 53;
+            CleanUpTable(connectionString, _tableName);
+            InsertRows(_tableName, 1, GetValues(dataHint: customerId), connectionString);
+            Assert.NotNull(await ExecuteEnclaveQueryAsync(connectionString, customerId, isAsync: true));
+            using SqlConnection connection = new(connectionString);
+            await connection.OpenAsync();
+            using SqlBatch batch = new() { Connection = connection };
+            batch.BatchCommands.Add(new SqlBatchCommand("SELECT 1",
+                columnEncryptionSetting: SqlCommandColumnEncryptionSetting.Enabled));
+            batch.BatchCommands.Add(new SqlBatchCommand("SELECT 2",
+                columnEncryptionSetting: SqlCommandColumnEncryptionSetting.Enabled));
+            using CancellationTokenSource cancellation = new(TimeSpan.FromSeconds(90));
+            Task<SqlDataReader> pendingReader = batch.ExecuteReaderAsync(cancellation.Token);
+            using SqlCommand other = new("SELECT 3", connection, null, SqlCommandColumnEncryptionSetting.Disabled);
+            Exception overlapFailure = Record.Exception(() =>
+            {
+                using SqlDataReader competingReader = other.ExecuteReader();
+            });
+            using (SqlDataReader reader = await pendingReader)
+            {
+                Assert.IsType<InvalidOperationException>(overlapFailure);
+                Assert.True(await reader.ReadAsync(cancellation.Token));
+                Assert.Equal(1, reader.GetInt32(0));
+                Assert.False(await reader.ReadAsync(cancellation.Token));
+                Assert.True(await reader.NextResultAsync(cancellation.Token));
+                Assert.True(await reader.ReadAsync(cancellation.Token));
+                Assert.Equal(2, reader.GetInt32(0));
+                Assert.False(await reader.ReadAsync(cancellation.Token));
+                Assert.False(await reader.NextResultAsync(cancellation.Token));
+            }
+            Assert.Equal(3, await other.ExecuteScalarAsync(cancellation.Token));
+        }
+
+        public static bool IsHgsVbsEnclaveSetup() =>
+            DataTestUtility.IsTargetReadyForAeWithKeyStore() &&
+            DataTestUtility.EnclaveEnabled &&
+            !string.IsNullOrEmpty(DataTestUtility.TCPConnectionStringHGSVBS);
+
+        private async Task<object> ExecuteEnclaveQueryAsync(string connectionString, int expectedCustomerId, bool isAsync, bool invalidateSession = false)
+        {
+            using SqlConnection connection = new(connectionString);
+            if (isAsync)
+            {
+                await connection.OpenAsync();
+            }
+            else
+            {
+                connection.Open();
+            }
+
+            using SqlCommand command = new(
+                $"SELECT CustomerId FROM [{_tableName}] WHERE CustomerId > @CustomerId",
+                connection, null, SqlCommandColumnEncryptionSetting.Enabled);
+            command.Parameters.Add("@CustomerId", SqlDbType.Int).Value = 0;
+            using SqlDataReader reader = isAsync ? await command.ExecuteReaderAsync() : command.ExecuteReader();
+            object session = CommandHelper.GetEnclaveSession(command);
+
+            Assert.True(isAsync ? await reader.ReadAsync() : reader.Read());
+            Assert.Equal(expectedCustomerId, reader.GetInt32(0));
+            Assert.False(isAsync ? await reader.ReadAsync() : reader.Read());
+
+            if (invalidateSession)
+            {
+                CommandHelper.InvalidateEnclaveSession(command);
+            }
+            return session;
         }
 
         [ConditionalTheory(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringSetupForAE), nameof(DataTestUtility.EnclaveEnabled))]

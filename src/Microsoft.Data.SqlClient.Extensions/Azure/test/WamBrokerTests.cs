@@ -8,7 +8,7 @@ using Microsoft.Identity.Client;
 
 namespace Microsoft.Data.SqlClient.Extensions.Azure.Test;
 
-[Collection("SqlAuthenticationProvider")]
+[Collection(SqlAuthenticationProviderCollection.Name)]
 public class WamBrokerTests
 {
     // The SqlClient first-party application client id that is hard-coded in the provider.
@@ -100,7 +100,7 @@ public class WamBrokerTests
     /// Mirrors the previous test for the <see cref="ActiveDirectoryAuthenticationProviderOptions"/>
     /// constructor: a caller (or app.config) that sets only <c>ApplicationClientId</c> and skips
     /// <c>UseWamBroker</c> must get the documented default of <see langword="false"/>. This is
-    /// the contract <c>SqlAuthenticationProviderManager</c> relies on when reflecting onto the
+    /// the contract the Abstractions authentication registry relies on when reflecting onto the
     /// Options ctor and only forwarding the properties that were explicitly configured.
     /// </summary>
     [Fact]
@@ -334,9 +334,11 @@ public class WamBrokerTests
     [Fact]
     public void SupportedBrokerOperatingSystem_MatchesCurrentPlatform()
     {
+        // Act
         BrokerOptions.OperatingSystems actual =
             ActiveDirectoryAuthenticationProvider.SupportedBrokerOperatingSystem;
 
+        // Assert
         if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
         {
             Assert.Equal(BrokerOptions.OperatingSystems.Windows, actual);
@@ -347,6 +349,8 @@ public class WamBrokerTests
             // so the broker is available on every macOS host.
             Assert.Equal(BrokerOptions.OperatingSystems.OSX, actual);
         }
+        // .NET Framework runs only on Windows and lacks the native-library probing APIs.
+        #if NET
         else if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
         {
             // Microsoft.Identity.Client.NativeInterop only ships a linux-x64 msalruntime, and
@@ -372,6 +376,7 @@ public class WamBrokerTests
                     actual);
             }
         }
+        #endif
         else
         {
             Assert.Equal(BrokerOptions.OperatingSystems.None, actual);
@@ -591,6 +596,8 @@ public class WamBrokerTests
         Assert.Contains("test message", exception.Message, StringComparison.Ordinal);
     }
 
+    // NativeLibrary is available only on modern .NET; .NET Framework cannot run the Linux probe.
+    #if NET
     /// <summary>
     /// Independently resolves whether the native msalruntime library can be loaded, mirroring
     /// what the provider does but without reusing its implementation. Only meaningful on
@@ -612,6 +619,7 @@ public class WamBrokerTests
             return false;
         }
     }
+    #endif
 
     /// <summary>
     /// Returns the redirect URI the current platform's broker expects for a given client id.

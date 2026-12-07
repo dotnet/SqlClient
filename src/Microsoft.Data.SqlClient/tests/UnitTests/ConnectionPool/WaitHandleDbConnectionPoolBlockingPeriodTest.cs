@@ -52,9 +52,19 @@ public class WaitHandleDbConnectionPoolBlockingPeriodTest : IDisposable
     /// <see cref="BlockingPeriodErrorState"/> uses it as its clock so the exit timer can be driven
     /// deterministically; otherwise the system clock is used.
     /// </summary>
+    /// <remarks>
+    /// The default connection string pins Pool Blocking Period to AlwaysBlock so the tests that
+    /// assert the pool enters its blocking-period error state do not depend on endpoint
+    /// classification. Under Auto, blocking is enabled only when the data source is not an Azure
+    /// endpoint, and ADPHelper (used by the simulated-server Azure routing tests) temporarily
+    /// registers "localhost" as an Azure endpoint in the process-wide
+    /// ADP.s_azureSqlServerEndpoints list. A pool resolves whether blocking is enabled exactly
+    /// once, at construction, so a pool built inside that window would never block - making those
+    /// assertions flaky under parallel collection execution.
+    /// </remarks>
     private WaitHandleDbConnectionPool CreatePool(
         SqlConnectionFactory connectionFactory,
-        string connectionString = "Data Source=localhost;",
+        string connectionString = "Data Source=localhost;Pool Blocking Period=AlwaysBlock;",
         TimeProvider? timeProvider = null)
     {
         var poolGroupOptions = new DbConnectionPoolGroupOptions(
@@ -101,11 +111,6 @@ public class WaitHandleDbConnectionPoolBlockingPeriodTest : IDisposable
     /// the originating exception is surfaced to the caller and <see cref="WaitHandleDbConnectionPool.ErrorOccurred"/>
     /// becomes true. Guards the <c>CreateObject</c> → <see cref="BlockingPeriodErrorState.Enter"/> wiring.
     /// </summary>
-    // Flaky under CI load only (passes locally 3/3 and on main CI; failed on a PR merge
-    // build): the WaitHandle pool's background create/prune thread races the ErrorOccurred
-    // assertion under load, and this file shares the DbConnectionInternal/SqlConnectionFactory
-    // changes from #4452. Not a defect in this PR.
-    [Trait("Category", "flaky")]
     [Fact]
     public void TryGetConnection_WhenFactoryThrows_EntersBlockingPeriod()
     {
@@ -126,16 +131,39 @@ public class WaitHandleDbConnectionPoolBlockingPeriodTest : IDisposable
     }
 
     /// <summary>
+    /// Shutdown preserves the cached error for admitted waiters and lets its timer expire.
+    /// </summary>
+    [Fact]
+    public void Shutdown_WhileBlocked_PreservesErrorUntilExpiry()
+    {
+        // Arrange
+        var clock = new FakeTimeProvider();
+        SqlException failure = SqlExceptionHelper.CreateSqlException("server unreachable");
+        var factory = new ConfigurableSqlConnectionFactory(_ => throw failure);
+        var pool = CreatePool(factory, timeProvider: clock);
+        using var owner = new SqlConnection();
+
+        Assert.Throws<SqlException>(() => TryGetConnectionSync(pool, owner, out _));
+
+        // Act
+        pool.Shutdown();
+
+        // Assert
+        Assert.True(pool.ErrorOccurred);
+
+        // Act: expire the preserved blocking period.
+        clock.Advance(TimeSpan.FromSeconds(5));
+
+        // Assert
+        Assert.False(pool.ErrorOccurred);
+    }
+
+    /// <summary>
     /// Verifies that once the pool is in the blocking period, a subsequent request fast-fails
     /// with the cached exception without invoking the connection factory again. The first throw
     /// rethrows the original instance; the fast-fail throw returns a clone (to avoid sharing stack
     /// traces). Guards the error wait-handle → <see cref="BlockingPeriodErrorState.ThrowIfActive"/> path.
     /// </summary>
-    // Flaky under CI load only (passes locally 3/3 and on main CI; failed on a PR merge
-    // build): the WaitHandle pool's background create/prune thread races the assertion under
-    // load, and this file shares the DbConnectionInternal/SqlConnectionFactory changes from
-    // #4452. Not a defect in this PR.
-    [Trait("Category", "flaky")]
     [Fact]
     public void TryGetConnection_WhileBlocked_FastFailsWithCachedExceptionWithoutInvokingFactory()
     {
@@ -217,11 +245,6 @@ public class WaitHandleDbConnectionPoolBlockingPeriodTest : IDisposable
     /// an injected <see cref="FakeTimeProvider"/>, guarding the
     /// <see cref="BlockingPeriodErrorState"/> timer-exit → retry → <c>Clear</c> path at the pool level.
     /// </summary>
-    // Flaky under CI load only (passes locally 3/3 and on main CI; failed on a PR merge
-    // build): the WaitHandle pool's background create/prune thread races the ErrorOccurred/timer
-    // assertions under load, and this file shares the DbConnectionInternal/SqlConnectionFactory
-    // changes from #4452. Not a defect in this PR.
-    [Trait("Category", "flaky")]
     [Fact]
     public void TryGetConnection_AfterBlockingPeriodExpires_RetriesFactoryAndRecovers()
     {
@@ -263,11 +286,6 @@ public class WaitHandleDbConnectionPoolBlockingPeriodTest : IDisposable
     /// reset is wired through the pool. Drives timing deterministically with an injected
     /// <see cref="FakeTimeProvider"/>.
     /// </summary>
-    // Flaky under CI load only (passes locally 3/3 and on main CI; failed on a PR merge
-    // build): the WaitHandle pool's background create/prune thread races the ErrorOccurred/timer
-    // assertions under load, and this file shares the DbConnectionInternal/SqlConnectionFactory
-    // changes from #4452. Not a defect in this PR.
-    [Trait("Category", "flaky")]
     [Fact]
     public void TryGetConnection_SuccessfulCreate_ResetsBackoffToInitialWait()
     {
@@ -320,11 +338,6 @@ public class WaitHandleDbConnectionPoolBlockingPeriodTest : IDisposable
     /// backoff at the pool level. Drives timing deterministically with an injected
     /// <see cref="FakeTimeProvider"/>.
     /// </summary>
-    // Flaky under CI load only (passes locally 3/3 and on main CI; failed on a PR merge
-    // build): the WaitHandle pool's background create/prune thread races the ErrorOccurred/timer
-    // assertions under load, and this file shares the DbConnectionInternal/SqlConnectionFactory
-    // changes from #4452. Not a defect in this PR.
-    [Trait("Category", "flaky")]
     [Fact]
     public void TryGetConnection_FailingAgainAfterExitTimer_StillDoublesBackoff()
     {
@@ -412,7 +425,7 @@ public class WaitHandleDbConnectionPoolBlockingPeriodTest : IDisposable
             }
         }
 
-        protected override void Activate(Transaction? transaction)
+        protected override void Activate(Transaction? transaction, TimeoutTimer timeout)
         {
             EnlistedTransaction = transaction;
         }

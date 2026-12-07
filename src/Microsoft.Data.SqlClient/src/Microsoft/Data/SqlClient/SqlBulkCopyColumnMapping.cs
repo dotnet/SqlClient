@@ -16,7 +16,6 @@ namespace Microsoft.Data.SqlClient
 
         // devnote: we don't want the user to detect the columnordinal after WriteToServer call.
         // _sourceColumnOrdinal(s) will be copied to _internalSourceColumnOrdinal when WriteToServer executes.
-        internal int _internalDestinationColumnOrdinal;
         internal int _internalSourceColumnOrdinal;   // -1 indicates an undetermined value
 
         // Used by SqlBulkCopy to generate the correct column name after mapping alternate names.
@@ -39,7 +38,7 @@ namespace Microsoft.Data.SqlClient
             }
             set
             {
-                _destinationColumnOrdinal = _internalDestinationColumnOrdinal = -1;
+                _destinationColumnOrdinal = -1;
                 _destinationColumnName = value;
             }
         }
@@ -56,7 +55,7 @@ namespace Microsoft.Data.SqlClient
                 if (value >= 0)
                 {
                     _destinationColumnName = null;
-                    _destinationColumnOrdinal = _internalDestinationColumnOrdinal = value;
+                    _destinationColumnOrdinal = value;
                 }
                 else
                 {
@@ -110,7 +109,7 @@ namespace Microsoft.Data.SqlClient
             _internalSourceColumnOrdinal = -1;
         }
 
-        /// <include file='../../../../../../doc/snippets/Microsoft.Data.SqlClient/SqlBulkCopyColumnMapping.xml' path='docs/members[@name="SqlBulkCopyColumnMapping"]/ctor[@name="sourceColumnStringAnddestinationColumnString"]/*'/>
+        /// <include file='../../../../../../doc/snippets/Microsoft.Data.SqlClient/SqlBulkCopyColumnMapping.xml' path='docs/members[@name="SqlBulkCopyColumnMapping"]/ctor[@name="sourceColumnStringAndDestinationColumnString"]/*'/>
         public SqlBulkCopyColumnMapping(string sourceColumn, string destinationColumn)
         {
             SourceColumn = sourceColumn;
@@ -124,14 +123,14 @@ namespace Microsoft.Data.SqlClient
             DestinationColumn = destinationColumn;
         }
 
-        /// <include file='../../../../../../doc/snippets/Microsoft.Data.SqlClient/SqlBulkCopyColumnMapping.xml' path='docs/members[@name="SqlBulkCopyColumnMapping"]/ctor[@name="sourceColumnStringAnddestinationOrdinalInteger"]/*'/>
+        /// <include file='../../../../../../doc/snippets/Microsoft.Data.SqlClient/SqlBulkCopyColumnMapping.xml' path='docs/members[@name="SqlBulkCopyColumnMapping"]/ctor[@name="sourceColumnStringAndDestinationOrdinalInteger"]/*'/>
         public SqlBulkCopyColumnMapping(string sourceColumn, int destinationOrdinal)
         {
             SourceColumn = sourceColumn;
             DestinationOrdinal = destinationOrdinal;
         }
 
-        /// <include file='../../../../../../doc/snippets/Microsoft.Data.SqlClient/SqlBulkCopyColumnMapping.xml' path='docs/members[@name="SqlBulkCopyColumnMapping"]/ctor[@name="sourceColumnOrdinalIntegerAnddestinationOrdinalInteger"]/*'/>
+        /// <include file='../../../../../../doc/snippets/Microsoft.Data.SqlClient/SqlBulkCopyColumnMapping.xml' path='docs/members[@name="SqlBulkCopyColumnMapping"]/ctor[@name="sourceColumnOrdinalIntegerAndDestinationOrdinalInteger"]/*'/>
         public SqlBulkCopyColumnMapping(int sourceColumnOrdinal, int destinationOrdinal)
         {
             SourceOrdinal = sourceColumnOrdinal;

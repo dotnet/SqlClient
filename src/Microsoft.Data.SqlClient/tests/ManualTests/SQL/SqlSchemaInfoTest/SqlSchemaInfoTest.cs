@@ -9,6 +9,7 @@ using System.Data;
 using System.Data.Common;
 using System.Linq;
 using System.Threading.Tasks;
+using Microsoft.Data.SqlClient.Tests.Common;
 using Xunit;
 
 namespace Microsoft.Data.SqlClient.ManualTesting.Tests
@@ -16,13 +17,34 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
     [Trait("Set", "3")]
     public static class SqlSchemaInfoTest
     {
+        // SqlInitialCatalogConverter only lists databases when the connection string has
+        // Integrated Security or a User ID; access token auth provides neither.
+        public static bool HasConnStringCredentials
+        {
+            get
+            {
+                if (!DataTestUtility.AreConnStringsSetup())
+                {
+                    return false;
+                }
+
+                SqlConnectionStringBuilder builder = new(DataTestUtility.TCPConnectionString);
+                return builder.IntegratedSecurity || !string.IsNullOrEmpty(builder.UserID);
+            }
+        }
+
         #region TestMethods
+        /// <summary>
+        /// Verifies that synchronous GetSchema returns the Databases, MetaDataCollections,
+        /// DataSourceInformation, and DataTypes collections, with or without an open transaction.
+        /// </summary>
         [ConditionalTheory(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup))]
         [InlineData(true)]
         [InlineData(false)]
+        [Trait("category", "flaky")]
         public static void TestGetSchema(bool openTransaction)
         {
-            using (SqlConnection conn = new SqlConnection(DataTestUtility.TCPConnectionString))
+            using (SqlConnection conn = DataTestUtility.CreateConnection())
             {
                 SqlTransaction transaction = null;
 
@@ -43,7 +65,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                     Assert.Equal(1, dataBases.Rows.Count);
                     Assert.Equal(firstDatabaseName, dataBases.Rows[0]["database_name"] as string);
 
-                    string nonexistentDatabaseName = DataTestUtility.GenerateRandomCharacters("NonExistentDatabase_");
+                    string nonexistentDatabaseName = TestRandomUtilities.GenerateRandomCharacters("NonExistentDatabase_");
                     dataBases = conn.GetSchema("DATABASES", [nonexistentDatabaseName]);
 
                     Assert.Equal(0, dataBases.Rows.Count);
@@ -59,8 +81,10 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                 DataTable metaDataSourceInfo = conn.GetSchema(DbMetaDataCollectionNames.DataSourceInformation);
                 Assert.True(metaDataSourceInfo != null && metaDataSourceInfo.Rows.Count > 0);
 
-                //TODO: lots of contention on data types. need to fix locking in other tests to make this more reliable
-                DataTable metaDataTypes = conn.GetSchema(DbMetaDataCollectionNames.DataTypes);
+                // Act: Read the DataTypes collection, retrying only on deadlocks (see helper).
+                DataTable metaDataTypes = GetDataTypesSchemaWithDeadlockRetry(conn);
+
+                // Assert: The DataTypes collection is populated and maps tinyint correctly.
                 Assert.True(metaDataTypes != null && metaDataTypes.Rows.Count > 0);
 
                 var tinyintRow = metaDataTypes.Rows.OfType<DataRow>().Where(p => (string)p["TypeName"] == "tinyint");
@@ -71,12 +95,17 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             }
         }
 
+        /// <summary>
+        /// Verifies that asynchronous GetSchemaAsync returns the Databases, MetaDataCollections,
+        /// DataSourceInformation, and DataTypes collections, with or without an open transaction.
+        /// </summary>
         [ConditionalTheory(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup))]
         [InlineData(true)]
         [InlineData(false)]
+        [Trait("category", "flaky")]
         public static async Task TestGetSchemaAsync(bool openTransaction)
         {
-            using (SqlConnection conn = new SqlConnection(DataTestUtility.TCPConnectionString))
+            using (SqlConnection conn = DataTestUtility.CreateConnection())
             {
                 SqlTransaction transaction = null;
 
@@ -97,7 +126,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                     Assert.Equal(1, dataBases.Rows.Count);
                     Assert.Equal(firstDatabaseName, dataBases.Rows[0]["database_name"] as string);
 
-                    string nonexistentDatabaseName = DataTestUtility.GenerateRandomCharacters("NonExistentDatabase_");
+                    string nonexistentDatabaseName = TestRandomUtilities.GenerateRandomCharacters("NonExistentDatabase_");
                     dataBases = await conn.GetSchemaAsync("DATABASES", [nonexistentDatabaseName]);
 
                     Assert.Equal(0, dataBases.Rows.Count);
@@ -113,7 +142,10 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                 DataTable metaDataSourceInfo = await conn.GetSchemaAsync(DbMetaDataCollectionNames.DataSourceInformation);
                 Assert.True(metaDataSourceInfo != null && metaDataSourceInfo.Rows.Count > 0);
 
-                DataTable metaDataTypes = await conn.GetSchemaAsync(DbMetaDataCollectionNames.DataTypes);
+                // Act: Read the DataTypes collection, retrying only on deadlocks (see helper).
+                DataTable metaDataTypes = await GetDataTypesSchemaWithDeadlockRetryAsync(conn);
+
+                // Assert: The DataTypes collection is populated and maps tinyint correctly.
                 Assert.True(metaDataTypes != null && metaDataTypes.Rows.Count > 0);
 
                 var tinyintRow = metaDataTypes.Rows.OfType<DataRow>().Where(p => (string)p["TypeName"] == "tinyint");
@@ -127,7 +159,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup))]
         public static void TestCommandBuilder()
         {
-            using (SqlConnection connection = new SqlConnection(DataTestUtility.TCPConnectionString))
+            using (SqlConnection connection = DataTestUtility.CreateConnection())
             using (SqlCommandBuilder commandBuilder = new SqlCommandBuilder())
             using (SqlCommand command = connection.CreateCommand())
             {
@@ -158,10 +190,10 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
 
         // This test validates behavior of SqlInitialCatalogConverter used to present database names in PropertyGrid
         // with the SqlConnectionStringBuilder object presented in the control underneath.
-        [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup))]
+        [ConditionalFact(typeof(SqlSchemaInfoTest), nameof(HasConnStringCredentials))]
         public static void TestInitialCatalogStandardValues()
         {
-            using (SqlConnection connection = new SqlConnection(DataTestUtility.TCPConnectionString))
+            using (SqlConnection connection = DataTestUtility.CreateConnection())
             {
                 string currentDb = connection.Database;
                 SqlConnectionStringBuilder builder = new SqlConnectionStringBuilder(connection.ConnectionString);
@@ -192,6 +224,71 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         #endregion
 
         #region UtilityMethodsClasses
+        // SQL Server error number for "Transaction ... chosen as the deadlock victim".
+        private const int DeadlockVictimErrorNumber = 1205;
+
+        // Total attempts (initial call plus retries) for the DataTypes schema read.
+        private const int DataTypesSchemaMaxAttempts = 3;
+
+        // Delay between DataTypes schema read attempts.
+        private static readonly TimeSpan s_dataTypesSchemaRetryDelay =
+            TimeSpan.FromMilliseconds(500);
+
+        /// <summary>
+        /// Reads the DataTypes schema collection synchronously, retrying only when the read is
+        /// chosen as a deadlock victim (error 1205).
+        /// </summary>
+        /// <remarks>
+        /// GetSchema(DataTypes) queries sys.types for table types. CI jobs targeting Azure SQL
+        /// share one database and concurrently run CREATE/DROP TYPE from other tests, so this
+        /// catalog read can be chosen as the deadlock victim. That is environmental contention,
+        /// not a driver defect. Any other error, or a deadlock on the last attempt, propagates.
+        /// </remarks>
+        /// <param name="connection">An open connection.</param>
+        /// <returns>The DataTypes schema collection.</returns>
+        private static DataTable GetDataTypesSchemaWithDeadlockRetry(SqlConnection connection)
+        {
+            for (int attempt = 1; ; attempt++)
+            {
+                try
+                {
+                    return connection.GetSchema(DbMetaDataCollectionNames.DataTypes);
+                }
+                catch (SqlException ex) when (
+                    ex.Number == DeadlockVictimErrorNumber && attempt < DataTypesSchemaMaxAttempts)
+                {
+                    System.Threading.Thread.Sleep(s_dataTypesSchemaRetryDelay);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Reads the DataTypes schema collection asynchronously, retrying only when the read is
+        /// chosen as a deadlock victim (error 1205).
+        /// </summary>
+        /// <remarks>
+        /// See <see cref="GetDataTypesSchemaWithDeadlockRetry(SqlConnection)"/> for why the
+        /// retry exists. Any other error, or a deadlock on the last attempt, propagates.
+        /// </remarks>
+        /// <param name="connection">An open connection.</param>
+        /// <returns>The DataTypes schema collection.</returns>
+        private static async Task<DataTable> GetDataTypesSchemaWithDeadlockRetryAsync(
+            SqlConnection connection)
+        {
+            for (int attempt = 1; ; attempt++)
+            {
+                try
+                {
+                    return await connection.GetSchemaAsync(DbMetaDataCollectionNames.DataTypes);
+                }
+                catch (SqlException ex) when (
+                    ex.Number == DeadlockVictimErrorNumber && attempt < DataTypesSchemaMaxAttempts)
+                {
+                    await Task.Delay(s_dataTypesSchemaRetryDelay);
+                }
+            }
+        }
+
         // primitive implementation of ITypeDescriptorContext to be used with component model APIs
         private class DescriptorContext : ITypeDescriptorContext
         {

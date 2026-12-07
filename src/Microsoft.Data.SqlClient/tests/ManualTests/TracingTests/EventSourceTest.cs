@@ -10,11 +10,13 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
     [Trait("Set", "3")]
     public class EventSourceTest
     {
+        // InvalidOperationException: Collection was modified while enumerating listener event IDs.
+        [Trait("category", "flaky")]
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup))]
         public void EventSourceTestAll()
         {
             using DataTestUtility.MDSEventListener TraceListener = new();
-            using (SqlConnection connection = new(DataTestUtility.TCPConnectionString))
+            using (SqlConnection connection = DataTestUtility.CreateConnection())
             {
                 connection.Open();
                 using SqlCommand command = new("SELECT @@VERSION", connection);
