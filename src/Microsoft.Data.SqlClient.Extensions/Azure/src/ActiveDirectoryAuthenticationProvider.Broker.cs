@@ -63,7 +63,7 @@ public sealed partial class ActiveDirectoryAuthenticationProvider
 
                 case BrokerOptions.OperatingSystems.OSX:
                     return GetMacBrokerRedirectUri(
-                        authenticationMethod, Interop.NSBundle.GetMainBundleIdentifier());
+                        authenticationMethod, Interop.CoreFoundation.GetMainBundleIdentifier());
             }
         }
 

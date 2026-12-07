@@ -59,7 +59,7 @@
                     On macOS, a bundled application cannot use the built-in SqlClient application id, because its redirect URI is derived from the application's own bundle identifier. Set <see cref="ApplicationClientId"/> to an Entra ID application you control and register <c>msauth.{bundleIdentifier}://auth</c> on it. Connecting with the built-in application id from a bundled application throws, except for <c>SqlAuthenticationMethod.ActiveDirectoryDeviceCodeFlow</c>, which does not use the broker.
                 </para>
                 <para>
-                    SqlClient reads the host's bundle identifier through Foundation. An absent identifier
+                    SqlClient reads the host's bundle identifier through Core Foundation. An absent identifier
                     selects the unsigned-app URI; failures loading the native libraries or reading the
                     identifier propagate instead of being treated as an unbundled host.
                     Signed, non-bundled executables are not supported by the macOS broker.
