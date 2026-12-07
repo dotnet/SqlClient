@@ -1,5 +1,5 @@
 ---
-applyTo: "doc/**,**/samples/**"
+applyTo: "doc/**,**/samples/**,src/**/*.cs"
 ---
 # Documentation and Samples Guide
 
@@ -140,6 +140,34 @@ public override void Open()
 | `<remarks>` | Additional details |
 | `<seealso>` | Related members |
 
+### Implementation and Internal Members
+These rules cover members that are not shipped library APIs. Public members of public types in
+shipped libraries, including overrides and interface implementations, are documented in the XML
+files under `doc/snippets/` and referenced with `<include>`; do not add inline docs or
+`<inheritdoc/>` to those APIs. Tests, helpers, fixtures, and collection types retain inline XML
+documentation regardless of accessibility, as required by
+[Test Documentation Requirements](testing.instructions.md#test-documentation-requirements);
+do not put their documentation in the API snippets.
+
+- Give every new member an XML doc block, including `internal` and `private` members, P/Invoke
+  declarations (arguments and return values), and each enum value. Do this even when neighboring
+  existing members are undocumented.
+- Use `<inheritdoc/>` on these overrides and interface implementations instead of copying text.
+- Add `<param>` docs whenever a value's meaning is not obvious, especially when an earlier step
+  has changed it (for example a setting after server negotiation).
+- State limits with value and unit (for example "64 KiB (65,536 bytes)"), why the limit exists,
+  and how the value was chosen.
+- When code or a test block is limited to one framework or OS, add a comment saying why (for
+  example "BinaryFormatter exists only on .NET Framework").
+- Add "what and why" comments to multi-step method bodies, to members that exist for a non-obvious
+  reason (for example a flag that avoids a repeated throwing P/Invoke), and to parameters a
+  signature requires but the method ignores (name them `_` where the language allows).
+- Word flags and states precisely: "the field has been set and should be inspected", not "is
+  valid". Describe what the code guarantees, not assumptions about its callers (for example, do
+  not say "during login" in a general native wrapper).
+- Where pooled or rented buffers are copied, passed, or returned, comment who owns the buffer at
+  that point (for example "the accumulator copies the bytes, so ownership does not change here").
+
 ### Cross-References (`cref`)
 
 Our XML documentation is ingested into [dotnet/sqlclient-api-docs](https://github.com/dotnet/sqlclient-api-docs), where Open Publishing resolves every `cref` against the Learn xref map. A malformed documentation ID cannot resolve and produces an `xref-not-found` warning on the API Docs pull request, long after the change left this repository.
@@ -176,17 +204,19 @@ that index proves the target is a parameterized method.
 
 ### Validating Cross-References Locally
 
-`eng/pipelines/onebranch/scripts/validate-xml-docs.ps1` enforces the rules above. It runs in the OneBranch build jobs against snippet sources, generated documentation, and the assembled packages, so run it before pushing documentation changes:
+`eng/pipelines/common/scripts/validate-xml-docs.ps1` enforces the rules above. OneBranch uses it
+against snippet sources, generated documentation, and assembled packages; the PR pipeline uses it
+against snippets and assembled packages. Run it before pushing documentation changes:
 
 ```powershell
-./eng/pipelines/onebranch/scripts/validate-xml-docs.ps1 -SnippetsDirectory ./doc/snippets
+./eng/pipelines/common/scripts/validate-xml-docs.ps1 -SnippetsDirectory ./doc/snippets
 ```
 
 To also resolve references against the members the build actually emitted, which additionally catches wrong-kind prefixes and cross-references the compiler failed to bind:
 
 ```powershell
 dotnet build ./src/Microsoft.Data.SqlClient/ref/Microsoft.Data.SqlClient.csproj -c Release
-./eng/pipelines/onebranch/scripts/validate-xml-docs.ps1 -DocumentationPath ./artifacts/Microsoft.Data.SqlClient.ref/Project-Release
+./eng/pipelines/common/scripts/validate-xml-docs.ps1 -DocumentationPath ./artifacts/Microsoft.Data.SqlClient.ref/Project-Release
 ```
 
 Use the configuration-specific directory so stale outputs from another reference mode or build

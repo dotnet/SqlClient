@@ -21,6 +21,11 @@ namespace Microsoft.SqlServer.TDS.EndPoint
         /// </summary>
         public bool ExpectTlsHandshakeFailure { get; set; }
 
+        /// <summary>
+        /// Runs the TLS handshake before any TDS traffic, as TDS 8 strict encryption does.
+        /// </summary>
+        public bool TlsFirst { get; set; }
+
         public TDSServerEndPoint(ITDSServer server)
             : base(server)
         {
@@ -30,7 +35,8 @@ namespace Microsoft.SqlServer.TDS.EndPoint
         {
             return new TDSServerEndPointConnection(TDSServer, newConnection)
             {
-                ExpectTlsHandshakeFailure = ExpectTlsHandshakeFailure
+                ExpectTlsHandshakeFailure = ExpectTlsHandshakeFailure,
+                TlsFirst = TlsFirst
             };
         }
     }
@@ -137,6 +143,38 @@ namespace Microsoft.SqlServer.TDS.EndPoint
             {
                 connection.Dispose();
             }
+        }
+
+        /// <summary>
+        /// Reset only the active physical connection owning the supplied session.
+        /// Unlike disposal, this can be called by that connection's protocol handler.
+        /// </summary>
+        public void AbortConnection(ITDSServerSession session)
+        {
+            if (session == null)
+            {
+                throw new ArgumentNullException(nameof(session));
+            }
+
+            T selected = null;
+            lock (Connections)
+            {
+                foreach (T connection in Connections)
+                {
+                    if (ReferenceEquals(connection.Session, session))
+                    {
+                        selected = connection;
+                        break;
+                    }
+                }
+            }
+
+            if (selected == null)
+            {
+                throw new ArgumentException("The session has no active connection on this endpoint.", nameof(session));
+            }
+
+            selected.Abort();
         }
 
         /// <summary>
@@ -314,7 +352,14 @@ namespace Microsoft.SqlServer.TDS.EndPoint
                 }
                 // Remove the existing connection from the list
                 Connections.Remove(connection);
-                Log($"{GetType().Name} {EndpointName} Connection Closed");
+                try
+                {
+                    Log($"{GetType().Name} {EndpointName} Connection Closed");
+                }
+                catch (Exception ex)
+                {
+                    _errors.Add(ex);
+                }
             }
         }
 

@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for more information.
 
 using System;
+using System.IO;
 using System.Linq;
 using System.Net;
 using System.Runtime.CompilerServices;
@@ -186,7 +187,8 @@ namespace Microsoft.SqlServer.TDS.Servers
                 ServerEndPoint = new IPEndPoint(IPAddress.Any, 0),
                 EndpointName = methodName,
                 EventLog = Arguments.Log,
-                ExpectTlsHandshakeFailure = Arguments.ExpectTlsHandshakeFailure
+                ExpectTlsHandshakeFailure = Arguments.ExpectTlsHandshakeFailure,
+                TlsFirst = Arguments.TlsFirst
             };
             _endpoint.Start();
         }
@@ -216,6 +218,13 @@ namespace Microsoft.SqlServer.TDS.Servers
         public virtual void CloseSession(ITDSServerSession session)
         {
             // Do nothing
+        }
+
+        /// <summary>
+        /// Called before the server starts the TLS handshake on a connection
+        /// </summary>
+        public virtual void OnTlsHandshakeStarting(ITDSServerSession session, Stream transport)
+        {
         }
 
         /// <summary>
@@ -494,6 +503,15 @@ namespace Microsoft.SqlServer.TDS.Servers
             OnSQLBatchCompleted?.Invoke(responseMessage[0]);
 
             return responseMessage;
+        }
+
+        /// <summary>
+        /// It is called when RPC request arrives
+        /// </summary>
+        public virtual TDSMessageCollection OnRPCRequest(ITDSServerSession session, TDSMessage message)
+        {
+            // Delegate to the query engine
+            return Engine.ExecuteRPC(session, message);
         }
 
         /// <summary>
@@ -1108,6 +1126,19 @@ namespace Microsoft.SqlServer.TDS.Servers
         protected void DisconnectAllClients()
         {
             _endpoint?.DisconnectAll();
+        }
+
+        /// <summary>
+        /// Deliberately reset one active session's transport without stopping the listener or joining its worker.
+        /// A protocol handler should return an empty response after requesting the abort.
+        /// </summary>
+        protected void AbortConnection(ITDSServerSession session)
+        {
+            if (_endpoint == null)
+            {
+                throw new InvalidOperationException("Server is not started.");
+            }
+            _endpoint.AbortConnection(session);
         }
 
         public virtual void Dispose()

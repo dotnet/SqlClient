@@ -1,0 +1,54 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <data name="SQL_CannotCreateAuthProvider" xml:space="preserve">
+    <value>'{0}'에 대해 '{1}' 유형의 인증 공급자를 인스턴스화하지 못했습니다.</value>
+  </data>
+  <data name="SQL_CannotCreateAuthInitializer" xml:space="preserve">
+    <value>형식 '{0}'의 SqlAuthenticationInitializer를 인스턴스화하지 못했습니다.</value>
+  </data>
+  <data name="SQL_UnsupportedAuthenticationByProvider" xml:space="preserve">
+    <value>공급자 '{0}'은(는) 인증 '{1}'을(를) 지원하지 않습니다.</value>
+  </data>
+  <data name="SQL_UnsupportedAuthentication" xml:space="preserve">
+    <value>'{0}' 인증은 지원되지 않습니다.</value>
+  </data>
+  <data name="SQL_InvalidAuthenticationProviderCollection" xml:space="preserve">
+    <value>인증 구성 속성 'providers'는 ProviderSettingsCollection이어야 합니다.</value>
+  </data>
+  <data name="SQL_InvalidAuthenticationBrokerValue" xml:space="preserve">
+    <value>'useWamBroker'의 인증 구성 값 '{0}'이(가) 잘못되었습니다. 'true' 또는 'false'여야 합니다.</value>
+  </data>
+  <data name="SQL_MissingAuthenticationConfigurationProperty" xml:space="preserve">
+    <value>인증 구성에 '{0}' 속성이 없습니다.</value>
+  </data>
+  <data name="SQL_InvalidAuthenticationConfigurationPropertyType" xml:space="preserve">
+    <value>인증 구성 속성 '{0}'은(는) 문자열이어야 합니다.</value>
+  </data>
+  <data name="SQL_InvalidAuthenticationConfigurationHandler" xml:space="preserve">
+    <value>인증 구성 섹션 '{0}' 처리기 '{1}'를 사용해야 합니다. '{2}' 찾았습니다.</value>
+  </data>
+  <data name="SQL_InvalidAuthenticationInitializerInstance" xml:space="preserve">
+    <value>구성된 이니셜라이저는 null이 아닌 SqlAuthenticationInitializer 인스턴스를 만들어야 합니다.</value>
+  </data>
+  <data name="SQL_InvalidAuthenticationProviderInstance" xml:space="preserve">
+    <value>구성된 공급자는 null이 아닌 SqlAuthenticationProvider 인스턴스를 만들어야 합니다.</value>
+  </data>
+  <data name="SQL_CannotRegisterAuthProvider" xml:space="preserve">
+    <value>구성된 인증 공급자 '{1}'을(를) 인증 방식 '{0}'에 등록하지 못했습니다.</value>
+  </data>
+  <data name="SQL_EmptyAccessToken" xml:space="preserve">
+    <value>AccessToken은 null이거나 비어 있으면 안 됩니다.</value>
+  </data>
+</root>

@@ -26,6 +26,8 @@ namespace Microsoft.SqlServer.TDS.EndPoint
 
         internal bool ExpectTlsHandshakeFailure { get; set; }
 
+        internal bool TlsFirst { get; set; }
+
         public TDSServerEndPointConnection(ITDSServer server, TcpClient connection)
             : base(server, connection)
         {
@@ -37,7 +39,8 @@ namespace Microsoft.SqlServer.TDS.EndPoint
             Debug.Assert(_parser == null, "PrepareForProcessingData should not be called twice");
             _parser = new TDSServerParser(Server, Session, rawStream)
             {
-                ExpectTlsHandshakeFailure = ExpectTlsHandshakeFailure
+                ExpectTlsHandshakeFailure = ExpectTlsHandshakeFailure,
+                TlsFirst = TlsFirst
             };
         }
 
@@ -52,6 +55,8 @@ namespace Microsoft.SqlServer.TDS.EndPoint
     /// </summary>
     public abstract class ServerEndPointConnection : IDisposable
     {
+        private readonly object _connectionLock = new object();
+
         /// <summary>
         /// Worker thread
         /// </summary>
@@ -150,6 +155,25 @@ namespace Microsoft.SqlServer.TDS.EndPoint
         /// </summary>
         public abstract void ProcessData(Stream rawStream);
 
+        /// <summary>
+        /// Intentionally reset this physical connection without waiting on its worker.
+        /// Safe to call from a protocol handler; normal worker cleanup still closes the session.
+        /// </summary>
+        internal void Abort()
+        {
+            lock (_connectionLock)
+            {
+                if (_stopRequested)
+                {
+                    return;
+                }
+
+                _stopRequested = true;
+                Connection.Client.LingerState = new LingerOption(true, 0);
+                Connection.Client.Dispose();
+            }
+        }
+
         public void Dispose()
         {
             // Signal the processor loop to stop.
@@ -157,7 +181,10 @@ namespace Microsoft.SqlServer.TDS.EndPoint
 
             // Close the socket first.  This unblocks any synchronous read or poll
             // the processor task may be waiting on, causing it to exit its loop.
-            Connection?.Close();
+            lock (_connectionLock)
+            {
+                Connection?.Close();
+            }
 
             // Deterministically wait for the processor task to finish so that no
             // background work (socket I/O, counter mutation) outlives Dispose().
@@ -181,22 +208,35 @@ namespace Microsoft.SqlServer.TDS.EndPoint
 
             try
             {
-                // Get network stream
-                Socket socket = connection.Client;
-                NetworkStream rawStream = connection.GetStream();
-                PrepareForProcessingData(rawStream);
+                Socket socket;
+                NetworkStream rawStream;
+                Stream transport;
+                // TcpClient.GetStream and Close are not safe to run concurrently, including
+                // on Framework where Close can clear the socket during stream construction.
+                lock (_connectionLock)
+                {
+                    if (_stopRequested)
+                    {
+                        return;
+                    }
+
+                    socket = connection.Client;
+                    rawStream = TransportStream.Execute(() => connection.GetStream());
+                    transport = new TransportStream(rawStream);
+                    PrepareForProcessingData(transport);
+                }
 
                 // Process the packet sequence until the peer disconnects or the
                 // server requests a stop.
                 while (!_stopRequested && connection.Connected)
                 {
                     // Check incoming buffer
-                    if (rawStream.DataAvailable)
+                    if (TransportStream.Execute(() => rawStream.DataAvailable))
                     {
-                        ProcessData(rawStream);
+                        ProcessData(transport);
                     }
-                    else if (socket.Poll(100_000 /* 100 ms */, SelectMode.SelectRead)
-                        && !rawStream.DataAvailable)
+                    else if (TransportStream.Execute(() => socket.Poll(100_000 /* 100 ms */, SelectMode.SelectRead))
+                        && !TransportStream.Execute(() => rawStream.DataAvailable))
                     {
                         // Poll reports readable with no data available when the
                         // peer has closed the connection.
@@ -204,25 +244,42 @@ namespace Microsoft.SqlServer.TDS.EndPoint
                     }
                 }
             }
-            catch (Exception ex) when (ex is IOException || ex is SocketException ||
-                (_stopRequested && ex is ObjectDisposedException))
+            catch (Exception ex) when (TransportFailureException.IsExpected(ex, _stopRequested) ||
+                ex is ExpectedTlsHandshakeFailureException)
             {
                 // A socket close during Dispose is an expected part of teardown, so only log
                 // when a stop was not requested. This keeps real failures visible in CI logs
                 // without the teardown noise.
                 if (!_stopRequested)
                 {
-                    Log(ex.ToString());
+                    try
+                    {
+                        Log(ex.ToString());
+                    }
+                    catch (Exception logException)
+                    {
+                        ProcessingException = logException;
+                    }
                 }
             }
             catch (Exception ex)
             {
                 ProcessingException = ex;
-                Log(ex.ToString());
+                try
+                {
+                    Log(ex.ToString());
+                }
+                catch (Exception logException)
+                {
+                    ProcessingException = new AggregateException(ex, logException);
+                }
             }
             finally
             {
-                connection.Close();
+                lock (_connectionLock)
+                {
+                    connection.Close();
+                }
                 try
                 {
                     Server.CloseSession(Session);
