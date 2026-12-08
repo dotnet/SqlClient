@@ -2,24 +2,83 @@
 
 This document provides all the necessary details to build the driver and run tests present in the repository.
 
+## OneBranch APIScan registration
+
+The official and non-official OneBranch pipelines register scans separately for
+`Microsoft.Data.SqlClient` and `Microsoft.Data.SqlClient.AlwaysEncrypted.AzureKeyVaultProvider`.
+Both use the registered major.minor version `6.1`, defined by `ApiScanVersionSqlClient` in
+[variables.yml](eng/pipelines/onebranch/variables/variables.yml), rather than assembly or build versions.
+
+Both build job templates require `apiScanSoftwareVersion`, passed as the runtime reference
+`$(ApiScanVersionSqlClient)` to preserve the version as a string. Preview and servicing builds use
+the same registration. Register new name/version pairs with APIScan before changing major.minor.
+Each build job supplies its package name and existing DLL/PDB folders; package validation disables
+APIScan because it produces no assemblies. The existing scan failure policies are unchanged.
+
 ## .NET SDK
 
-The projects in this repo require the .NET 9.0 SDK to build.  Please ensure you
-have the latest version of that SDK installed.
+The projects in this repo require the .NET 10 SDK specified in [global.json](global.json),
+currently 10.0.109. Install that SDK; roll-forward is limited to servicing patches
+within the 10.0.1xx feature band to preserve compatibility with Visual Studio 2022
+17.14/MSBuild 17.14. The 10.0.2xx and later feature bands require MSBuild 18.0 or newer.
 
 Tests and tools may require different .NET Runtimes that may be installed
-independently.  For example, tests targeting .NET 8.0 will need that runtime
-installed.
+independently. Tests still target .NET 8.0 and .NET 9.0 and require those runtimes;
+upgrading the SDK does not change their target frameworks.
+
+## NuGet Auditing
+
+NuGet auditing is enabled for local, CI, and official builds, including GenAPI and
+test projects. It uses the package sources in the root `NuGet.config` rather than
+an explicit nuget.org audit source. The policy requests all direct and transitive
+dependencies and all vulnerability severities; reported vulnerabilities fail the
+build, matching [PR #3713](https://github.com/dotnet/SqlClient/pull/3713) on `main`.
+
+Actual vulnerability checks require the governed feed to expose a `VulnerabilityInfo`
+resource. Without that resource, NuGet silently skips the checks when using package
+sources for auditing; a successful restore does not prove that dependencies were audited.
 
 ## Visual Studio Pre-Requisites
 
-This project should be built with Visual Studio 2019+ for the best compatibility. The required set of components are provided in the below file:
+Building with Visual Studio requires Visual Studio 2022 17.14 or newer and the SDK specified above. The required set of components are provided in the below file:
 
-- **Visual Studio 2019** with imported components: [VS19Components](/tools/vsconfig/VS19Components.vsconfig)
+- **Visual Studio 2022 17.14+** with imported components: [VS19Components](/tools/vsconfig/VS19Components.vsconfig)
 
 - **Powershell**: To build SqlClient on Linux, powershell is needed as well. Follow the distro specific instructions at [Install Powershell on Linux](https://learn.microsoft.com/en-us/powershell/scripting/install/installing-powershell-on-linux?view=powershell-7.4)
 
 Once the environment is setup properly, execute the desired set of commands below from the _root_ folder to perform the respective operations:
+
+### PowerShell Modules
+
+Before using scripts or tests that need PowerShell modules, install PowerShell 7.4 or later
+(including its bundled PSResourceGet module), then run from the repository root:
+
+```console
+dotnet build build.proj -t:RestorePowerShellModules --no-restore
+```
+
+Add or update exact versions in [`powershell-modules.json`](powershell-modules.json).
+The target uses the installed `pwsh` and the anonymous governed feed in
+[`PowerShell.config`](PowerShell.config). It reuses exact installed versions and installs
+missing resources for the current user, without clobbering existing commands or falling
+back to PowerShell Gallery. Newer PSResourceGet versions have automatic credential-provider
+selection explicitly disabled; older versions bundled with PowerShell 7.4 do not have that feature.
+Restore and consumption must use the same user. Consumers import modules normally;
+the manifest pins installation, not runtime resolution.
+
+Run restore explicitly after manifest changes or on a new machine/user. It does not build
+the driver, run tests, or install OS-level tools. In particular,
+[`makepfxcert.ps1`](src/Microsoft.Data.SqlClient/tests/ManualTests/makepfxcert.ps1)
+uses the native `openssl` executable on Unix and built-in PKI cmdlets on Windows,
+not the OpenSSL PowerShell module.
+
+CI and Kerberos test jobs run the same restore after SDK installation through
+`eng/pipelines/common/steps/restore-powershell-modules.yml`. The standalone entry point
+also works locally:
+
+```console
+dotnet build tools/targets/RestorePowerShellModules.targets -t:RestorePowerShellModules
+```
 
 ## MSBuild Reference
 
@@ -36,6 +95,7 @@ Once the environment is setup properly, execute the desired set of commands belo
 |`BuildTestsNetFx`|Builds tests for the .NET Framework driver.|
 |`Clean`|Cleans generated files.|
 |`Restore`|Restores Nuget packages.|
+|`RestorePowerShellModules`|Restores pinned PowerShell modules from the governed feed.|
 |`RunTests`|Runs the functional and manual tests for the .NET Framework and .NET drivers|
 |`RunFunctionalTests`|Runs just the functional tests for the .NET Framework and .NET drivers|
 |`RunManualTests`|Runs just the manual tests for the .NET Framework and .NET drivers|

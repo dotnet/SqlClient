@@ -16,7 +16,10 @@ namespace Microsoft.Data.SqlClient.Parser
 
         internal void ProcessSSPI(int receivedLength)
         {
-            Debug.Assert(_authenticationProvider is not null);
+            if (_authenticationProvider is null)
+            {
+                ThrowCorruptedTdsStream();
+            }
 
             SniContext outerContext = _physicalStateObj.SniContext;
             _physicalStateObj.SniContext = SniContext.Snix_ProcessSspi;
@@ -182,7 +185,7 @@ namespace Microsoft.Data.SqlClient.Parser
             if (_physicalStateObj._inBytesPacket > TdsEnums.MAX_PACKET_SIZE || _physicalStateObj._inBytesPacket <= 0)
             {
 #if NETFRAMEWORK
-                throw SQL.ParsingError(ParsingErrorState.CorruptedTdsStream);
+                    throw SQL.ParsingError(ParsingErrorState.CorruptedTdsStream);
 #else
                 throw SQL.ParsingError();
 #endif
@@ -393,23 +396,30 @@ namespace Microsoft.Data.SqlClient.Parser
             }
 
 #if NETFRAMEWORK
-            if ((_encryptionOption & EncryptionOptions.OPTIONS_MASK) == EncryptionOptions.ON ||
-                (_encryptionOption & EncryptionOptions.OPTIONS_MASK) == EncryptionOptions.LOGIN)
+            bool tlsNegotiated = (_encryptionOption & EncryptionOptions.OPTIONS_MASK) == EncryptionOptions.ON ||
+                (_encryptionOption & EncryptionOptions.OPTIONS_MASK) == EncryptionOptions.LOGIN;
 #else
-            if (_encryptionOption == EncryptionOptions.ON ||
-                _encryptionOption == EncryptionOptions.LOGIN)
+            bool tlsNegotiated = _encryptionOption == EncryptionOptions.ON ||
+                _encryptionOption == EncryptionOptions.LOGIN;
 #endif
-            {
-                if (!serverSupportsEncryption)
-                {
-                    _physicalStateObj.AddError(new SqlError(TdsEnums.ENCRYPTION_NOT_SUPPORTED, (byte)0x00, TdsEnums.FATAL_ERROR_CLASS, _server, SQLMessage.EncryptionNotSupportedByServer(), "", 0));
-                    _physicalStateObj.Dispose();
-                    ThrowExceptionAndWarning(_physicalStateObj);
-                }
+            bool validateServerCertificate = !trustServerCert && !string.IsNullOrEmpty(serverCertificateFilename);
 
-                // Validate Certificate if Trust Server Certificate=false and Encryption forced (EncryptionOptions.ON) from Server.
+            // An explicit pin requires TLS, even when Encrypt=Optional. Strict already
+            // validated the certificate in its TLS-first handshake.
+            if ((tlsNegotiated && !serverSupportsEncryption) ||
+                (!tlsFirst && !tlsNegotiated && validateServerCertificate))
+            {
+                _physicalStateObj.AddError(new SqlError(TdsEnums.ENCRYPTION_NOT_SUPPORTED, (byte)0x00, TdsEnums.FATAL_ERROR_CLASS, _server, SQLMessage.EncryptionNotSupportedByServer(), "", 0));
+                _physicalStateObj.Dispose();
+                ThrowExceptionAndWarning(_physicalStateObj);
+            }
+
+            if (tlsNegotiated)
+            {
+                // Configured pins apply to login-only TLS as well as full-session TLS.
                 bool shouldValidateServerCert = (_encryptionOption == EncryptionOptions.ON && !trustServerCert) ||
-                    (_connHandler.IsAccessTokenProvided && !trustServerCert);
+                    (_connHandler.IsAccessTokenProvided && !trustServerCert) ||
+                    validateServerCertificate;
 
                 uint info = (shouldValidateServerCert ? TdsEnums.SNI_SSL_VALIDATE_CERTIFICATE : 0)
                     | TdsEnums.SNI_SSL_USE_SCHANNEL_CACHE;
@@ -418,6 +428,19 @@ namespace Microsoft.Data.SqlClient.Parser
             }
 
             return PreLoginHandshakeStatus.Successful;
+        }
+
+        /// <summary>
+        /// Rejects invalid token prerequisites using the existing parsing error, after ensuring
+        /// the connection cannot be reused. This does not convert other failures to SqlException.
+        /// </summary>
+        internal void ThrowCorruptedTdsStream()
+        {
+            SqlClientEventSource.Log.TryTraceEvent(
+                "<sc.TdsParser|ERR> Invalid state for received TDS token. Object ID {0}", ObjectID);
+            _state = TdsParserState.Broken;
+            _connHandler.BreakConnection();
+            throw SQL.ParsingError(ParsingErrorState.CorruptedTdsStream);
         }
 
         internal void TdsLogin(
