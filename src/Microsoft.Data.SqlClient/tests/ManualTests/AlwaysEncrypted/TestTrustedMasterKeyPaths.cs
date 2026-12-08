@@ -1,10 +1,17 @@
-﻿using System;
+﻿// Licensed to the .NET Foundation under one or more agreements.
+// The .NET Foundation licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for more information.
+
+using System;
 using System.Collections.Generic;
 using System.Security.Cryptography.X509Certificates;
+using System.Threading.Tasks;
 using Xunit;
 
 namespace Microsoft.Data.SqlClient.ManualTesting.Tests.AlwaysEncrypted
 {
+    /// <summary>Verifies that Always Encrypted enforces configured master key path restrictions.</summary>
+    [Trait("Set", "AE")]
     public class TestTrustedMasterKeyPaths : IClassFixture<SQLSetupStrategyCertStoreProvider>
     {
         private readonly string dummyThumbprint;
@@ -42,6 +49,144 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests.AlwaysEncrypted
                 rowsFound++;
             }
             Assert.True(rowsFound == 1, "Incorrect number of rows returned in first execution.");
+        }
+
+        /// <summary>Configured Always Encrypted connections used for cached-key regression tests.</summary>
+        public static TheoryData<string> AEConnectionStrings
+        {
+            get
+            {
+                TheoryData<string> data = new();
+                foreach (string connectionString in DataTestUtility.AEConnStrings)
+                {
+                    data.Add(connectionString);
+                }
+                return data;
+            }
+        }
+
+        /// <summary>
+        /// A fresh result set must reject a revoked master key path even after a successful read caches its CEK.
+        /// </summary>
+        [PlatformSpecific(TestPlatforms.Windows)]
+        [ConditionalTheory(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringSetupForAE))]
+        [MemberData(nameof(AEConnectionStrings))]
+        public void ExecuteReader_CachedKeyWithRevokedTrust_Throws(string connectionString)
+        {
+            // Arrange
+            SqlConnectionStringBuilder builder = new(connectionString)
+            {
+                ColumnEncryptionSetting = SqlConnectionColumnEncryptionSetting.Enabled
+            };
+            using SqlConnection connection = new(builder.ConnectionString);
+            bool hadPolicy = SqlConnection.ColumnEncryptionTrustedMasterKeyPaths.TryGetValue(
+                builder.DataSource, out IList<string> originalPolicy);
+            TimeSpan originalTtl = SqlConnection.ColumnEncryptionKeyCacheTtl;
+            try
+            {
+                SqlConnection.ColumnEncryptionKeyCacheTtl = TimeSpan.FromHours(2);
+                SqlConnection.ColumnEncryptionTrustedMasterKeyPaths[builder.DataSource] = new[] { columnMasterKeyPath };
+                connection.Open();
+                // No parameters: each execution receives fresh result metadata rather than cached parameter metadata.
+                string query = $"SELECT FirstName FROM [{tableName}]";
+                using (SqlCommand warmup = new(query, connection))
+                using (SqlDataReader reader = warmup.ExecuteReader())
+                {
+                    Assert.True(reader.Read());
+                    Assert.Equal("Microsoft", reader.GetString(0));
+                }
+                SqlConnection.ColumnEncryptionTrustedMasterKeyPaths[builder.DataSource] = Array.Empty<string>();
+
+                // Act
+                Action read = () =>
+                {
+                    using SqlCommand command = new(query, connection);
+                    using SqlDataReader reader = command.ExecuteReader();
+                    while (reader.Read())
+                    {
+                        reader.GetString(0);
+                    }
+                };
+
+                // Assert
+                SqlException exception = Assert.Throws<SqlException>(read);
+                Assert.Contains("not a trusted key path", exception.Message);
+            }
+            finally
+            {
+                // Cleanup
+                SqlConnection.ColumnEncryptionKeyCacheTtl = originalTtl;
+                if (hadPolicy)
+                {
+                    SqlConnection.ColumnEncryptionTrustedMasterKeyPaths[builder.DataSource] = originalPolicy;
+                }
+                else
+                {
+                    SqlConnection.ColumnEncryptionTrustedMasterKeyPaths.Remove(builder.DataSource);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Async result processing must enforce revoked trust without clearing the warmed CEK cache.
+        /// </summary>
+        [PlatformSpecific(TestPlatforms.Windows)]
+        [ConditionalTheory(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringSetupForAE))]
+        [MemberData(nameof(AEConnectionStrings))]
+        public async Task ExecuteReaderAsync_CachedKeyWithRevokedTrust_Throws(string connectionString)
+        {
+            // Arrange
+            SqlConnectionStringBuilder builder = new(connectionString)
+            {
+                ColumnEncryptionSetting = SqlConnectionColumnEncryptionSetting.Enabled
+            };
+            using SqlConnection connection = new(builder.ConnectionString);
+            bool hadPolicy = SqlConnection.ColumnEncryptionTrustedMasterKeyPaths.TryGetValue(
+                builder.DataSource, out IList<string> originalPolicy);
+            TimeSpan originalTtl = SqlConnection.ColumnEncryptionKeyCacheTtl;
+            try
+            {
+                SqlConnection.ColumnEncryptionKeyCacheTtl = TimeSpan.FromHours(2);
+                SqlConnection.ColumnEncryptionTrustedMasterKeyPaths[builder.DataSource] = new[] { columnMasterKeyPath };
+                await connection.OpenAsync();
+                // No parameters: each execution receives fresh result metadata rather than cached parameter metadata.
+                string query = $"SELECT FirstName FROM [{tableName}]";
+                using (SqlCommand warmup = new(query, connection))
+                using (SqlDataReader reader = await warmup.ExecuteReaderAsync())
+                {
+                    Assert.True(await reader.ReadAsync());
+                    Assert.Equal("Microsoft", reader.GetString(0));
+                }
+                SqlConnection.ColumnEncryptionTrustedMasterKeyPaths[builder.DataSource] = Array.Empty<string>();
+
+                // Act
+                Func<Task> read = async () =>
+                {
+                    using SqlCommand command = new(query, connection);
+                    using SqlDataReader reader = await command.ExecuteReaderAsync();
+                    while (await reader.ReadAsync())
+                    {
+                        reader.GetString(0);
+                    }
+                };
+
+                // Assert
+                SqlException exception = await Assert.ThrowsAsync<SqlException>(read);
+                Assert.Contains("not a trusted key path", exception.Message);
+            }
+            finally
+            {
+                // Cleanup
+                SqlConnection.ColumnEncryptionKeyCacheTtl = originalTtl;
+                if (hadPolicy)
+                {
+                    SqlConnection.ColumnEncryptionTrustedMasterKeyPaths[builder.DataSource] = originalPolicy;
+                }
+                else
+                {
+                    SqlConnection.ColumnEncryptionTrustedMasterKeyPaths.Remove(builder.DataSource);
+                }
+            }
         }
 
         [PlatformSpecific(TestPlatforms.Windows)]

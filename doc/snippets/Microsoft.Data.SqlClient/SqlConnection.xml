@@ -921,6 +921,9 @@ The following example creates a <xref:Microsoft.Data.SqlClient.SqlConnection>, o
       <value>
         The list of trusted master key paths for the column encryption.
       </value>
+      <remarks>
+        Trusted key paths are validated even when the column encryption key is already cached. A cached key does not authorize an untrusted master key path or override a subsequent change to the trusted paths for the server.
+      </remarks>
     </ColumnEncryptionTrustedMasterKeyPaths>
     <CommandTimeout>
       <summary>
