@@ -70,7 +70,7 @@ outcome (including SQL error number when applicable), and the server version on 
 
 ## Prerequisites
 
-- .NET 9 SDK (or Visual Studio 2022 17.12+).
+- The .NET 10 SDK specified in the repository's [global.json](../../../global.json), currently 10.0.109 in the 10.0.1xx feature band. Visual Studio builds require Visual Studio 2022 17.14 or newer.
 - Network connectivity to your Azure SQL Database (server firewall must allow your client IP).
 - For Entra ID authentication modes, valid credentials available through Azure CLI / environment
   variables / managed identity / the WAM broker, depending on the chosen method.
