@@ -10,7 +10,43 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 
 See the [core release notes](release-notes/7.1/7.1.3.md) for platform and dependency details.
 
+### Changed
+
+#### Configured certificate validation also applies to login-only TLS
+
+*What Changed:*
+
+- With `Encrypt=Optional`, `ServerCertificate` is now checked during login-only TLS when
+  `TrustServerCertificate=false`, before the login packet is sent. A configured certificate
+  also requires TLS: an unencrypted connection fails with the existing encryption-not-supported
+  error rather than silently ignoring the certificate.
+  ([#5164](https://github.com/dotnet/SqlClient/pull/5164),
+  [#5179](https://github.com/dotnet/SqlClient/pull/5179))
+
+*Who Benefits:*
+
+- Applications relying on an explicitly configured server certificate receive the same
+  validation in login-only and full-session TLS.
+
+*Impact:*
+
+- **Intentional compatibility change:** affected `Open`/`OpenAsync` calls now fail for a
+  mismatched, unreadable, or invalid certificate file, or when no TLS can be negotiated.
+  Correct the certificate configuration rather than depending on it being ignored.
+  Matching certificates, connections without `ServerCertificate`, and existing Mandatory,
+  Strict, access-token, and `TrustServerCertificate=true` behavior are unchanged.
+
 ### Fixed
+
+- Fixed malformed Always Encrypted enclave-attestation responses allocating or copying
+  components before their lengths were validated. HGS, Azure, and None attestation now
+  reject truncated components and negative, oversized, or inconsistent lengths before
+  allocating or copying the corresponding component buffers.
+  HGS report-package sizes must be self-consistent. Valid responses retain the existing
+  cryptographic verification and session caching; malformed responses fail through the
+  existing attestation-error paths.
+  ([#5162](https://github.com/dotnet/SqlClient/pull/5162),
+  [#5176](https://github.com/dotnet/SqlClient/pull/5176))
 
 - Fixed out-of-range table references in browse-mode result metadata surfacing as
   `IndexOutOfRangeException`. COLINFO table numbers exceeding the preceding TABNAME entries
