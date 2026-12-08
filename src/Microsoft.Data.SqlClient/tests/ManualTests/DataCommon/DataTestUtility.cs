@@ -1292,8 +1292,28 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
 
         public class BaseEventListener : EventListener
         {
-            public readonly List<int> IDs = new();
+            /// <summary>
+            /// Serializes event-ID capture with callbacks from driver and pool threads.
+            /// </summary>
+            private readonly List<int> _ids = new();
+
             public readonly List<EventWrittenEventArgs> EventData = new();
+
+#nullable enable
+            /// <summary>
+            /// Gets a stable snapshot so later callbacks cannot invalidate an enumeration.
+            /// </summary>
+            public int[] IDs
+            {
+                get
+                {
+                    lock (_ids)
+                    {
+                        return _ids.ToArray();
+                    }
+                }
+            }
+#nullable disable
 
             public virtual string Name => EventSourcePrefix;
 
@@ -1314,9 +1334,12 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             {
                 if (Name == eventData.EventSource.Name)
                 {
-                    IDs.Add(eventData.EventId);
-                    EventData.Add(eventData);
-                    OnMatchingEventWritten(eventData);
+                    lock (_ids)
+                    {
+                        _ids.Add(eventData.EventId);
+                        EventData.Add(eventData);
+                        OnMatchingEventWritten(eventData);
+                    }
                 }
             }
 
