@@ -308,6 +308,7 @@ namespace Microsoft.Data.SqlClient.UnitTests.SimulatedServerTests
         //        at Microsoft.Data.SqlClient.SqlConnection.Open(SqlConnectionOverrides overrides)
         //        at Microsoft.Data.SqlClient.SqlConnection.Open()
         //        at Microsoft.Data.SqlClient.UnitTests.SimulatedServerTests.ConnectionFailoverTests.NetworkError_WithUserProvidedPartner_RetryDisabled_ShouldConnectToFailoverPartner() in ConnectionFailoverTests.cs:line 304
+        // Also reported: Assert.Equal() Failure: Values differ; Expected: 1; Actual: 2.
         [Trait("category", "flaky")]
         [Fact]
         public void NetworkError_WithUserProvidedPartner_RetryDisabled_ShouldConnectToFailoverPartner()
@@ -364,6 +365,10 @@ namespace Microsoft.Data.SqlClient.UnitTests.SimulatedServerTests
             Assert.True(server.PreLoginCount >= 1, "Expected the primary to be contacted at least once.");
         }
 
+        // Reported intermittent SqlException: Connection Timeout Expired while consuming the
+        // pre-login handshake acknowledgement from the Failover server.
+        // [Pre-Login] initialization=4; handshake=2996;
+        // Inner System.ComponentModel.Win32Exception: The wait operation timed out.
         [Fact]
         [Trait("category", "flaky")]
         public void NetworkError_WithUserProvidedPartner_RetryEnabled_ShouldConnectToFailoverPartner()
@@ -626,7 +631,9 @@ namespace Microsoft.Data.SqlClient.UnitTests.SimulatedServerTests
             Assert.Fail();
         }
 
+        // Reported intermittent failure: Assert.Equal() Failure: Values differ; Expected: 1; Actual: 2.
         [Fact]
+        [Trait("category", "flaky")]
         public void TransientFault_IgnoreServerProvidedFailoverPartner_ShouldConnectToUserProvidedPartner()
         {
             // Arrange
