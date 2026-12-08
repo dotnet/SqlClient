@@ -20,6 +20,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
     {
         [Trait("Category", "flaky")]
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup), nameof(DataTestUtility.IsNotAzureSynapse))]
+        // Reported failure: Assert.True() Failure; Expected: True; Actual: False.
         public void TvpColumnBoundariesTest()
         {
             Assert.True(RunTestAndCompareWithBaseline());
