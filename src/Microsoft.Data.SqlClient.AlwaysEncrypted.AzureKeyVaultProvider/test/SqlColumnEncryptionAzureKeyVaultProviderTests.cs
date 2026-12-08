@@ -10,6 +10,7 @@ namespace Microsoft.Data.SqlClient.AlwaysEncrypted.AzureKeyVaultProvider.Test
     /// <summary>Verifies key path authorization without requesting a token or contacting a vault.</summary>
     public class SqlColumnEncryptionAzureKeyVaultProviderTests
     {
+        /// <summary>Constructor credential; host validation does not request a token.</summary>
         private static readonly ManagedIdentityCredential s_credential =
             new(ManagedIdentityId.SystemAssigned);
 
@@ -52,6 +53,7 @@ namespace Microsoft.Data.SqlClient.AlwaysEncrypted.AzureKeyVaultProvider.Test
         [Theory]
         [InlineData("keys.example", "https://KEYS.example.:443/keys/k")]
         [InlineData(".Keys.Example.", "https://a.b.keys.example/keys/k")]
+        [InlineData(".b\u00fccher.example\u3002", "https://a.xn--bcher-kva.example/keys/k")]
         [InlineData("b\u00fccher.example", "https://xn--bcher-kva.example/keys/k")]
         [InlineData("XN--BCHER-KVA.example.", "https://b\u00fccher.example/keys/k")]
         [InlineData("localhost", "http://localhost:8443/keys/k")]
@@ -98,6 +100,9 @@ namespace Microsoft.Data.SqlClient.AlwaysEncrypted.AzureKeyVaultProvider.Test
         [InlineData("keys.example/keys", "https://keys.example/keys/k")]
         [InlineData(" keys.example ", "https://keys.example/keys/k")]
         [InlineData("keys.example..", "https://keys.example/keys/k")]
+        [InlineData(".keys.example.\u3002", "https://v.keys.example/keys/k")]
+        [InlineData(".::1", "https://[::1]/keys/k")]
+        [InlineData(".", "https://keys.example/keys/k")]
         [InlineData("xn--.keys.example", "https://xn--.keys.example/keys/k")]
         [InlineData("[::1]:443", "https://[::1]/keys/k")]
         [InlineData("[[::1]]", "https://[::1]/keys/k")]

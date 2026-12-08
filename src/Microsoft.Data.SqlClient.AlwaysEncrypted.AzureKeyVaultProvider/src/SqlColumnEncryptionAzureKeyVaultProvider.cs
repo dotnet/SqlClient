@@ -66,6 +66,7 @@ namespace Microsoft.Data.SqlClient.AlwaysEncrypted.AzureKeyVaultProvider
         /// </summary>
         public readonly string[] TrustedEndPoints;
 
+        /// <summary>Host rules for validation, independent of the public endpoint array.</summary>
         private readonly TrustedEndpointPolicy _trustedEndpointPolicy;
 
         /// <summary>
@@ -137,7 +138,7 @@ namespace Microsoft.Data.SqlClient.AlwaysEncrypted.AzureKeyVaultProvider
 
             if (ReferenceEquals(trustedEndpoints, Constants.AzureKeyVaultPublicDomainNames))
             {
-                _trustedEndpointPolicy = TrustedEndpointPolicy.AzureDomains;
+                _trustedEndpointPolicy = TrustedEndpointPolicy.s_azureDomains;
             }
             else
             {
