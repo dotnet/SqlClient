@@ -30,10 +30,6 @@ namespace Microsoft.Data.SqlClient.UnitTests.ManagedSni
         /// only worker of an exclusive scheduler, for both single- and multiple-address queries.
         /// </summary>
         /// <param name="addressCount">The number of loopback addresses to query in parallel.</param>
-        // Reported failure: Assert.Equal() Failure: Collections differ
-        // Expected: byte[] [5, 1, 0, 66]
-        // Actual:   null
-        [Trait("category", "flaky")]
         [Theory]
         [InlineData(1)]
         [InlineData(2)]
