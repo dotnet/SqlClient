@@ -245,6 +245,7 @@ namespace Microsoft.Data.SqlClient.UnitTests.SimulatedServerTests
         }
 
         [Fact]
+        // Flaky: Assert.Equal() Failure: Values differ; Expected: 1; Actual: 2.
         [Trait("Category", "flaky")]
         public void NetworkError_WithUserProvidedPartner_RetryDisabled_ShouldConnectToFailoverPartner()
         {
@@ -298,6 +299,10 @@ namespace Microsoft.Data.SqlClient.UnitTests.SimulatedServerTests
         }
 
         [Fact]
+        // Flaky: Microsoft.Data.SqlClient.SqlException: Connection Timeout Expired while consuming
+        // the pre-login handshake acknowledgement when connecting to the Failover server.
+        // [Pre-Login] initialization=4; handshake=2996.
+        // Inner System.ComponentModel.Win32Exception: The wait operation timed out.
         [Trait("Category", "flaky")]
         public void NetworkError_WithUserProvidedPartner_RetryEnabled_ShouldConnectToFailoverPartner()
         {
@@ -541,6 +546,8 @@ namespace Microsoft.Data.SqlClient.UnitTests.SimulatedServerTests
         }
 
         [Fact]
+        // Flaky: Assert.Equal() Failure: Values differ; Expected: 1; Actual: 2.
+        [Trait("category", "flaky")]
         public void TransientFault_IgnoreServerProvidedFailoverPartner_ShouldConnectToUserProvidedPartner()
         {
             // Arrange

@@ -228,6 +228,8 @@ namespace Microsoft.Data.SqlClient.UnitTests.SimulatedServerTests
         [Theory]
         [InlineData(true)]
         [InlineData(false)]
+        // Flaky: Assert.Equal() Failure: Values differ; Expected: 1; Actual: 2.
+        [Trait("category", "flaky")]
         public async Task NetworkDelay_RetryDisabled_Async(bool multiSubnetFailoverEnabled)
         {
             // Arrange
