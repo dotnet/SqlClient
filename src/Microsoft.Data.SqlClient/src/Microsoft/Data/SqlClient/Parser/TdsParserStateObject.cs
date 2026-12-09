@@ -292,15 +292,6 @@ namespace Microsoft.Data.SqlClient.Parser
         // This is a test hook to enable testing of the retry paths.
         // When set to true, almost every possible retry point will be attempted.
         // This will drastically impact performance.
-        //
-        // Sample code to enable:
-        //
-        //    Type type = typeof(SqlDataReader).Assembly.GetType("Microsoft.Data.SqlClient.TdsParserStateObject");
-        //    System.Reflection.FieldInfo field = type.GetField("_forceAllPends", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
-        //    if (field != null) {
-        //        field.SetValue(null, true);
-        //    }
-        //
         internal static bool s_forceAllPends = false;
 
         // set this while making a call that should not block.
@@ -561,7 +552,18 @@ namespace Microsoft.Data.SqlClient.Parser
             string hostNameInCertificate,
             string serverCertificateFilename);
 
-        internal abstract uint EnableSsl(ref uint info, bool tlsFirst, string serverCertificateFilename);
+        /// <summary>
+        /// Performs the TLS handshake on the physical connection.
+        /// </summary>
+        /// <param name="info">The SNI SSL options; updated by the transport.</param>
+        /// <param name="tlsFirst"><see langword="true"/> for Strict (TDS 8).</param>
+        /// <param name="serverCertificateFilename">The <c>ServerCertificate</c> option, if any.</param>
+        /// <param name="encryptionInfo">
+        /// Receives what the handshake observed, including when it fails, from transports that can
+        /// observe it; <see langword="null"/> to record nothing.
+        /// </param>
+        /// <returns>The SNI error code.</returns>
+        internal abstract uint EnableSsl(ref uint info, bool tlsFirst, string serverCertificateFilename, Connection.EncryptionInfoAccumulator encryptionInfo);
 
         internal abstract uint CheckConnection();
 
@@ -601,7 +603,18 @@ namespace Microsoft.Data.SqlClient.Parser
 
         internal abstract uint SniGetConnectionId(ref Guid clientConnectionId);
 
-        internal abstract uint WaitForSSLHandShakeToComplete(out SslProtocols protocolVersion);
+        /// <summary>
+        /// Waits for the TLS handshake started by <see cref="EnableSsl"/> to complete.
+        /// </summary>
+        /// <param name="protocolVersion">The negotiated TLS protocol, if reported.</param>
+        /// <param name="encryptionInfo">
+        /// Receives what the completed handshake observed, including when it fails, from transports
+        /// that record it only once the handshake completes; <see langword="null"/> to record nothing.
+        /// </param>
+        /// <returns>The SNI error code.</returns>
+#nullable enable
+        internal abstract uint WaitForSSLHandShakeToComplete(out SslProtocols protocolVersion, Connection.EncryptionInfoAccumulator? encryptionInfo);
+#nullable restore
 
         internal abstract uint DisableSsl();
 
@@ -1680,6 +1693,13 @@ namespace Microsoft.Data.SqlClient.Parser
         {
             Debug.Assert(_syncOverAsync || !_asyncReadWithoutSnapshot, "This method is not safe to call when doing sync over async");
 
+            // Legacy non-PLP lengths are 32-bit protocol values. A malformed 0xFFFFFFFF reaches
+            // here as -1, which must not be treated as an empty value and leave bytes unconsumed.
+            if (!isPlp && length < 0)
+            {
+                throw SQL.ParsingErrorLength(ParsingErrorState.CorruptedTdsStream, length);
+            }
+
             byte[] buf = null;
             RequestContinue(true);
             (bool canContinue, bool _, bool isContinuing) = GetSnapshotStatuses();
@@ -1711,6 +1731,9 @@ namespace Microsoft.Data.SqlClient.Parser
                     }
                 }
 
+                // Keep the established single-allocation/copy behavior for valid non-PLP values.
+                // The signed length check above caps the wire's unsigned 32-bit length at int.MaxValue
+                // and avoids repeated allocations and copies on this performance-sensitive path.
                 if (buf == null || buf.Length < length)
                 {
                     buf = new byte[length];

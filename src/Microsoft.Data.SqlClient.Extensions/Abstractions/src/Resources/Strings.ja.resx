@@ -1,0 +1,54 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <data name="SQL_CannotCreateAuthProvider" xml:space="preserve">
+    <value>'{0}' の種類 '{1}' の認証プロバイダーをインスタンス化できませんでした。</value>
+  </data>
+  <data name="SQL_CannotCreateAuthInitializer" xml:space="preserve">
+    <value>型 '{0}' を持つ SqlAuthenticationInitializer をインスタンス化できませんでした。</value>
+  </data>
+  <data name="SQL_UnsupportedAuthenticationByProvider" xml:space="preserve">
+    <value>プロバイダー '{0}' は認証 '{1}' をサポートしていません。</value>
+  </data>
+  <data name="SQL_UnsupportedAuthentication" xml:space="preserve">
+    <value>認証 '{0}' はサポートされていません。</value>
+  </data>
+  <data name="SQL_InvalidAuthenticationProviderCollection" xml:space="preserve">
+    <value>認証構成プロパティ 'providers' は ProviderSettingsCollection である必要があります。</value>
+  </data>
+  <data name="SQL_InvalidAuthenticationBrokerValue" xml:space="preserve">
+    <value>'useWamBroker' の認証構成値 '{0}' は無効です。'true' または 'false' が必要です。</value>
+  </data>
+  <data name="SQL_MissingAuthenticationConfigurationProperty" xml:space="preserve">
+    <value>認証構成にプロパティ '{0}' がありません。</value>
+  </data>
+  <data name="SQL_InvalidAuthenticationConfigurationPropertyType" xml:space="preserve">
+    <value>認証構成プロパティ '{0}' は文字列である必要があります。</value>
+  </data>
+  <data name="SQL_InvalidAuthenticationConfigurationHandler" xml:space="preserve">
+    <value>認証構成セクション '{0}' はハンドラー '{1}' を使用する必要があります。'{2}' が見つかりました。</value>
+  </data>
+  <data name="SQL_InvalidAuthenticationInitializerInstance" xml:space="preserve">
+    <value>構成された初期化子は、null ではない SqlAuthenticationInitializer インスタンスを作成する必要があります。</value>
+  </data>
+  <data name="SQL_InvalidAuthenticationProviderInstance" xml:space="preserve">
+    <value>構成されたプロバイダーは、null ではない SqlAuthenticationProvider インスタンスを作成する必要があります。</value>
+  </data>
+  <data name="SQL_CannotRegisterAuthProvider" xml:space="preserve">
+    <value>構成された認証プロバイダー '{1}' をメソッド '{0}' に登録できませんでした。</value>
+  </data>
+  <data name="SQL_EmptyAccessToken" xml:space="preserve">
+    <value>AccessToken を null または空の値にすることはできません。</value>
+  </data>
+</root>
