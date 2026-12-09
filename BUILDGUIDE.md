@@ -40,6 +40,39 @@ This repository uses .NET local tools (e.g. PowerShell) that must be restored be
 dotnet tool restore
 ```
 
+### PowerShell Modules
+
+Before using scripts or tests that need PowerShell resources, run from the repository root:
+
+```console
+dotnet tool restore
+dotnet build build.proj -t:RestorePowerShellModules
+```
+
+Add or update resource versions in [`powershell-modules.json`](powershell-modules.json).
+The target uses PSResourceGet from the restored PowerShell tool and the anonymous feed in
+[`PowerShell.config`](PowerShell.config). It reuses exact installed versions and installs
+missing resources for the current user, without clobbering existing commands or falling
+back to other sources.
+Automatic credential-provider selection is disabled for anonymous feed access.
+Timeouts and transient HTTP download failures are retried up to three total attempts,
+waiting 5 and 10 seconds between attempts. Other errors fail immediately, and the final
+download failure is propagated without changing the configured feed or pinned version.
+Restore and consumption must use the same user.
+Consumers import modules normally; the manifest pins installation, not runtime resolution.
+Run restore explicitly after manifest changes or on a new machine/user. It does not build
+the driver, run tests, or install OS-level tools.
+
+Pipelines run the same restore after .NET tool restore through
+`eng/pipelines/common/steps/restore-powershell-modules.yml`:
+
+```console
+dotnet build tools/targets/RestorePowerShellModules.targets -t:RestorePowerShellModules
+```
+
+The standalone entry point also works locally and with older package-producing commits.
+Account setup/cleanup and certificate scripts only consume prerequisites; they never install modules.
+
 ## Developer Workflow
 
 Once you've cloned the repository and made your changes to the codebase, it is time to build, test, and optionally
@@ -60,14 +93,14 @@ package the project. The `build.proj` file provides convenient targets to accomp
 
 From the root of your repository, run `dotnet build` against `build.proj` with a build target, following this pattern:
 
-```text
+```bash
 dotnet build build.proj -t:<build_target> [optional_parameters]
 ```
 
 Since `build.proj` is the only project file in the repo root, it can be omitted when building from
 the root:
 
-```text
+```bash
 dotnet build -t:<build_target> [optional_parameters]
 ```
 
@@ -91,7 +124,8 @@ extend the driver's runtime support below .NET Framework 4.6.2 or .NET 10.
 | Driver reference and unsupported-platform assemblies | `net462;net10.0;netstandard2.0` |
 | Existing dual-target tests, stress projects, and their shared helpers | `net462;net10.0` |
 | Modern-only projects, including performance tests | `net10.0` |
-| AKV Provider, Abstractions, Logging, and standard-only test utilities | `netstandard2.0` only |
+| Abstractions | `net462;netstandard2.0;net10.0` |
+| AKV Provider, Logging, and standard-only test utilities | `netstandard2.0` only |
 | Azure extensions | `net462;netstandard2.0` |
 | Microsoft.SqlServer.Server (independently versioned; unchanged here) | `net46;netstandard2.0` |
 | PackageCompatibility tool and tests (xUnit v3) | `net481;net10.0` |
@@ -174,7 +208,7 @@ information about test procedures, including config file setup, see [TESTGUIDE.m
 
 From the root of your repository, run `dotnet build` against `build.proj` with a test target, following this pattern:
 
-```text
+```bash
 dotnet build -t:<test_target> [optional_parameters]
 ```
 
@@ -196,11 +230,32 @@ PowerShell script tests. The tool test targets use their own runner options rath
 test parameters below; see the [PackageCompatibility](tools/PackageCompatibility/README.md) and
 [PackageValidator](tools/PackageValidator/README.md) guides.
 
+Authentication registry, callback, switch, formatter and exception tests are ordinary xUnit tests
+under `src/Microsoft.Data.SqlClient.Extensions/Abstractions/test`. Run this focused target on Linux:
+
+```bash
+dotnet build build.proj -t:TestAbstractions -p:TestFramework=net10.0 -p:ReferenceType=Project
+```
+
+Signed Abstractions builds use the repository test public key for their `InternalsVisibleTo`
+grant in Package mode. Pass `-p:ReferenceType=Package` together with `SigningKeyPath` and
+`TestSigningKeyPath` to run signed tests. `TestAbstractions` prepares the Logging package unless
+`SkipDependencyPack=true` and forwards the selected reference mode, versions and signing keys.
+The test project still references Abstractions directly; its Logging dependency follows the
+selected reference mode. Signed Project builds intentionally omit test access.
+
+The executable current/legacy app.config compatibility harness is deferred to
+[#4817](https://github.com/dotnet/SqlClient/pull/4817); its scenario project and test target are
+not available in this layer. Executing `net462` tests requires Windows; a Linux cross-build is
+not runtime validation.
+
 > [!TIP]
 > In project-reference mode, test targets automatically build their dependencies. In package mode,
 > prepare the referenced packages first; see [Package Mode Builds](#package-mode-builds).
 
 A selection of parameters for test targets in `build.proj` relevant to common developer workflows can be found below:
+
+For opt-in real-server failover coverage, see the [BAG and database-mirroring test instructions](src/Microsoft.Data.SqlClient/tests/ManualTests/SQL/MirroringTest/README.md). These tests belong to `ManualTests`, require a prepared lab, and must be explicitly selected because normal test filters exclude their `interactive` category.
 
 <!-- markdownlint-disable MD060 -->
 
@@ -224,25 +279,25 @@ metacharacters such as `&`, `|`, or parentheses.
 Run Microsoft.Data.SqlClient unit tests:
 
 ```bash
-dotnet build -t:TestSqlClientUnit -p:TestFramework=net10.0
+dotnet build -t:TestSqlClientUnit
 ```
 
 Run Microsoft.Data.SqlClient manual test set 2:
 
 ```bash
-dotnet build -t:TestSqlClientManual -p:TestFramework=net10.0 -p:TestSet=2
+dotnet build -t:TestSqlClientManual -p:TestSet=2
 ```
 
 Run Microsoft.Data.SqlClient functional tests against x86 dotnet:
 
-```powershell
-dotnet build -t:TestSqlClientFunctional -p:TestFramework=net10.0 -p:DotnetPath='C:\path\to\dotnet\x86\'
+```bash
+dotnet build -t:TestSqlClientFunctional -p:DotnetPath='C:\path\to\dotnet\x86\'
 ```
 
 Run all Microsoft.Data.SqlClient.Extensions.Azure unit tests, including interactive, but excluding failing tests:
 
 ```bash
-dotnet build -t:TestAzure -p:TestFramework=net10.0 -p:TestFilters="category!=failing"
+dotnet build -t:TestAzure -p:TestFilters=category!=failing
 ```
 
 Run Microsoft.Data.SqlClient functional tests against the .NET 10 runtime:
@@ -253,11 +308,55 @@ dotnet build -t:TestSqlClientFunctional -p:TestFramework=net10.0
 
 ### Packaging Projects
 
+#### Consumer family-version check
+
+The Microsoft.Data.SqlClient package owns `ValidateSqlClientFamilyPackageVersions` and
+ships it as `Microsoft.Data.SqlClient.targets` in both `build/` and `buildTransitive/`.
+NuGet imports it into direct consumers and transitive PackageReference consumers (unless
+build assets are excluded). When Microsoft.Data.SqlClient is present in the consuming
+package graph, it anchors comparisons against installed family members. Installed Logging,
+Abstractions, Extensions.Azure, and AKV packages must match the resolved SqlClient version
+exactly, including prerelease labels. Optional family packages are not required; independently
+versioned Microsoft.SqlServer.Server and native SNI packages are excluded. The target uses
+resolved compile/runtime package metadata or the active legacy `packages.config`
+(including `packages.<project-name>.config`), not
+assembly versions or declared version ranges, and skips design-time builds.
+Missing version metadata or a missing SqlClient anchor is not guessed.
+
+**SQLCLIENT001** warns when installed family versions differ; by default, the check
+does not fail the build. Upgrade them together; historical extension `1.0.0` versions
+are not automatically mapped to driver `7.0.0`/`7.0.1`. To suppress the warning, set
+`-p:SqlClientEnforceFamilyVersions=false` (or that property in the consumer
+project). It suppresses this check only, not incompatibilities.
+NuGet buildTransitive assets can propagate through project-reference chains when a
+referenced project consumes SqlClient as a package. Project-mode repository builds
+reference SqlClient's source project directly, so they do not import its packaged
+targets and are not validated by this consumer target.
+
+Restore [.NET tools and PowerShell modules](#powershell-modules) first, then run:
+
+```powershell
+dotnet tool run pwsh -- -NoProfile -Command '
+    Import-Module Pester
+    Invoke-Pester -Path ./src/Microsoft.Data.SqlClient/tests/VersionChecks/VersionChecks.Tests.ps1 -CI
+'
+```
+
+The parameterized Pester suite creates small family-package fixtures in a private local
+feed, with the SqlClient fixture carrying the real shipped target, and verifies automatic
+imports for both direct and transitive package consumers. It also checks that the real
+SqlClient nuspec packs that target into `build/` and `buildTransitive/`, so no driver
+build is needed. It uses a unique directory under `tests/VersionChecks` and removes that
+directory on completion; no SQL Server is required.
+Add `-Tag Synthetic` to `Invoke-Pester` to run only the metadata and legacy manifest
+matrix without packing consumer fixtures.
+The suite is available for local execution only. PR and OneBranch pipelines do not run it.
+
 Just like building and testing the various projects in this repository, packaging the projects into NuGet packages is
 also handled by `build.proj`. From the root of your repository, run `dotnet build` against `build.proj` with a pack target,
 following this pattern:
 
-```text
+```bash
 dotnet build -t:<pack_target> [optional_parameters]
 ```
 
@@ -353,6 +452,100 @@ adding a separate `src/` root without source-control metadata can remap tracked 
 while Source Link only maps `/_/`. NuGet Package Explorer reports this as
 **Contains untracked sources (obj)** for both Source Link and Deterministic, even when all `obj`
 sources are embedded and the compiler's deterministic flag is enabled.
+
+## PR XML Documentation Validation
+
+The `sqlclient-pr` pipeline validates documentation snippets in `doc/snippets` and the Abstractions
+and Azure extension `doc` directories, plus XML documentation inside all produced NuGet packages,
+using the shared offline validator at
+[`eng/pipelines/common/scripts/validate-xml-docs.ps1`](eng/pipelines/common/scripts/validate-xml-docs.ps1).
+The validation stage depends only on packing, so it can run in parallel with tests without waiting
+for test secrets.
+It takes the successful pack job's artifact name as a parameter rather than rebuilding.
+The caller supplies the pack output expression, preserving the correct artifact across job retries.
+
+Error-severity findings fail PR validation, including malformed cross-references, missing package
+documentation, and incorrect `lib/` versus `ref/` documentation trimming. The JSON report is
+published as `xml_docs_validation_attempt<N>` even when documentation validation fails.
+
+## OneBranch Validation
+
+Both OneBranch pipelines default **Fail on validation errors**
+(`failOnValidationError`) to `true`. Localization, XML documentation, and package
+validation findings fail the build by default. Select `false` at queue time to
+report findings as warnings so pending translations do not block the rest of a
+build. Official builds also support this report-only mode, including release runs;
+keep the default `true` when validation findings must block publication.
+
+This flag is independent of **Fail on SDL errors** (`failOnSdlError`). Neither flag
+turns missing or malformed validation inputs into success. Localization report-only
+mode marks findings as `SucceededWithIssues`; it does not claim that translations
+passed validation.
+
+## OneBranch Symbol Publishing
+
+Both OneBranch pipelines expose **Skip symbol publishing polling**
+(`skipSymbolPublishingPolling`), defaulting to `false` to preserve the existing
+status check. It has no effect unless **Publish symbols** (`publishSymbols`) is enabled.
+
+When enabled, symbols are still uploaded and publishing requests are submitted to
+the selected internal and public symbol servers for every built package. Token,
+registration, and submission errors still fail the job. The script skips the
+subsequent status query and logs a warning that publishing completion and results
+have not been verified.
+
+Package release still depends on the symbol-publishing stage when `publishSymbols`
+is enabled. With polling skipped, that dependency waits only for successful
+request submission, not symbol availability. With the default setting, the
+existing status check rejects terminal failures but does not wait for pending
+requests to complete.
+
+## Localization Validation
+
+OneBranch validates localized resources before building the SqlClient and Abstractions
+assemblies. Each caller explicitly supplies its resource directory and isolated allowlist
+section in [LocalizationValidationAllowlist.jsonc](.config/LocalizationValidationAllowlist.jsonc):
+`SqlClient` for the driver and `Abstractions` for Abstractions. Each owner contains
+localized filenames mapped to lists of resource keys approved to match English.
+The script defaults to `SqlClient` for direct callers.
+The JSONC file supports comments for documenting approved exceptions.
+
+### Allowlist schema
+
+The file is a JSON object with three levels:
+
+1. **Resource owner**: `SqlClient` or `Abstractions`, selecting an independent exception set.
+2. **Localized resource filename**: `Strings.<culture>.resx`, relative to that owner's
+   resource directory. Filenames are case-sensitive.
+3. **Resource keys**: an array of case-sensitive key names approved to have localized
+   values exactly equal to their non-empty English values in `Strings.resx`.
+
+For example, this abbreviated configuration permits `DataCategory_Xml` to remain
+identical to English in the driver's French resources, but grants no Abstractions exceptions:
+
+```jsonc
+{
+  "SqlClient": {
+    // Approved for this resource owner and culture only.
+    "Strings.fr.resx": ["DataCategory_Xml"]
+  },
+  "Abstractions": {}
+}
+```
+
+Use an empty object (`{}`) for an owner with no exceptions, and omit filenames that need
+none. The selected owner section must exist; the validator never borrows another owner's
+exceptions. Each filename must exist in the selected resource directory. Each listed key
+must be non-empty, unique within its array, and present with a non-empty English value.
+
+Exceptions permit English-value matches only: they do not excuse missing resource keys,
+empty translations, or keys absent from the English resource file. Remove an exception
+when its localized value changes; stale exceptions are reported as validation findings.
+Only add verified, intentional English matches, not strings still awaiting translation.
+
+The existing `failOnValidationError` flag controls whether findings fail the build or
+are reported as warnings. Missing or malformed validator inputs always fail. Do not
+allowlist untranslated development strings merely to make validation pass.
 
 ## Versioning
 
@@ -546,16 +739,19 @@ $ sqlcmd -S localhost -U "<user>"
 
 Omit `-P` so `sqlcmd` prompts for the password instead of placing it in shell history.
 
-The default `runnerconfig.jsonc` expects a database named `sqlclient-perf-db`,
-but you may change the config to use any existing database.  The benchmarks
+The default `runnerconfig.default.jsonc` expects a database named
+`sqlclient-perf-db`, but you may change the generated `runnerconfig.jsonc`
+to use any existing database.  The benchmarks
 create and drop their own tables (typically prefixed with `perf_`) in this
 database; other existing tables are left untouched.
 
 ### Configure Runner
 
-Configure the benchmarks by editing the `runnerconfig.jsonc` file directly in the
+Configure the benchmarks by editing the `runnerconfig.jsonc` file in the
 `PerformanceTests` directory with an appropriate connection string and benchmark
-settings:
+settings. If the file does not exist, the build creates it from
+`runnerconfig.default.jsonc`; `runnerconfig.jsonc` is ignored by git so local
+connection strings and benchmark settings can stay local.
 
 ```jsonc
 {
@@ -602,11 +798,10 @@ the current working directory. Run the commands below from the `PerformanceTests
 directory, or set the configuration environment variables to absolute file paths.
 Configuration-only edits do not require rebuilding the benchmark binaries.
 
-Optionally, to keep local configuration out of your git workspace,
-copy `runnerconfig.jsonc` to a new file, make your edits
-there, and then specify the new file with the RUNNER_CONFIG environment
-variable. The same approach works for `datatypes.json` via the
-`DATATYPES_CONFIG` environment variable.
+Optionally, to avoid requiring a build after each config change, copy
+`runnerconfig.jsonc` to a new file, make your edits there, and then specify the
+new file with the RUNNER_CONFIG environment variable. The same approach works
+for `datatypes.json` via the `DATATYPES_CONFIG` environment variable.
 
 PowerShell:
 

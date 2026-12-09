@@ -50,7 +50,7 @@ This project includes several key products and libraries that facilitate SQL Ser
 - **Data Encryption**: Supports data encryption for secure data transmission.
 - **Logging and Diagnostics**: Provides event source tracing diagnostic capabilities for troubleshooting.
 - **Failover Support**: Handles automatic failover scenarios for high availability.
-  - Compatibility switch: `Switch.Microsoft.Data.SqlClient.UseLegacyFailoverAlternationOnLoginSqlErrors` (default `false`) can restore legacy alternation behavior in `LoginWithFailover` for login-phase SQL errors.
+  - Compatibility switch: `Switch.Microsoft.Data.SqlClient.UseLegacyFailoverAlternationOnLoginSqlErrors` (default `true`) preserves legacy alternation behavior in `LoginWithFailover` for login-phase SQL errors. Explicitly set `false` for the 7.1 login-error guard.
 - **Cross-Platform Support**: Compatible with .NET Framework 4.6.2+ on Windows and .NET 10+ on Windows, Linux, and macOS.
 - **Column Encryption AKV Provider**: Supports Azure Key Vault (AKV) provider for acquiring keys from Azure Key Vault to be used for encryption and decryption.
 
@@ -104,7 +104,22 @@ When a new issue is created, follow these steps:
 - Follow a test-driven approach: write failing tests before implementing fixes.
 - **Cover both sync and async code paths** where the API exposes both variants (e.g., `Open`/`OpenAsync`, `ExecuteReader`/`ExecuteReaderAsync`). Sync and async implementations often differ internally.
 - Use the existing test framework in the `tests/` directory.
-- Follow the naming conventions and structure of existing tests.
+- Read and follow the [test authoring rules](instructions/testing.instructions.md#writing-tests).
+  They are mandatory for unit tests and strongly recommended for manual and functional tests;
+  older neighboring tests do not override them.
+- Use commented Arrange, Act, Assert, Cleanup sections in order; Act and Assert are required.
+  Include Arrange only for needed setup and Cleanup only for special teardown. Comment each group
+  of steps within a section to explain what happens and, when unclear, why.
+- Use `[MemberData]` with a declared `TheoryData<...>` return type for non-constant theory data;
+  never use `[ClassData]` for it.
+- Keep `{ClassName}Tests.cs` focused on that class and mirror its source folder under `UnitTests/`.
+  Name tests `{MethodName}_{Input}_{ExpectedOutput}` without the tested class name.
+- Put unit-only utilities in `tests/UnitTests/Utilities/` and utilities shared across test projects
+  in TestCommon (`tests/Common/`), excluding fuzz, stress, and performance projects from this rule.
+- Split separate scenarios into separate tests; do not select behavior with switches or flags,
+  including sync/async switches. Use theories only to vary inputs for the same behavior.
+- Verify that tests exercise the intended behavior and assert outcomes that detect regressions.
+  Confirm the intended tests actually ran; skipped tests or zero matches do not establish coverage.
 - Ensure tests are comprehensive and cover edge cases.
 - If the issue involves changes to public APIs, update the corresponding `ref/` projects to reflect those changes.
 - Add sample code snippets in the 'doc/samples/' directory to demonstrate the new or fixed functionality and link them in the documentation in `doc/` folder.
@@ -123,6 +138,18 @@ When a new issue is created, follow these steps:
   - [ ] Ensure no breaking changes introduced
 - Ensure the PR passes all CI checks before merging.
 
+### Pull Request Milestones
+
+- Milestone assignment is a maintainer responsibility, not an agent responsibility. This applies
+  to all agents, including Agent merge.
+- Do not set, replace, or remove a PR milestone unless the user explicitly identifies the PR as
+  a backport or specifies its intended milestone. If the intended milestone is unclear, ask the
+  user rather than inferring it from available open milestones, branch names, or package versions.
+- Preserve human milestone changes, including removal of a milestone. Do not undo them based on
+  an earlier assignment or instruction; a later explicit user instruction is required to change them.
+- A failing milestone check is not authorization to change milestone settings or move a PR into
+  an open milestone. Report the check as a maintainer-action blocker instead.
+
 ### ✅ Closing Issues
 - Add a comment summarizing the fix and referencing the PR
 
@@ -132,8 +159,9 @@ When a new issue is created, follow these steps:
 - Tag reviewers based on `CODEOWNERS` file
 
 ## 🌿 Branch Naming
-- All branches created by AI agents **must** use the `dev/automation/` prefix (e.g. `dev/automation/fix-connection-timeout`).
-- Do **not** create branches directly under `main`, `dev/`, or any other top-level prefix.
+- **Interactive agents**, working under direct human guidance, may create and use branches under `dev/<name>/` when the human specifies or approves the namespace and branch name (e.g., `dev/paul/aot/phase-1.1`).
+- **Autonomous agents**, working without interactive human direction, **must** create branches under `dev/automation/` (e.g., `dev/automation/fix-connection-timeout`).
+- Do **not** create branches outside these namespaces or directly under `dev/`.
 
 ## 🧠 Contextual Awareness
 - All source code is in `src/Microsoft.Data.SqlClient/src/`. Do NOT add code to legacy `netfx/src/` or `netcore/src/` directories.

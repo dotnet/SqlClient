@@ -19,6 +19,38 @@ This package supports:
 The implementation targets `net462;net10.0`. Reference and unsupported-platform assemblies also
 retain `netstandard2.0`; that target does not extend supported driver runtimes.
 
+### SqlClient family version validation
+
+This package ships a consumer MSBuild target in `build/` and `buildTransitive/`.
+NuGet imports it for direct package consumers and transitive PackageReference
+consumers. After package/reference resolution it compares installed
+`Microsoft.Data.SqlClient.Internal.Logging`, `Microsoft.Data.SqlClient.Extensions.Abstractions`,
+`Microsoft.Data.SqlClient.Extensions.Azure`, and
+`Microsoft.Data.SqlClient.AlwaysEncrypted.AzureKeyVaultProvider` package versions
+against the **resolved Microsoft.Data.SqlClient package version**. Optional packages are
+not required. `Microsoft.SqlServer.Server` and native SNI packages are excluded.
+
+Versions must match exactly, including prerelease labels; a mismatch emits the
+**SQLCLIENT001** warning rather than failing the build by default. Upgrade all installed
+family packages together.
+Historical extensions numbered `1.0.0` are not mapped to driver `7.0.0`/`7.0.1`.
+The check uses resolved compile/runtime asset metadata for PackageReference and
+installed versions in the active `packages.config` for legacy consumers. A
+`packages.<project-name>.config` file takes precedence over `packages.config`;
+spaces in the project name are replaced with underscores, matching NuGet.
+It does not check assembly versions, restore ranges, or API compatibility. Assets
+missing version metadata and builds without a Microsoft.Data.SqlClient version anchor
+are skipped. Design-time builds are skipped.
+
+To suppress the warning, set `SqlClientEnforceFamilyVersions=false` in the
+consumer project or pass `-p:SqlClientEnforceFamilyVersions=false`. This disables
+only this build check; it does not make mixed versions compatible. Excluding the
+package's build assets also prevents target import. NuGet buildTransitive targets
+can propagate through project-reference chains when a referenced project consumes
+Microsoft.Data.SqlClient as a package. A direct project reference to SqlClient's
+source project does not import its packaged targets, so this check does not enforce
+in-tree Project-mode versions.
+
 ## Installation
 
 Install the package via NuGet:
@@ -62,6 +94,29 @@ Install-Package Microsoft.Data.SqlClient.Extensions.Azure
 ```
 
 This package provides the `ActiveDirectoryAuthenticationProvider`, which uses `Azure.Identity` credential types supplied by [Azure.Core](https://www.nuget.org/packages/Azure.Core) to handle token acquisition, caching, and credential management.
+
+The authentication registry and `SqlAuthenticationInitializer` now live in
+`Microsoft.Data.SqlClient.Extensions.Abstractions`; existing driver type names are forwarded.
+`SqlAuthenticationProvider.GetProvider` and `SetProvider` work directly without a reflective
+bridge to the driver. Configuration registrations take precedence over application registrations,
+which take precedence over discovered Azure defaults.
+
+For explicit registration in trimmed and NativeAOT .NET 10 applications, disable reflective Azure
+discovery and authentication app.config loading at publish time, then construct and register a
+provider for each required method before opening connections. Trimmed JIT applications may retain
+enabled reflection paths when they preserve the configuration infrastructure, handlers, providers,
+initializers and discovered Azure contracts. Enabled paths report trimming/dynamic-code warnings.
+They are not removed automatically. The switches
+`Switch.Microsoft.Data.SqlClient.EnableAppConfig` and
+`Switch.Microsoft.Data.SqlClient.EnableAzureExtensionDiscovery` default to `true` and are cached
+on first access. Recoverable initialization failures emit diagnostic guidance through
+`Microsoft.Data.SqlClient.EventSource` (Informational level, Trace keyword `0x2`).
+Recoverable bootstrap failures do not block explicit application registration or lookup of
+usable registrations. Failed explicit methods cannot fall back to old/default providers;
+initializer failure prevents defaults for otherwise-unregistered methods. Register a provider
+as a workaround, or correct the cause and restart the application. Fatal bootstrap failures
+propagate without being cached by the registry; later access can retry and repeat side effects
+if execution continues. Detailed activation causes are not attached to the connection exception.
 
 With this package reference, you can continue to use Entra ID authentication modes directly in your connection string:
 

@@ -31,10 +31,11 @@ extends: v1/Perf.Test.Job.yml@PerfTemplates
       │   SCPs <testResultsSubDir> back, publishes it, tears the VM down)
       ▼
 ON THE VM  ── run-perf-tests.{sh,ps1}
-      1. Install the .NET SDK pinned by global.json (+ the .NET 10.0 runtime).
+      1. Install the .NET SDK pinned by global.json (+ the .NET 10.0 runtime), then run
+         dotnet tool restore from the repository root before building.
       2. Create the perf database on the VM's SQL Server.
       3. Inject the VM SQL connection string into runnerconfig.
-      4. Baseline pass  → MDS <baselineVersion> from NuGet.org (Package mode)   → results/baseline/
+      4. Baseline pass  → MDS <baselineVersion> from the governed feed (Package mode) → results/baseline/
          (PR pipeline: MDS built from the <baselineSourceRef> source tree)
       5. Current  pass  → MDS built from source (ProjectReference)              → results/current/
          (both pinned to PERF_CLIENT_CPUS; interleaved per-unit by default, or two full
@@ -60,20 +61,23 @@ context variables are available (the VM is behind NAT and lacks the pipeline ide
 | `platform` | `linux` | `linux` or `windows` VM + client. |
 | `dotnetFramework` | `net10.0` | TFM the benchmarks run against (`net10.0` only). |
 | `testTimeoutMinutes` | `180` | Template timeout waiting for the VM run. |
-| `baselineVersion` | `7.0.2` | **Baseline Version** — released MDS the branch is compared against. Empty = current-only (no baseline pass / comparison). |
+| `baselineVersion` | `latest` | Highest stable MDS version in the governed feed, resolved at run time. Pin an explicit version to override. Empty = current-only (no baseline pass / comparison). |
 | `regressionThreshold` | `10` | Percent slowdown (current vs baseline mean) flagged as a regression. |
 | `failOnRegression` | `false` | When `true`, a candidate-slower regression **fails** the run (gate). In interleaved mode only **confirmed** regressions (best-of-N majority) fail. Default off. |
 | `benchmarkRunMode` | `interleaved` | `interleaved` (per-unit baseline↔candidate + best-of-N confirmation) or `sequential` (legacy two full passes). |
 | `confirmationRuns` | `3` | Best-of-N: interleaved passes for a flagged unit before a regression is confirmed. `1` disables confirmation. Interleaved mode only. |
-| `useManagedSniOnWindows` | `false` | SqlClient `UseManagedSniOnWindows` flag. Applied to the runner config for **both** passes on the VM and recorded in `PerfRun.Config`. Default matches the checked-in `runnerconfig.jsonc`. |
-| `useOptimizedAsyncBehaviour` | `true` | SqlClient `UseOptimizedAsyncBehaviour` flag. Applied to both passes and recorded in `PerfRun.Config`. Default matches `runnerconfig.jsonc`. |
-| `useConnectionPoolV2` | `false` | SqlClient `UseConnectionPoolV2` flag. Applied to both passes and recorded in `PerfRun.Config`. Default matches `runnerconfig.jsonc`. |
+| `useManagedSniOnWindows` | `false` | SqlClient `UseManagedSniOnWindows` flag. Applied to the runner config for **both** passes on the VM and recorded in `PerfRun.Config`. Default matches the checked-in `runnerconfig.default.jsonc`. |
+| `useOptimizedAsyncBehaviour` | `true` | SqlClient `UseOptimizedAsyncBehaviour` flag. Applied to both passes and recorded in `PerfRun.Config`. Default matches `runnerconfig.default.jsonc`. |
+| `useConnectionPoolV2` | `false` | SqlClient `UseConnectionPoolV2` flag. Applied to both passes and recorded in `PerfRun.Config`. Default matches `runnerconfig.default.jsonc`. |
 | `enableKustoIngestion` | `true` | **Ingest results into Kusto** — when `false`, the run still benchmarks + compares but skips ingesting into the perf database. When `true`, ingestion additionally requires the `ADX Cluster Variables` group to be populated. |
 
 The following values are **fixed constants** in the pipeline (not parameters or variables), since they
-are invariant for this pipeline: `buildConfiguration = Release`, `sourcesSubDir = dotnet-sqlclient`
-(the multi-repo checkout folder for `self`, which must match the ADO repository name), and
+are invariant for this pipeline: `buildConfiguration = Release` and
 `driverName = Microsoft.Data.SqlClient` (recorded on every row as `DriverName` / `DerivedRunId`).
+
+All three perf pipelines derive `PerfSourceRoot` from `Build.Repository.Name` to match the
+template's multi-repo checkout: `SqlClient` for GitHub's `dotnet/SqlClient`, or `dotnet-sqlclient`
+for Azure Repos. The VM source upload and agent-side post-test scripts use this same root.
 
 ### Kusto (Azure Data Explorer) ingestion variables
 
@@ -93,9 +97,17 @@ cluster/service connection exist.
 
 ### Managing the baseline version
 
-`baselineVersion` is **manually managed**. After each stable release is published to NuGet.org,
-bump the `default` in `sqlclient-perf-pipeline.yml` (e.g. `7.0.2` → the next stable). It can also be
-overridden at queue time without editing the pipeline.
+The **Nightly performance run** schedule runs daily at **06:00 UTC on `main`**,
+even without source changes.
+Manual runs remain available; PRs and commits do not trigger it.
+
+The default `baselineVersion=latest` reads the `governed` source from the repository's `NuGet.config`,
+discovers its NuGet V3 package endpoint, and resolves the highest available stable version once per
+run, excluding prereleases. Baseline restores use the same config and its package source mappings;
+packages must be approved and available in the governed feed. Lookup failures fail the run rather
+than selecting a stale version or skipping comparison. The resolved version is used for the build, comparison,
+baseline build tag, and Kusto metadata, and is saved in `baseline-label.txt`.
+An explicit version can still be supplied at queue time; an empty value runs current-only.
 
 ## PR pipeline (`sqlclient-perf-pr-pipeline.yml`)
 
@@ -107,11 +119,12 @@ pipeline. It differs in exactly two ways:
 | | `sqlclient-perf-pipeline.yml` | `sqlclient-perf-pr-pipeline.yml` |
 | --- | --- | --- |
 | Candidate | branch the run is queued on | branch the run is queued on (unchanged) |
-| Baseline | released NuGet package (`baselineVersion`, default `7.0.2`) | **source of another git ref** (`baselineSourceRef`, default `main`) |
+| Baseline | released NuGet package (`baselineVersion`, default `latest`) | **source of another git ref** (`baselineSourceRef`, default `main`) |
 | Kusto | translates + (optionally) ingests | **never** — no ADX variable group, no translate/ingest steps |
 
-Both pipelines are **manual / queue-time only** (`pr: none`, `trigger: none`): a run occupies a
-dedicated host for hours, so a PR opts into it explicitly.
+The main pipeline is scheduled daily and can also be queued manually. The PR pipeline is
+**manual / queue-time only**: a run occupies a dedicated host for hours, so a PR opts into it
+explicitly. Neither pipeline triggers on PRs or commits (`pr: none`, `trigger: none`).
 
 PR-only parameters (everything else is identical to the table above):
 
@@ -283,9 +296,9 @@ The `PerformanceTests` project references Microsoft.Data.SqlClient two ways, sel
   source tree twice, so the scripts build the `current` variant once and point both passes at it,
   differing only in the runner config each pass is handed. Used by the experiment pipeline.
 
-The VM's `NuGet.config` exposes only the governed feed, and CPM rejects multiple unmapped sources
-(`NU1507`). The baseline pass therefore restores through a **dedicated single-source config**
-(`perf-baseline-nuget.config`, generated at runtime) pointing only at `https://api.nuget.org/v3/index.json`.
+The baseline pass restores through the repository's **`NuGet.config`**, passed explicitly with
+`-p:RestoreConfigFile`. This preserves its governed feed and package source mappings.
+No separate baseline config or direct NuGet.org source is generated.
 
 ### Benchmarks must compile against the oldest baseline
 
@@ -335,6 +348,23 @@ supplies the isolated dedicated host, the tuned SQL instance, and the disjoint c
 | Regression gate | `failOnRegression` threads `--fail-on-regression`; only a **candidate-slower** delta past the threshold fails, and in interleaved mode only after best-of-N confirmation. Default off. |
 | Interleaving | In `interleaved` mode the harness runs **one benchmark unit at a time, baseline then candidate back-to-back**, so both sides see the same host state (see below). |
 | Best-of-N confirmation | A unit flagged in the first interleaved pass is re-run `confirmationRuns` times; a regression is **confirmed** only on a strict majority. Unconfirmed flags are reported but never fail the gate. |
+
+### Windows physical opens
+
+The Windows connection probe measured raw TCP at about 0.06 ms but a physical
+`SqlConnection.Open()` at about 158 ms when the runner used the `sa` SQL login, with the same result
+from native and managed SNI. Changing TLS and TCP acknowledgment settings did not change that
+latency. The Windows image runs SQL Server 2025, which verifies SQL-login passwords with 100,000
+PBKDF2 iterations; Microsoft documents the resulting login-performance impact.
+
+The benchmark process runs through a public-key SSH token, which cannot delegate Windows credentials
+to the VM's private network address. When the injected SQL endpoint resolves to a local interface,
+the Windows harness connects to the same SQL Server 2025 instance over local TCP loopback with
+integrated authentication. It grants the ephemeral VM identity `db_owner` in the perf database; `sa`
+remains unchanged and is used only for one-time setup. External SQL endpoints continue to use the
+injected address and SQL authentication. This stays on SQL Server 2025's supported authentication
+path while preventing password hashing from dominating local tests that intentionally create
+physical connections.
 
 ### Interleaving + best-of-N (run model)
 
@@ -459,8 +489,8 @@ translated NDJSON as the `perf-kusto-payloads` artifact for manual/backfill inge
 
 | Symptom | Likely cause / fix |
 | ------- | ------------------ |
-| `NU1507` during the baseline pass | Multiple NuGet sources under CPM. The baseline uses a single-source config; ensure `perf-baseline-nuget.config` is being passed via `-p:RestoreConfigFile`. |
-| Baseline restore fails to find MDS | `baselineVersion` isn't a published NuGet.org version, or the VM has no outbound access to `api.nuget.org`. |
+| `NU1507` during the baseline pass | Multiple NuGet sources under CPM without package source mappings. Ensure the repository's `NuGet.config` is passed via `-p:RestoreConfigFile` and its mappings are intact. |
+| Baseline restore fails to find MDS | The requested version or one of its dependencies isn't approved and available in the governed feed, or the VM cannot access that feed. |
 | Baseline pass fails to compile: `CS1061 ... does not contain a definition for <member>` | A benchmark calls an MDS API newer than `baselineVersion`. Guard it with the `MDS_GE_<major>` constants and add an older fallback — see [Benchmarks must compile against the oldest baseline](#benchmarks-must-compile-against-the-oldest-baseline). |
 | No comparison / summary | The baseline pass was skipped (empty `baselineVersion` / `baselineSourceRef`) or one pass produced no `*-report-full.json`. |
 | `--switch-under-test is mutually exclusive with --baseline-version and --baseline-source-ref` | A switch experiment was combined with a source baseline. The experiment pipeline never does this; if you are invoking the scripts directly, clear the baseline selector — varying source and config at once makes the delta unattributable. |

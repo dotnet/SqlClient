@@ -13,16 +13,16 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Transactions;
 using Microsoft.Data.Common;
+using Microsoft.Data.Common.ConnectionString;
 using Microsoft.Data.ProviderBase;
 using Microsoft.Data.SqlClient.ConnectionPool;
 using Microsoft.Data.SqlClient.Diagnostics;
 using Microsoft.Data.SqlClient.Internal;
+using Microsoft.Data.SqlClient.Parser;
+using Microsoft.Data.SqlClient.Parser.Login;
+using Microsoft.Data.SqlClient.Parser.Tokens;
 using Microsoft.Data.SqlClient.Utilities;
 using IsolationLevel = System.Data.IsolationLevel;
-
-#if NETFRAMEWORK
-using Microsoft.Data.Common.ConnectionString;
-#endif
 
 namespace Microsoft.Data.SqlClient.Connection
 {
@@ -388,6 +388,7 @@ namespace Microsoft.Data.SqlClient.Connection
             Debug.Assert(connectionOptions is not null, "null connectionOptions");
 
             ConnectionOptions = connectionOptions;
+            MultiSubnetFailover = connectionOptions.MultiSubnetFailover;
             _registeredApplication = registeredApplication;
 
             #if DEBUG
@@ -542,6 +543,38 @@ namespace Microsoft.Data.SqlClient.Connection
         internal SqlConnectionOptions ConnectionOptions { get; }
 
         /// <summary>
+        /// MultiSubnetFailover in effect for this connection. A default (not explicit) value is
+        /// turned off when the resolved protocol is not TCP, or when the server sends a database
+        /// mirroring failover partner.
+        /// </summary>
+        internal bool MultiSubnetFailover { get; private set; }
+
+        // Turns off MultiSubnetFailover when it came from the default, so database mirroring
+        // keeps working. Returns false when it was set explicitly.
+        private bool TryDisableDefaultMultiSubnetFailover()
+        {
+            if (ConnectionOptions.IsMultiSubnetFailoverExplicit)
+            {
+                return false;
+            }
+
+            MultiSubnetFailover = false;
+            return true;
+        }
+
+        // Turns off a default MultiSubnetFailover when SNI will not use TCP only, e.g. named
+        // pipes, shared memory, LocalDB, or a non-TCP alias. An explicit value is kept, so SNI
+        // still reports its existing error for non-TCP protocols.
+        private void ApplyDefaultMultiSubnetFailoverForProtocol(ServerInfo serverInfo)
+        {
+            if (MultiSubnetFailover &&
+                !SqlConnectionOptions.UsesTcpProtocol(serverInfo.ExtendedServerName, LocalAppContextSwitches.UseManagedNetworking))
+            {
+                TryDisableDefaultMultiSubnetFailover();
+            }
+        }
+
+        /// <summary>
         /// The current database for this connection. Null if the connection is not open yet.
         /// </summary>
         internal string CurrentDatabase { get; private set; }
@@ -601,6 +634,24 @@ namespace Microsoft.Data.SqlClient.Connection
             get => CurrentTransaction?.HasParentTransaction == true;
         }
 
+        #nullable enable
+        /// <summary>
+        /// Gets the mutable accumulator for the in-progress physical login attempt, or
+        /// <see langword="null"/> when no login is in progress. Allocated on the first login
+        /// attempt, reset at the start of each physical attempt, written by
+        /// <see cref="TdsParser"/> during the handshake, and released once login completes.
+        /// </summary>
+        internal EncryptionInfoAccumulator? EncryptionInfoAccumulator { get; private set; }
+        #nullable restore
+
+        /// <summary>
+        /// Gets the immutable encryption snapshot for this physical connection. Remains
+        /// <see cref="SqlConnectionEncryptionInfo.Empty"/> until login succeeds, then is shared by
+        /// every <see cref="SqlConnection"/> that later uses this physical connection (including
+        /// pooled reuse and MARS sessions).
+        /// </summary>
+        internal SqlConnectionEncryptionInfo EncryptionInfo { get; private set; } = SqlConnectionEncryptionInfo.Empty;
+
         // @TODO: Make auto-property
         internal DbConnectionPoolIdentity Identity
         {
@@ -620,11 +671,6 @@ namespace Microsoft.Data.SqlClient.Connection
         internal string InstanceName
         {
             get => _instanceName;
-        }
-
-        internal bool Is2008OrNewer
-        {
-            get => _parser.Is2008OrNewer;
         }
 
         /// <summary>
@@ -669,7 +715,12 @@ namespace Microsoft.Data.SqlClient.Connection
         /// </summary>
         internal bool IsLockedForBulkCopy
         {
-            get => !_parser.MARSOn && _parser._physicalStateObj.BcpLock;
+            get
+            {
+                // The parser is released when the connection is disposed, which can happen on another thread.
+                TdsParser parser = _parser;
+                return parser != null && !parser.MARSOn && parser._physicalStateObj.BcpLock;
+            }
         }
 
         /// <summary>
@@ -727,7 +778,7 @@ namespace Microsoft.Data.SqlClient.Connection
 
         internal string RoutingDestination { get; private set; }
 
-        internal RoutingInfo RoutingInfo { get; private set; } = null;
+        internal TdsEnvChangeRoutingInfo RoutingInfo { get; private set; } = null;
 
         internal int ServerProcessId
         {
@@ -1060,9 +1111,9 @@ namespace Microsoft.Data.SqlClient.Connection
                 "unenlisted.",
                 ObjectID);
 
-            // The EnlistTransaction above will return an TransactionEnded event, which causes the
-            // TdsParser to clear the current transaction. In either case, when we're working with
-            // a 2005 or newer server we better not have a current transaction at this point.
+            // The EnlistTransaction above will return a TransactionEnded event, which causes the
+            // TdsParser to clear the current transaction. There must be no current transaction
+            // after unenlisting.
             Debug.Assert(CurrentTransaction == null, "unenlisted transaction with non-null current transaction?");
         }
 
@@ -1097,7 +1148,7 @@ namespace Microsoft.Data.SqlClient.Connection
 
             string transactionName = name ?? string.Empty;
 
-            ExecuteTransaction2005(transactionRequest, transactionName, iso, internalTransaction, isDelegateControlRequest);
+            ExecuteTransactionInternal(transactionRequest, transactionName, iso, internalTransaction, isDelegateControlRequest);
         }
 
         internal SqlDataReader FindLiveReader(SqlCommand command)
@@ -1253,7 +1304,7 @@ namespace Microsoft.Data.SqlClient.Connection
                     break;
 
                 case TdsEnums.ENV_TRANSACTIONMANAGERADDRESS:
-                    // For now, we skip these 2005 only env change notifications
+                    // Ignore transaction manager address notifications.
                     break;
 
                 case TdsEnums.ENV_SPRESETCONNECTIONACK:
@@ -1771,22 +1822,33 @@ namespace Microsoft.Data.SqlClient.Connection
                         throw SQL.ParsingError(ParsingErrorState.CorruptedTdsStream);
                     }
 
+                    // The server is expected to cap its acknowledgement to the version the
+                    // connection asked for. Bound it here as well, so that a server which
+                    // does not cannot raise this connection above the version it opted in
+                    // to: accepting a higher one would return float16 columns in their
+                    // binary form to a connection which asked for v1, which is exactly the
+                    // change the keyword exists to prevent.
+                    byte requestedVersion =
+                        VectorTypeSupportUtilities.ToFeatureExtensionVersion(ConnectionOptions.VectorTypeSupport);
+
                     byte vectorSupportVersion = data[0];
-                    if (vectorSupportVersion == 0 || vectorSupportVersion > TdsEnums.MAX_SUPPORTED_VECTOR_VERSION)
+                    if (vectorSupportVersion == 0 || vectorSupportVersion > requestedVersion)
                     {
                         SqlClientEventSource.Log.TryTraceEvent(
                             "SqlInternalConnectionTds.OnFeatureExtAck | ERR | " +
                             "Object ID {0}, " +
                             "Invalid version number {1} for VECTORSUPPORT, " +
-                            "Max supported version is {2}",
+                            "Requested version is {2}",
                             ObjectID,
                             vectorSupportVersion,
-                            TdsEnums.MAX_SUPPORTED_VECTOR_VERSION);
+                            requestedVersion);
 
                         throw SQL.ParsingError();
                     }
 
-                    Capabilities.Float32VectorType = true;
+                    // Record the negotiated version rather than a simple flag: it determines
+                    // which vector base types the server returns natively.
+                    Capabilities.VectorVersion = vectorSupportVersion;
 
                     break;
                 }
@@ -2036,7 +2098,7 @@ namespace Microsoft.Data.SqlClient.Connection
                 _currentSessionData._tdsVersion = Capabilities.TdsVersion;
             }
         }
-        
+
         /// <summary>
         /// Selects the <see cref="TimeoutTimer"/> that governs the login phase based on
         /// <see cref="LocalAppContextSwitches.UseOverallConnectTimeoutForPoolWait"/>.
@@ -2140,29 +2202,41 @@ namespace Microsoft.Data.SqlClient.Connection
             //
             // A delegated root can remain active after EnlistedTransaction has been detached.
             // Preserve the dirty flag until both forms of transaction ownership have ended.
-            if (_isolationLevelDirty &&
-                LocalAppContextSwitches.EnableTransactionIsolationLevelReset &&
-                EnlistedTransaction is null &&
-                !IsTransactionRoot)
-            {
-                ResetSessionIsolationLevel(timeout);
-            }
-
+            //
             // When we're required to automatically enlist in transactions and there is one we
             // enlist in it. On the other hand, if there isn't a transaction, and we are
             // currently enlisted in one, then we un-enlist from it.
             // Regardless of whether we're required to automatically enlist, when there is not a
             // current transaction, we cannot leave the connection enlisted in a transaction.
-            if (transaction != null)
+            try
             {
-                if (ConnectionOptions.Enlist)
+                if (_isolationLevelDirty &&
+                    LocalAppContextSwitches.EnableTransactionIsolationLevelReset &&
+                    EnlistedTransaction is null &&
+                    !IsTransactionRoot)
                 {
-                    Enlist(transaction, ConnectionOptions.ConnectTimeout);
+                    ResetSessionIsolationLevel(timeout);
+                }
+
+                if (transaction != null)
+                {
+                    if (ConnectionOptions.Enlist)
+                    {
+                        Enlist(transaction, ConnectionOptions.ConnectTimeout);
+                    }
+                }
+                else
+                {
+                    Enlist(null, ConnectionOptions.ConnectTimeout);
                 }
             }
-            else
+            catch (SqlException ex)
             {
-                Enlist(null, ConnectionOptions.ConnectTimeout);
+                // A pooled checkout is part of Open(), so a failure of the isolation-level reset or
+                // the enlistment carries the encryption info the physical connection published when
+                // it logged in.
+                AttachPublishedEncryptionInfo(ex);
+                throw;
             }
         }
 
@@ -2300,6 +2374,10 @@ namespace Microsoft.Data.SqlClient.Connection
         {
             SqlClientEventSource.Log.TryAdvancedTraceEvent("<sc.SqlInternalConnectionTds.AttemptOneLogin|ADV> {0}, timeout={1}[msec], server={2}", ObjectID, timeout.MillisecondsRemaining, serverInfo.ExtendedServerName);
             RoutingInfo = null; // forget routing information
+
+            // Each physical attempt (retry, redirect, routing, failover) starts with a clean accumulator
+            // so only the terminal attempt's values are published.
+            (EncryptionInfoAccumulator ??= new()).Reset();
 
             _parser._physicalStateObj.SniContext = SniContext.Snix_Connect;
 
@@ -2811,22 +2889,19 @@ namespace Microsoft.Data.SqlClient.Connection
             // Tell the base class about our enlistment
             EnlistedTransaction = transaction;
 
-            // If we're on a 2005 or newer server, and we delegate the transaction successfully, we
-            // will have begun a transaction, which produces a transaction ID that we should
-            // execute all requests on. The TdsParser will store this information as the current
-            // transaction.
+            // If we delegate the transaction successfully, we will have begun a transaction, which
+            // produces a transaction ID that we should execute all requests on. The TdsParser will
+            // store this information as the current transaction.
 
-            // Likewise, propagating a transaction to a 2005 or newer server will produce a
-            // transaction id that The TdsParser will store as the current transaction.
+            // Likewise, propagating a transaction will produce a transaction id that The TdsParser
+            // will store as the current transaction.
 
-            // In either case, when we're working with a 2005 or newer server we better have a
-            // current transaction by now.
+            // In either case, we better have a current transaction by now.
 
             Debug.Assert(CurrentTransaction != null, "delegated/enlisted transaction with null current transaction?");
         }
 
-        // @TODO: Rename to ExecuteTransactionInternal ... we don't have multiple server version implementations of this
-        private void ExecuteTransaction2005(
+        private void ExecuteTransactionInternal(
             TransactionRequest transactionRequest,
             string transactionName,
             System.Data.IsolationLevel iso, // @TODO: We have three different IsolationTypes, maybe we can indicate which one is which a bit better.
@@ -2892,9 +2967,8 @@ namespace Microsoft.Data.SqlClient.Connection
                         requestType = TdsEnums.TransactionManagerRequestType.Commit;
                         break;
                     case TransactionRequest.IfRollback:
-                        // Map IfRollback to Rollback since with 2005 and beyond we should never
-                        // need the "if" since the server will inform us when transactions have
-                        // completed as a result of an error on the server.
+                        // Map IfRollback to Rollback: the server notifies us when a transaction
+                        // completes after an error, so no conditional rollback is needed.
                     case TransactionRequest.Rollback:
                         requestType = TdsEnums.TransactionManagerRequestType.Rollback;
                         break;
@@ -2950,7 +3024,7 @@ namespace Microsoft.Data.SqlClient.Connection
 
                     if (internalTransaction.OpenResultsCount != 0)
                     {
-                        SqlClientEventSource.Log.TryTraceEvent("<sc.SqlInternalConnectionTds.ExecuteTransaction2005|DATA|CATCH> {0}, Connection is marked to be doomed when closed. Transaction ended with OpenResultsCount {1} > 0, MARSOn {2}",
+                        SqlClientEventSource.Log.TryTraceEvent("<sc.SqlInternalConnectionTds.ExecuteTransactionInternal|DATA|CATCH> {0}, Connection is marked to be doomed when closed. Transaction ended with OpenResultsCount {1} > 0, MARSOn {2}",
                                                                ObjectID,
                                                                internalTransaction.OpenResultsCount,
                                                                _parser.MARSOn);
@@ -3025,10 +3099,10 @@ namespace Microsoft.Data.SqlClient.Connection
             // Username to use in error messages.
             string? username = null;
 
-            SqlAuthenticationProvider? authProvider = SqlAuthenticationProviderManager.GetProvider(ConnectionOptions.Authentication);
+            SqlAuthenticationProvider? authProvider = SqlAuthenticationProvider.GetProvider(ConnectionOptions.Authentication);
             if (authProvider == null && _accessTokenCallback == null)
             {
-                throw SQL.CannotFindAuthProvider(ConnectionOptions.Authentication);
+                throw SQL.CannotFindAuthProvider(ConnectionOptions.Authentication, this);
             }
 
             // We will perform retries if the provider indicates an error that
@@ -3294,7 +3368,6 @@ namespace Microsoft.Data.SqlClient.Connection
             }
 
             // @TODO: How about we define all the easy ones in one block, then have the conditional ones below that
-            login.authentication = ConnectionOptions.Authentication;
             login.timeout = timeoutInSeconds;
             login.userInstance = ConnectionOptions.UserInstance;
             login.hostName = ConnectionOptions.ObtainWorkstationId();
@@ -3400,7 +3473,17 @@ namespace Microsoft.Data.SqlClient.Connection
             // @TODO: Request all the implicit features in one place (probably at the very top)
             requestedFeatures |= TdsEnums.FeatureExtension.SQLDNSCaching;
             requestedFeatures |= TdsEnums.FeatureExtension.JsonSupport;
-            requestedFeatures |= TdsEnums.FeatureExtension.VectorSupport;
+
+            // The vector feature extension is only requested when the connection asks for a
+            // version of it. Omitting the request leaves vector columns as varchar(max)
+            // containing a JSON array, which is how they were presented before the type
+            // was introduced.
+            if (VectorTypeSupportUtilities.ToFeatureExtensionVersion(ConnectionOptions.VectorTypeSupport)
+                != TdsEnums.VECTOR_VERSION_NOT_SUPPORTED)
+            {
+                requestedFeatures |= TdsEnums.FeatureExtension.VectorSupport;
+            }
+
             requestedFeatures |= TdsEnums.FeatureExtension.EnhancedRoutingSupport;
             requestedFeatures |= TdsEnums.FeatureExtension.UserAgent;
 
@@ -3418,6 +3501,44 @@ namespace Microsoft.Data.SqlClient.Connection
             // Connect or Login, either way we should call Disconnect. Disconnect can be called if
             // the connection is already closed - becomes no-op, so no issues there.
             _parser?.Disconnect();
+        }
+
+        /// <summary>
+        /// Attaches the encryption values recorded by the terminal login attempt to a
+        /// <see cref="SqlException"/> thrown while opening the connection, and releases the
+        /// accumulator. Exceptions raised before any value was recorded are left unchanged.
+        /// </summary>
+        /// <remarks>
+        /// A <see cref="SqlException"/> thrown during <c>Open</c> carries the encryption info whenever
+        /// any is available, whatever its cause. That includes automatic transaction enlistment at
+        /// the end of a non-pooled login, which runs inside the login.
+        /// </remarks>
+        /// <param name="ex">The exception thrown by the failed login.</param>
+        private void AttachEncryptionInfo(SqlException ex)
+        {
+            EncryptionInfoAccumulator accumulator = EncryptionInfoAccumulator;
+            EncryptionInfoAccumulator = null;
+
+            if (accumulator is { HasValues: true })
+            {
+                Debug.Assert(ex.EncryptionInfo.IsEmpty, "Encryption info is attached only once, by the failed open.");
+                ex.EncryptionInfo = accumulator.ToSnapshot();
+            }
+        }
+
+        /// <summary>
+        /// Attaches the snapshot this physical connection published at login to a
+        /// <see cref="SqlException"/> thrown while a pooled checkout resets the session isolation
+        /// level or enlists the connection in a transaction during <c>Open</c>.
+        /// </summary>
+        /// <param name="ex">The exception thrown by the reset or the enlistment.</param>
+        private void AttachPublishedEncryptionInfo(SqlException ex)
+        {
+            if (!EncryptionInfo.IsEmpty)
+            {
+                Debug.Assert(ex.EncryptionInfo.IsEmpty, "Encryption info is attached only once, by the failed open.");
+                ex.EncryptionInfo = EncryptionInfo;
+            }
         }
 
         /// <summary>
@@ -3461,15 +3582,16 @@ namespace Microsoft.Data.SqlClient.Connection
             int sleepInterval = 100;
 
             ResolveExtendedServerName(serverInfo, !redirectedUserInstance, connectionOptions);
+            ApplyDefaultMultiSubnetFailoverForProtocol(serverInfo);
 
             #if NET
-            bool isParallel = connectionOptions.MultiSubnetFailover;
+            bool isParallel = MultiSubnetFailover;
             #else
             bool disableTnir = ShouldDisableTnir(
                 connectionOptions,
                 isAccessTokenProvided: IsAccessTokenProvided);
             TnirDisabledDuringLogin = disableTnir;
-            bool isParallel = connectionOptions.MultiSubnetFailover ||
+            bool isParallel = MultiSubnetFailover ||
                               (connectionOptions.TransparentNetworkIPResolution && !disableTnir);
             #endif
 
@@ -3480,7 +3602,7 @@ namespace Microsoft.Data.SqlClient.Connection
                 #if NET
                 float failoverTimeoutStep = ADP.FailoverTimeoutStep;
                 #else
-                float failoverTimeoutStep = connectionOptions.MultiSubnetFailover
+                float failoverTimeoutStep = MultiSubnetFailover
                     ? ADP.FailoverTimeoutStep
                     : ADP.FailoverTimeoutStepForTnir;
                 #endif
@@ -3579,10 +3701,11 @@ namespace Microsoft.Data.SqlClient.Connection
                         disableTnir: disableTnir);
                     #endif
 
-                    if (connectionOptions.MultiSubnetFailover && ServerProvidedFailoverPartner != null)
+                    if (MultiSubnetFailover && ServerProvidedFailoverPartner != null &&
+                        !TryDisableDefaultMultiSubnetFailover())
                     {
                         // connection succeeded: trigger exception if server sends failover partner
-                        // and MultiSubnetFailover is used
+                        // and MultiSubnetFailover is set explicitly
                         throw SQL.MultiSubnetFailoverWithFailoverPartner(
                             serverProvidedFailoverPartner: true,
                             internalConnection: this);
@@ -3676,7 +3799,7 @@ namespace Microsoft.Data.SqlClient.Connection
                 // Switch to failover logic if the server provided a partner
                 if (ServerProvidedFailoverPartner != null)
                 {
-                    if (connectionOptions.MultiSubnetFailover)
+                    if (MultiSubnetFailover && !TryDisableDefaultMultiSubnetFailover())
                     {
                         // connection failed: do not allow failover to server-provided failover partner if MultiSubnetFailover is set
                         throw SQL.MultiSubnetFailoverWithFailoverPartner(serverProvidedFailoverPartner: true, internalConnection: this);
@@ -3772,7 +3895,9 @@ namespace Microsoft.Data.SqlClient.Connection
             SqlCredential credential, // @TODO: This isn't used anywhere
             TimeoutTimer timeout)
         {
-            Debug.Assert(!connectionOptions.MultiSubnetFailover,
+            // A pool group can also cache a partner learned from an earlier connection.
+            TryDisableDefaultMultiSubnetFailover();
+            Debug.Assert(!MultiSubnetFailover,
                 "MultiSubnetFailover should not be set if failover partner is used");
 
             SqlClientEventSource.Log.TryAdvancedTraceEvent(
@@ -4186,13 +4311,23 @@ namespace Microsoft.Data.SqlClient.Connection
 
                 _timeoutErrorInternal.EndPhase(SqlConnectionTimeoutErrorPhase.PostLogin);
             }
+            catch (SqlException ex)
+            {
+                AttachEncryptionInfo(ex);
+                LoginFailure();
+                throw;
+            }
             catch (Exception e) when (ADP.IsCatchableExceptionType(e))
             {
+                EncryptionInfoAccumulator = null;
                 LoginFailure();
                 throw;
             }
 
             _timeoutErrorInternal.SetAllCompleteMarker();
+
+            EncryptionInfo = EncryptionInfoAccumulator?.ToSnapshot() ?? SqlConnectionEncryptionInfo.Empty;
+            EncryptionInfoAccumulator = null;
 
             #if DEBUG
             _parser._physicalStateObj.InvalidateDebugOnlyCopyOfSniContext();

@@ -279,6 +279,15 @@ fi
 
 dotnet --info
 
+# Restore repository-local build tools before any project builds.
+restore_local_tools() {
+    local source_root="$1"
+    echo "Restoring local .NET tools in ${source_root} ..."
+    (cd -- "${source_root}" && dotnet tool restore)
+}
+
+restore_local_tools "${REPO_ROOT}"
+
 ####################################################################################################
 # 2. Create the perf database on the VM's SQL Server.
 #
@@ -380,13 +389,16 @@ echo "Preflight: SQL Server ${SQL_SERVER} (db ${DB_NAME}) is reachable and warme
 # 3. Inject the VM's SQL Server connection string into the benchmark runner config.
 #
 # The perf app reads its config from the file named by RUNNER_CONFIG (falling back to
-# runnerconfig.jsonc in the working directory).  We copy the checked-in config and replace only the
-# ConnectionString value so all benchmark tuning (iterations, row counts, enabled flags) is
+# runnerconfig.jsonc in the working directory).  The benchmark build materializes runnerconfig.jsonc
+# from runnerconfig.default.jsonc on clean checkouts; after that, copy the live config and replace
+# only the ConnectionString value so all benchmark tuning (iterations, row counts, enabled flags) is
 # preserved.  python3 is used to JSON-escape the (potentially special-character) password safely.
 ####################################################################################################
 
 RUNNER_CONFIG="${REPO_ROOT}/perf-runnerconfig.json"
 export RUNNER_CONFIG
+RESULTS_RUNNER_CONFIG="${RESULTS_DIR}/runnerconfig.json"
+SOURCE_RUNNER_CONFIG="${PERF_DIR}/runnerconfig.jsonc"
 
 # The perf app also loads datatypes.json via the DATATYPES_CONFIG env var, falling back to
 # "datatypes.json" in the working directory.  Each pass runs from an otherwise-empty
@@ -402,20 +414,21 @@ export PERF_CFG_USE_MANAGED_SNI="${useManagedSniOnWindows}"
 export PERF_CFG_USE_OPTIMIZED_ASYNC="${useOptimizedAsyncBehaviour}"
 export PERF_CFG_USE_CONNECTION_POOL_V2="${useConnectionPoolV2}"
 
-# write_runner_config <dst> [switch_name] [switch_value]
-# Writes one runner config (checked-in runnerconfig.jsonc + injected connection string + behaviour
+# write_runner_config <dst> <results_dst> [switch_name] [switch_value]
+# Writes one runner config (build-created runnerconfig.jsonc + injected connection string + behaviour
 # overrides) to <dst>.  When <switch_name> is given, that config key is forced to <switch_value>
 # ("true"/"false") regardless of the corresponding PERF_CFG_* value -- used by --switch-under-test,
 # which needs a different value for the same switch in each pass.  With no switch name the config is
 # built purely from the PERF_CFG_* values, exactly as before.
 write_runner_config() {
     local dst="$1"
-    local switch_name="${2:-}"
-    local switch_value="${3:-}"
-    python3 - "$PERF_DIR/runnerconfig.jsonc" "$dst" "$switch_name" "$switch_value" <<'PY'
+    local results_dst="$2"
+    local switch_name="${3:-}"
+    local switch_value="${4:-}"
+    python3 - "$SOURCE_RUNNER_CONFIG" "$dst" "$results_dst" "$switch_name" "$switch_value" <<'PY'
 import json, os, re, sys
 
-src, dst, switch_name, switch_value = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+src, dst, results_dst, switch_name, switch_value = sys.argv[1:]
 
 with open(src, "r", encoding="utf-8-sig") as fh:
     text = fh.read()
@@ -457,29 +470,41 @@ for env_name, cfg_key in (
 with open(dst, "w", encoding="utf-8") as fh:
     json.dump(cfg, fh, indent=2)
 
+results_cfg = dict(cfg)
+results_cfg["ConnectionString"] = "<redacted>"
+with open(results_dst, "w", encoding="utf-8") as fh:
+    json.dump(results_cfg, fh, indent=2)
+
 print(f"Wrote runner config to {dst} (Server=tcp:{server},1433; Initial Catalog={db})")
+print(f"Wrote redacted runner config to {results_dst}")
 PY
 }
 
-write_runner_config "${RUNNER_CONFIG}"
+RUNNER_CONFIG_READY=false
+BASELINE_RUNNER_CONFIG="${REPO_ROOT}/perf-runnerconfig-baseline.json"
+CURRENT_RUNNER_CONFIG="${REPO_ROOT}/perf-runnerconfig-current.json"
+prepare_runner_config() {
+    if [[ "${RUNNER_CONFIG_READY}" == "true" ]]; then
+        return
+    fi
+    if [[ ! -f "${SOURCE_RUNNER_CONFIG}" ]]; then
+        echo "ERROR: Runner config was not created at ${SOURCE_RUNNER_CONFIG}" >&2
+        exit 1
+    fi
 
-# --switch-under-test needs two DIFFERENT runner configs (baseline runs the switch off, current runs
-# it on), so stamp out two more copies here alongside the shared one above.  Everything else in them
-# is identical, so any measured delta is attributable to the switch alone.
-BASELINE_RUNNER_CONFIG=""
-CURRENT_RUNNER_CONFIG=""
-if [[ -n "${switchUnderTest}" ]]; then
-    BASELINE_RUNNER_CONFIG="${REPO_ROOT}/perf-runnerconfig-baseline.json"
-    CURRENT_RUNNER_CONFIG="${REPO_ROOT}/perf-runnerconfig-current.json"
-    write_runner_config "${BASELINE_RUNNER_CONFIG}" "${switchUnderTest}" "false"
-    write_runner_config "${CURRENT_RUNNER_CONFIG}" "${switchUnderTest}" "true"
-fi
+    write_runner_config "${RUNNER_CONFIG}" "${RESULTS_RUNNER_CONFIG}"
+    if [[ -n "${switchUnderTest}" ]]; then
+        write_runner_config "${BASELINE_RUNNER_CONFIG}" "${RESULTS_DIR}/runnerconfig-baseline.json" "${switchUnderTest}" "false"
+        write_runner_config "${CURRENT_RUNNER_CONFIG}" "${RESULTS_DIR}/runnerconfig-current.json" "${switchUnderTest}" "true"
+    fi
+    RUNNER_CONFIG_READY=true
+}
 
 ####################################################################################################
 # 4 & 5. Run the benchmarks, pinned to the reserved client CPU set.
 #
 # Two passes are executed so the pipeline can compare the branch under test against a baseline:
-#   * baseline  -> either Microsoft.Data.SqlClient restored from NuGet.org at ${baselineVersion}
+#   * baseline  -> either Microsoft.Data.SqlClient restored from the governed feed at ${baselineVersion}
 #                  (ReferenceType=Package + CPM VersionOverride), or - when ${baselineSourceRef} is
 #                  given instead - the driver built from another git ref of this repository (e.g.
 #                  'main', used by the PR perf pipeline).  Skipped when neither is given.
@@ -490,21 +515,8 @@ fi
 # results/<label>/.
 ####################################################################################################
 
-# NuGet.config on the VM exposes only the governed feed; the baseline package (and its public deps)
-# live on NuGet.org.  Central Package Management rejects multiple unmapped sources (NU1507), so the
-# baseline restore uses a dedicated single-source config pointing only at NuGet.org.
-BASELINE_NUGET_CONFIG="${REPO_ROOT}/perf-baseline-nuget.config"
-write_baseline_nuget_config() {
-    cat > "${BASELINE_NUGET_CONFIG}" <<'XML'
-<?xml version="1.0" encoding="utf-8"?>
-<configuration>
-  <packageSources>
-    <clear />
-    <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
-  </packageSources>
-</configuration>
-XML
-}
+# Use the repository's governed feed and package source mappings for baseline restores.
+BASELINE_NUGET_CONFIG="${REPO_ROOT}/NuGet.config"
 
 # --- Source baseline (--baseline-source-ref) ------------------------------------------------------
 # Materialises another git ref of THIS repository (e.g. 'main') next to the checkout so the baseline
@@ -616,6 +628,8 @@ prepare_baseline_source() {
         exit 1
     fi
 
+    restore_local_tools "${BASELINE_SRC_DIR}"
+
     local sha
     sha="$(git -C "${BASELINE_SRC_DIR}" rev-parse --short HEAD 2>/dev/null || echo unknown)"
     # Label recorded in the comparison output so a run states exactly which baseline commit it used.
@@ -655,6 +669,18 @@ print(total)
 PY
 }
 
+CURRENT_DEFAULT_OUTPUT_BUILT=false
+build_current_default_output() {
+    if [[ "${CURRENT_DEFAULT_OUTPUT_BUILT}" == "true" ]]; then
+        echo "Using already-built current performance tests (${configuration}, ${framework})."
+        return
+    fi
+
+    echo "Building current performance tests (${configuration}, ${framework}) ..."
+    dotnet build "${PERF_PROJECT}" -c "${configuration}" -f "${framework}" --nologo -v minimal
+    CURRENT_DEFAULT_OUTPUT_BUILT=true
+}
+
 # run_pass <label> <project> <extra dotnet build/run args...>
 # Builds and runs one benchmark pass from <project>, pinned to PERF_CLIENT_CPUS, collecting artifacts
 # into ${RESULTS_DIR}/<label>.  <project> is the candidate's perf project for every pass except a
@@ -674,9 +700,20 @@ run_pass() {
     echo "   Extra args: ${extra_args[*]:-<none>}"
     echo "------------------------------------------------------------------"
 
-    echo "Building performance tests (${configuration}, ${framework}) for '${label}' ..."
-    dotnet build "${project}" -c "${configuration}" -f "${framework}" --nologo -v minimal \
-        "${extra_args[@]}"
+    if [[ "${label}" == "current" && "${project}" == "${PERF_PROJECT}" \
+            && "${#extra_args[@]}" -eq 0 && "${CURRENT_DEFAULT_OUTPUT_BUILT}" == "true" ]]; then
+        echo "Using already-built performance tests (${configuration}, ${framework}) for '${label}'."
+    else
+        echo "Building performance tests (${configuration}, ${framework}) for '${label}' ..."
+        dotnet build "${project}" -c "${configuration}" -f "${framework}" --nologo -v minimal \
+            "${extra_args[@]}"
+        if [[ "${label}" == "current" && "${project}" == "${PERF_PROJECT}" \
+                && "${#extra_args[@]}" -eq 0 ]]; then
+            CURRENT_DEFAULT_OUTPUT_BUILT=true
+        fi
+    fi
+
+    prepare_runner_config
 
     local run_cmd=(dotnet run --project "${project}" -c "${configuration}" -f "${framework}" \
         --no-build "${extra_args[@]}")
@@ -745,12 +782,16 @@ baselineBuildArgs=()
 
 if [[ -n "${baselineVersion}" ]]; then
     # Released package baseline: candidate's perf project, MDS swapped to a NuGet package reference.
-    write_baseline_nuget_config
+    if [[ "${baselineVersion}" == "latest" ]]; then
+        baselineVersion="$(python3 "${SCRIPT_DIR}/resolve_baseline.py")"
+        echo "Resolved latest stable baseline: ${baselineVersion}"
+    fi
     baselineLabel="${baselineVersion}"
     baselineBuildArgs=(
         -p:ReferenceType=Package
         -p:MdsPackageVersion="${baselineVersion}"
         -p:RestoreConfigFile="${BASELINE_NUGET_CONFIG}"
+        -p:WarningsNotAsErrors=NU1901%3BNU1902%3BNU1903%3BNU1904 # Allow dependencies with vulnerabilities on baseline tests
     )
 elif [[ -n "${baselineSourceRef}" ]]; then
     # Source baseline: build the baseline ref's OWN perf project so the driver under measurement is
@@ -794,6 +835,8 @@ if [[ -n "${baselineLabel}" && "${runMode}" == "interleaved" ]]; then
         currentExeDir="${REPO_ROOT}/perf-build-current"
     fi
 
+    prepare_runner_config
+
     interleave_args=(
         --baseline-exe-dir "${baselineExeDir}"
         --current-exe-dir "${currentExeDir}"
@@ -822,6 +865,10 @@ if [[ -n "${baselineLabel}" && "${runMode}" == "interleaved" ]]; then
 
 elif [[ -n "${baselineLabel}" ]]; then
     # --- Legacy sequential path: full baseline pass, then full candidate pass, then compare -------
+    if [[ -n "${baselineSourceRef}" || -n "${switchUnderTest}" ]]; then
+        build_current_default_output
+        prepare_runner_config
+    fi
     # --switch-under-test needs a different RUNNER_CONFIG per pass; every other baseline flavour
     # keeps using the single ambient RUNNER_CONFIG exported above (unchanged behaviour).
     if [[ -n "${switchUnderTest}" ]]; then

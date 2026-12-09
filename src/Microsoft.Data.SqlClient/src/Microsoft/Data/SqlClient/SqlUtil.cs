@@ -9,14 +9,13 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Reflection;
 using System.Runtime.CompilerServices;
-using System.Runtime.ExceptionServices;
 using System.Text;
-using System.Threading;
-using System.Threading.Tasks;
 using System.Transactions;
 using Interop.Common.Sni;
 using Microsoft.Data.Common;
+using Microsoft.Data.SqlClient.AlwaysEncrypted;
 using Microsoft.Data.SqlClient.Connection;
+using Microsoft.Data.SqlClient.Parser;
 
 #if NET
 using System.Net.Sockets;
@@ -204,6 +203,10 @@ namespace Microsoft.Data.SqlClient
         {
             return ADP.InvalidOperation(StringsHelper.GetString(Strings.SQL_ChangePasswordUseOfUnallowedKey, key));
         }
+        internal static Exception GlobalizationInvariantModeRequiresLcid()
+        {
+            return ADP.NotSupported(StringsHelper.GetString(Strings.SQL_GlobalizationInvariantModeRequiresLcid));
+        }
         internal static Exception GlobalizationInvariantModeNotSupported()
         {
             return ADP.NotSupported(StringsHelper.GetString(Strings.SQL_GlobalizationInvariantModeNotSupported));
@@ -242,41 +245,17 @@ namespace Microsoft.Data.SqlClient
 
         // SQL.ActiveDirectoryAuth
         //
-        internal static Exception UnsupportedAuthentication(string authentication)
-        {
-            return ADP.NotSupported(StringsHelper.GetString(Strings.SQL_UnsupportedAuthentication, authentication));
-        }
-
         internal static Exception UnsupportedAuthenticationSpecified(SqlAuthenticationMethod authentication)
         {
             return ADP.InvalidOperation(StringsHelper.GetString(Strings.SQL_UnsupportedAuthenticationSpecified, authentication));
         }
 
-        internal static Exception CannotCreateAuthProvider(string authentication, string type, Exception e)
-        {
-            return ADP.Argument(StringsHelper.GetString(Strings.SQL_CannotCreateAuthProvider, authentication, type), e);
-        }
-
-        internal static Exception CannotCreateSqlAuthInitializer(string type, Exception e)
-        {
-            return ADP.Argument(StringsHelper.GetString(Strings.SQL_CannotCreateAuthInitializer, type), e);
-        }
-
-        internal static Exception UnsupportedAuthenticationByProvider(string authentication, string type)
-        {
-            return ADP.NotSupported(StringsHelper.GetString(Strings.SQL_UnsupportedAuthenticationByProvider, type, authentication));
-        }
-
-        internal static Exception UseWamBrokerRequiresAzureExtensionUpgrade()
-        {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.SQL_UseWamBrokerRequiresAzureExtensionUpgrade));
-        }
-
-        internal static Exception CannotFindAuthProvider(SqlAuthenticationMethod authentication)
+        internal static SqlException CannotFindAuthProvider(
+            SqlAuthenticationMethod authentication, SqlConnectionInternal internalConnection)
         {
             string authName = authentication.ToString();
 
-            return authentication switch
+            string message = authentication switch
             {
 #pragma warning disable 0618
                 SqlAuthenticationMethod.ActiveDirectoryPassword or
@@ -289,9 +268,14 @@ namespace Microsoft.Data.SqlClient
                 SqlAuthenticationMethod.ActiveDirectoryMSI or
                 SqlAuthenticationMethod.ActiveDirectoryDefault or
                 SqlAuthenticationMethod.ActiveDirectoryWorkloadIdentity
-                    => ADP.Argument(StringsHelper.GetString(Strings.SQL_CannotFindActiveDirectoryAuthProvider, authName)),
-                _ => ADP.Argument(StringsHelper.GetString(Strings.SQL_CannotFindAuthProvider, authName)),
+                    => StringsHelper.GetString(Strings.SQL_CannotFindActiveDirectoryAuthProvider, authName),
+                _ => StringsHelper.GetString(Strings.SQL_CannotFindAuthProvider, authName),
             };
+            SqlErrorCollection errors = new();
+            errors.Add(new SqlError(0, 0, TdsEnums.MIN_ERROR_CLASS,
+                internalConnection?.ConnectionOptions.DataSource, message, "", 0));
+            return SqlException.CreateException(
+                errors, null, internalConnection, innerException: null, batchCommand: null);
         }
 
         internal static Exception ParameterDirectionInvalidForOptimizedBinding(string paramName)
@@ -1459,7 +1443,7 @@ namespace Microsoft.Data.SqlClient
                                 expectedLength), TdsEnums.TCE_PARAM_ENCRYPTIONKEY);
         }
 
-        internal static Exception InvalidEncryptionType(string algorithmName, SqlClientEncryptionType encryptionType, params SqlClientEncryptionType[] validEncryptionTypes)
+        internal static Exception InvalidEncryptionType(string algorithmName, EncryptionType encryptionType, params EncryptionType[] validEncryptionTypes)
         {
             const string valueSeparator = @", ";
             return ADP.Argument(
@@ -1668,6 +1652,11 @@ namespace Microsoft.Data.SqlClient
         {
             return attestationProtocol != null ? ADP.InvalidOperation(StringsHelper.GetString(Strings.TCE_EnclaveProviderNotFound, enclaveType, attestationProtocol))
                                                : ADP.InvalidOperation(StringsHelper.GetString(Strings.TCE_EnclaveProviderNotFound, enclaveType));
+        }
+
+        internal static Exception AzureAttestationExtensionNotFound()
+        {
+            return ADP.InvalidOperation(StringsHelper.GetString(Strings.TCE_AzureAttestationExtensionNotFound));
         }
 
         internal static Exception NullEnclaveSessionReturnedFromProvider(string enclaveType, string attestationUrl)
@@ -2155,4 +2144,3 @@ namespace Microsoft.Data.SqlClient
         }
     }
 }
-

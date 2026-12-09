@@ -8,6 +8,7 @@ using System;
 using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Data.SqlClient;
+using Microsoft.Data.SqlClient.NativeSni;
 
 namespace Interop.Windows.Sni
 {
@@ -29,6 +30,11 @@ namespace Interop.Windows.Sni
         public uint SniClose(IntPtr pConn) =>
             SNICloseWrapper(pConn);
 
+        #nullable enable
+        public uint SniGetCertValidationInfo(SNIHandle pConn, ref SniCertValidationInfo pInfo) =>
+            SNIGetCertValidationInfoWrapper(pConn, ref pInfo);
+        #nullable restore
+
         public uint SniGetMaxComposedSpnLength() =>
             GetSniMaxComposedSpnLength();
 
@@ -47,6 +53,11 @@ namespace Interop.Windows.Sni
         public void SniGetLastError(out SniError pLastError) =>
             SNIGetLastError(out pLastError);
 
+        #nullable enable
+        public uint SniGetServerCertificate(SNIHandle pConn, byte[]? pbCertificate, uint cbCertificate, out uint pcbCertificate) =>
+            SNIGetServerCertificateWrapper(pConn, pbCertificate, cbCertificate, out pcbCertificate);
+        #nullable restore
+
         public uint SniGetPeerAddrStrWrapper(
             SNIHandle pConn,
             int bufferSize,
@@ -56,9 +67,6 @@ namespace Interop.Windows.Sni
 
         public uint SniInitialize(IntPtr pmo) =>
             SNIInitialize(pmo);
-
-        public uint SniIsTokenRestricted(IntPtr token, out bool isRestricted) =>
-            UnmanagedIsTokenRestricted(token, out isRestricted);
 
         public uint SniOpenSyncExWrapper(ref SniClientConsumerInfo pClientConsumerInfo, out IntPtr ppConn) =>
             SNIOpenSyncExWrapper(ref pClientConsumerInfo, out ppConn);
@@ -197,6 +205,20 @@ namespace Interop.Windows.Sni
         [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
         private static extern void SNIGetLastError(out SniError pErrorStruct);
 
+        #nullable enable
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern uint SNIGetCertValidationInfoWrapper(
+            [In] SNIHandle pConn,
+            ref SniCertValidationInfo pInfo);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern uint SNIGetServerCertificateWrapper(
+            [In] SNIHandle pConn,
+            [Out, MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 2)] byte[]? pbCertificate,
+            uint cbCertificate,
+            out uint pcbCertificate);
+        #nullable restore
+
         [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Unicode)]
         private static extern uint SNIGetPeerAddrStrWrapper(
             [In] SNIHandle pConn,
@@ -306,11 +328,6 @@ namespace Interop.Windows.Sni
 
         [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
         private static extern uint SNIWriteSyncOverAsync(SNIHandle pConn, [In] SNIPacket pPacket);
-
-        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-        private static extern uint UnmanagedIsTokenRestricted(
-            [In] IntPtr token,
-            [MarshalAs(UnmanagedType.Bool)] out bool isRestricted);
 
         #endregion
     }

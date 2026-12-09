@@ -25,6 +25,99 @@ tests, use only `net10.0`. Stress projects use `net462;net10.0`. PackageCompatib
 `net481;net10.0` with xUnit v3, and their Framework target requires Windows and .NET Framework 4.8.1.
 The historical `tools/SniCloseLegacyRepro` test matrix is unchanged.
 
+## Accessing Driver Internals
+
+The driver grants `InternalsVisibleTo` access to `UnitTests`, `ManualTests`, and
+`Microsoft.Data.SqlClient.TestCommon` (the assembly names, not the project file names).
+Unsigned driver builds grant access in both `Project` and `Package`
+reference modes. Manual tests can use internal types and members directly, without reflection.
+The manual-test `InternalsVisibleToTest` verifies this access without SQL Server configuration.
+
+In `Package` mode, tests that use internals must compile against the implementation assembly in
+`lib/<tfm>/`, not the public reference assembly in `ref/<tfm>/`. The manual-test project selects
+the implementation assembly explicitly.
+
+Signed drivers grant internal access only in `Package` mode, to test assemblies signed with the
+shared test key. Signed `Project` builds do not grant test access. UnitTests, ManualTests, and
+their helpers use the `sqlclient-test-key.snk` secure file. This key is provisioned outside the
+repository and is not the production signing key.
+
+For signed packages, pass `-p:TestSigningKeyPath=<absolute-path-to-sqlclient-test-key.snk>` to
+`TestSqlClientManual` or `BuildSqlClientTestsManual` in `build.proj`. The property is forwarded to
+the test project and signs its test-helper dependencies too. Package-mode ManualTests consumes
+the packaged AKV provider, so prepare that package alongside the driver. The internal Managed
+Instance and Kerberos package-test jobs download the secure file and pass its path explicitly.
+
+FunctionalTests is not a friend assembly. Its linked internal source files are compiled into the
+test assembly; they do not demonstrate access to the driver's internals through `InternalsVisibleTo`.
+
+## Simulated server tests
+
+The unit project's `SimulatedServerTests` use local TDS endpoints, not an installed SQL Server.
+Run this suite with `TestSqlClientUnit` and a `FullyQualifiedName` filter containing
+`SimulatedServerTests`. Validate discovery and the resulting TRX case counts when narrowing a run;
+the default category filter excludes quarantined tests.
+
+For new scenarios, use explicit protocol gates rather than sleeps to decide which login phase
+fails. `GatedTdsServer` can withhold pre-login responses while keeping its port and existing sessions
+alive. This separates failover from post-login failures and allows pool clearing to be verified
+with physical connection identity. Use a numeric loopback address when DNS is not under test.
+
+Declare `SimulatedServerPoolScope` after the servers and before the connections in pooling scenarios.
+It assigns a unique pool identity and clears that pool before the ephemeral servers are disposed.
+Keep retry/error/partner assertions explicit; transport attempt counts are not proof of pool reuse.
+
+The simulator runs blocking handlers on dedicated workers. Fault budgets are reserved before
+response processing, and disposal must finish owned workers and report unexpected handler failures.
+The scheduler-sensitive `SsrpClientTests` share the nonparallel `SimulatedServerTestCollection`.
+Their UDP response assertions must not compete with unrelated blocking collections for thread-pool
+completion workers during the transport's one-second receive timeout. This isolation does not change
+the exclusive scheduler used by the regression or increase production timeouts.
+Transport initialization and socket closure share a lock so shutdown cannot invalidate a
+`TcpClient` while its worker acquires the stream or initializes the parser. The worker-drain
+wait stays outside that lock, allowing a stopped worker to finish its cleanup.
+Negative TLS scenarios can set `TdsServerArguments.ExpectTlsHandshakeFailure` to explicitly expect
+authentication failure during TLS negotiation. Missing certificates/private keys and exceptions from
+protocol handlers still fail disposal; the default remains strict. I/O exceptions are tolerated only
+when identified at the physical transport boundary, not merely by their exception type. Handler and
+log-writer I/O failures (including failures while logging another error) are reported during disposal.
+Connection-close logging failures are recorded even after the session leaves the active collection.
+Derived simulators can call `AbortConnection(session)` from a pre-login handler and return an empty
+response to reset only that physical socket. This does not join the worker or stop the listener;
+normal session cleanup still runs, and unexpected handler failures after the abort remain errors.
+Retry regressions intentionally abort the first pre-login session and gate the second distinct
+`SessionID` before replying; assert the phase-specific pre-login/login counts and pending open
+before releasing the gate. Use an explicit configurable network-error retry policy and assert
+its retry event; `ConnectRetryCount` does not retry a pre-login reset. Keep `Open` and
+`OpenAsync` coverage in separate theories, with each varying only `MultiSubnetFailover`.
+Pool-wait regressions
+explicitly select the legacy wait-budget policy, hold the occupied slot beyond that budget,
+and verify actual pool-wait admission before release; elapsed time or transport counts alone are
+not evidence of successful pool waiting.
+Pool-wait test teardown shuts down the pool, boundedly drains and observes both callers,
+and returns late successful checkouts before clearing the pool or disposing caller owners.
+Assert the expected client failure
+as well, and keep success controls so simulator setup errors cannot masquerade as certificate rejection.
+`ServerLifecycleTests` covers these contracts. Validate changes on both supported frameworks and
+on native and managed SNI, including broader simulator consumers before removing a flaky trait.
+
+The manual `CertificateTestWithTdsServer` matrix requires an untrusted self-signed certificate.
+Its setup and cleanup scripts use `-SkipTrust` to leave root trust stores unchanged, and the test
+asserts `UntrustedRoot` before connecting. Installing that certificate as trusted invalidates
+the negative cases; explicit certificate pinning and `TrustServerCertificate` provide the success controls.
+
+`SqlDataReaderTests` covers legacy `image`, `text`, and `ntext` materialization with null, empty,
+packet-boundary, and large multipacket values, including asynchronous continuation, sequential
+streaming, and cleanup after a pre-cancelled read. `TdsParserStateObjectTests` checks that valid
+non-PLP values use an exact-size materialization buffer and that malformed negative lengths are
+rejected before allocation. Packet boundaries are not value-size limits. These tests need no
+SQL Server.
+The fragmented async cases disable both compatibility switches in a restoring scope and gate a
+later packet after replay begins, exercising retained-buffer continuation while checking the full
+value and following sentinel. The ordinary async theory retains default-mode coverage.
+Malformed negative legacy value lengths are rejected as corrupted TDS data in both synchronous
+and asynchronous reader paths, while zero-length values remain valid.
+
 ## CI Platform Coverage
 
 PR validation runs tests on Windows and Linux only. The
@@ -61,6 +154,20 @@ build step is not required. In package mode, prepare the referenced packages fir
 [Package Mode Builds](BUILDGUIDE.md#package-mode-builds).
 
 ## Test Targets
+
+Before manual tests or their certificate/account setup, explicitly restore PowerShell modules
+from the repository root:
+
+```console
+dotnet tool restore
+dotnet build build.proj -t:RestorePowerShellModules
+```
+
+This restores all versions in `powershell-modules.json` for the current user and reuses
+matching installed versions. Test targets do not install modules automatically.
+The [Unix certificate script](src/Microsoft.Data.SqlClient/tests/ManualTests/makepfxcert.ps1)
+calls the native `openssl` CLI; ensure it is available on `PATH` before certificate tests.
+See [PowerShell module setup](BUILDGUIDE.md#powershell-modules) for feed and pipeline details.
 
 | Target                    | Description                                                                                                              |
 |---------------------------|--------------------------------------------------------------------------------------------------------------------------|
@@ -145,13 +252,36 @@ The most commonly used test parameters are:
 | `-p:TestResultsFolderPath=` | `test_results` under the repository root                   | Absolute directory where test results are written.                                                                          |
 | `-p:TestSet=`               | Empty                                                     | Selects manual test sets. Supported values include `1`, `2`, `3`, `AE`, and combinations such as `13` or `12AE`.              |
 
+## Sequential Unicode Decoding Regression
+
+`SqlUnicodeEncodingTests` checks raw UTF-16LE code-unit preservation, partial consumption, offsets,
+zero-capacity conversions, and unchanged input bytes. Run it without a database:
+
+```bash
+dotnet test src/Microsoft.Data.SqlClient/tests/UnitTests/Microsoft.Data.SqlClient.UnitTests.csproj \
+  --framework net10.0 --filter "FullyQualifiedName~SqlUnicodeEncodingTests" --blame-hang-timeout 10m
+```
+
+With SQL Server test configuration in place, run the Unicode round-trip regression:
+
+```bash
+dotnet build -t:TestSqlClientManual -p:TestFramework=net10.0 \
+  -p:TestFilters=FullyQualifiedName~UnicodeParameterAndReaderRoundTrip_PreservesWorldwideText
+```
+
+The integration test covers buffered and streamed parameters, synchronous and asynchronous readers,
+single-character and mixed-size reads, destination offsets, zero-length reads, and EOF over packet-spanning
+`nvarchar(max)` text. It uses the standard database-object fixtures and skips when connection strings are not configured.
+SQL Server may run remotely; verifying the big-endian decoder path requires running the test client on a real
+big-endian runtime (for example, s390x). Passing on x64 verifies only the little-endian path.
+
 ## Test Filters
 
 `build.proj` passes `TestFilters` to `dotnet test --filter`. By default, tests marked with these categories are excluded:
 
 | Category      | Why it is excluded by default                                                       |
 |---------------|-------------------------------------------------------------------------------------|
-| `failing`     | Known failing tests.                                                                |
+| `failing`     | Known failing tests or tests excluded on the current platform by `PlatformSpecific`. |
 | `flaky`       | Intermittently failing tests.                                                       |
 | `interactive` | Tests that require user interaction or external setup not suitable for normal runs. |
 
@@ -159,21 +289,50 @@ Unsigned runs also exclude `category=signed`, unless `TestFilters=none` is speci
 `TestFilters` expression replaces the default `failing`, `flaky`, and `interactive` exclusions, so include
 any you still want to exclude. Trait keys must match the source: use lowercase `category` and uppercase `Set`.
 
-Examples:
+### PlatformSpecific does not automatically skip tests
+
+The `Microsoft.DotNet.XUnitExtensions` version used here implements
+`[PlatformSpecific]` through traits. For example,
+`[PlatformSpecific(TestPlatforms.Windows)]` adds `category=failing` during discovery
+on Linux/macOS, rather than marking the test skipped. On Windows it adds no
+`failing` trait of its own. The attribute relies on the runner filtering out
+`category=failing`; without that filter, the test can execute on an unsupported
+platform.
+
+This is particularly important for quarantined tests. A Windows-only test marked
+`[Trait("category", "flaky")]` has both category values, `flaky` and `failing`,
+on Linux/macOS. `category=flaky` selects it despite the platform restriction.
+Use `category=flaky&category!=failing` to run eligible quarantined tests while
+preserving platform exclusions. Otherwise, an unsupported operation can fail
+with `PlatformNotSupportedException` and look like a driver regression.
+
+Regular runs use `category!=failing&category!=flaky&category!=interactive`.
+Custom filters replace these exclusions, so retain `category!=failing` even when
+selecting a single test by name, unless deliberately investigating an excluded
+test on an appropriate platform. `TestFilters=none` removes the trait-based
+platform guard too. Test-set restrictions do not restore it.
+
+This mechanism differs from `ConditionalFact` conditions that actually skip tests.
+Filtered-out tests are not executed or reported as skipped, and a generated
+`failing` trait does not by itself indicate a product defect.
+
+### Filter examples
 
 Run a single test by fully-qualified name:
 
 ```bash
-dotnet build -t:TestSqlClientUnit -p:TestFramework=net10.0 -p:TestFilters=FullyQualifiedName=Namespace.ClassName.MethodName
+dotnet build -t:TestSqlClientUnit -p:TestFramework=net10.0 \
+  '-p:TestFilters=category!=failing&FullyQualifiedName=Namespace.ClassName.MethodName'
 ```
 
 Run only flaky tests while investigating quarantine failures:
 
 ```bash
-dotnet build -t:TestSqlClientManual -p:TestFramework=net10.0 -p:TestFilters=category=flaky
+dotnet build -t:TestSqlClientManual -p:TestFramework=net10.0 \
+  '-p:TestFilters=category=flaky&category!=failing'
 ```
 
-Disable the default filter:
+Disable the default filter, including trait-based platform exclusions, for deliberate investigation:
 
 ```bash
 dotnet build -t:TestSqlClientFunctional -p:TestFramework=net10.0 -p:TestFilters=none
@@ -321,6 +480,11 @@ Microsoft Entra authentication through Azure Arc.
 | `AliasName`                      | Optional SQL Server alias used by alias-related tests.                                      | Feature-specific tests only.                                                           |
 
 ## Manual Test Sets
+
+Async command tests may have reader continuations running concurrently. Serialize writes to
+shared execution traces without holding the trace lock across database operations or awaits.
+`DDAsyncTest.RecordProcess_ConcurrentReaders_SerializesWrites` gates a collection insertion to
+verify this ownership rule without requiring SQL Server.
 
 Manual tests are grouped using `[Trait("Set", "...")]` attributes so large runs can be partitioned.
 All sets are compiled; `build.proj` converts `TestSet` into a runtime filter and combines it with `TestFilters`.

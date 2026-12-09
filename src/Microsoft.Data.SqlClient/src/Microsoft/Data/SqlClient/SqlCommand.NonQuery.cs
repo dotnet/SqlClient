@@ -12,6 +12,7 @@ using Microsoft.Data.Common;
 using Microsoft.Data.ProviderBase;
 using Microsoft.Data.SqlClient.Connection;
 using Microsoft.Data.SqlClient.Internal;
+using Microsoft.Data.SqlClient.Parser;
 using Microsoft.Data.SqlClient.Utilities;
 
 #if NETFRAMEWORK
@@ -169,7 +170,7 @@ namespace Microsoft.Data.SqlClient
         #region Private Methods
 
         // @TODO: This can be inlined into InternalExecuteNonQueryAsync before restructuring into async pathway
-        private IAsyncResult BeginExecuteNonQueryAsync(AsyncCallback callback, object stateObject)
+        private IAsyncResult BeginExecuteNonQueryAsync(AsyncCallback callback, object stateObject, CancellationToken cancellationToken)
         {
             SqlClientEventSource.Log.TryCorrelationTraceEvent(
                 "SqlCommand.BeginExecuteNonQueryAsync | API | Correlation | " +
@@ -188,7 +189,8 @@ namespace Microsoft.Data.SqlClient
                 stateObject,
                 CommandTimeout,
                 isRetry: false,
-                asyncWrite: true);
+                asyncWrite: true,
+                cancellationToken);
         }
 
         private IAsyncResult BeginExecuteNonQueryInternal(
@@ -197,7 +199,8 @@ namespace Microsoft.Data.SqlClient
             object stateObject,
             int timeout,
             bool isRetry,
-            bool asyncWrite = false)
+            bool asyncWrite = false,
+            CancellationToken cancellationToken = default)
         {
             TaskCompletionSource<object> globalCompletion = new TaskCompletionSource<object>(stateObject);
             TaskCompletionSource<object> localCompletion = new TaskCompletionSource<object>(stateObject);
@@ -234,7 +237,8 @@ namespace Microsoft.Data.SqlClient
                         out usedCache,
                         asyncWrite,
                         isRetry,
-                        methodName: nameof(BeginExecuteNonQuery));
+                        methodName: nameof(BeginExecuteNonQuery),
+                        cancellationToken);
 
                     if (execNonQuery is not null)
                     {
@@ -279,11 +283,12 @@ namespace Microsoft.Data.SqlClient
                         {
                             return command.InternalEndExecuteNonQuery(asyncResult, isInternal, endMethod);
                         },
-                        retryFunc: static (SqlCommand command, CommandBehavior behavior, AsyncCallback callback, object stateObject, int timeout, bool isRetry, bool asyncWrite) =>
+                        retryFunc: (SqlCommand command, CommandBehavior behavior, AsyncCallback callback, object stateObject, int timeout, bool isRetry, bool asyncWrite) =>
                         {
-                            return command.BeginExecuteNonQueryInternal(behavior, callback, stateObject, timeout, isRetry, asyncWrite);
+                            return command.BeginExecuteNonQueryInternal(behavior, callback, stateObject, timeout, isRetry, asyncWrite, cancellationToken);
                         },
-                        endMethod: nameof(EndExecuteNonQuery)))
+                        endMethod: nameof(EndExecuteNonQuery),
+                        cancellationToken))
                 {
                     globalCompletion = localCompletion;
                 }
@@ -355,7 +360,7 @@ namespace Microsoft.Data.SqlClient
         }
 
         // @TODO: This can be inlined into InternalExecuteNonQueryAsync before restructuring into async pathway
-        private int EndExecuteNonQueryAsync(IAsyncResult asyncResult)
+        internal int EndExecuteNonQueryAsync(IAsyncResult asyncResult)
         {
             Debug.Assert(!_internalEndExecuteInitiated || _stateObj == null);
 
@@ -380,6 +385,11 @@ namespace Microsoft.Data.SqlClient
             }
 
             ThrowIfReconnectionHasBeenCanceled();
+            if (((Task)asyncResult).IsCanceled && _stateObj is null)
+            {
+                throw new TaskCanceledException((Task)asyncResult);
+            }
+
             // lock on _stateObj prevents races with close/cancel.
             // If we have already initiated the End call internally, we have already done that, so
             // no point doing it again.
@@ -517,7 +527,7 @@ namespace Microsoft.Data.SqlClient
                 else
                 {
                     // Otherwise, use a full-fledged execute that can handle params and stored sprocs
-                    SqlDataReader reader = CompleteAsyncExecuteReader(isInternal, forDescribeParameterEncryption: false);
+                    SqlDataReader reader = CompleteAsyncExecutionSynchronously(isInternal, forDescribeParameterEncryption: false);
                     reader?.Close();
                 }
             }
@@ -548,7 +558,8 @@ namespace Microsoft.Data.SqlClient
             out bool usedCache,
             bool asyncWrite = false,
             bool isRetry = false,
-            [CallerMemberName] string methodName = "")
+            [CallerMemberName] string methodName = "",
+            CancellationToken cancellationToken = default)
         {
             SqlClientEventSource.Log.TryTraceEvent(
                 "SqlCommand.InternalExecuteNonQuery | INFO | " +
@@ -639,7 +650,8 @@ namespace Microsoft.Data.SqlClient
                     out usedCache,
                     asyncWrite,
                     isRetry,
-                    methodName);
+                    methodName,
+                    cancellationToken);
 
                 if (reader is not null)
                 {
@@ -698,12 +710,14 @@ namespace Microsoft.Data.SqlClient
             }
 
             Task<int> returnedTask = source.Task;
-            returnedTask = RegisterForConnectionCloseNotification(returnedTask);
-
-            ExecuteNonQueryAsyncCallContext context = new ExecuteNonQueryAsyncCallContext();
-            context.Set(this, source, registration, operationId);
+            ExecuteNonQueryAsyncCallContext context = null;
             try
             {
+                returnedTask = RegisterForConnectionCloseNotification(returnedTask);
+                context = new ExecuteNonQueryAsyncCallContext();
+                context.Set(this, source, registration, operationId);
+                context.CancellationToken = cancellationToken;
+
                 // @TODO: Replace with native async implementation, make Begin/End implementation rely on async implementation
                 Task<int>.Factory.FromAsync(
                     beginMethod: static (callback, stateObject) =>
@@ -711,7 +725,8 @@ namespace Microsoft.Data.SqlClient
                         // @TODO: With C# 10/net6 add [StackTraceHidden]
                         return ((ExecuteNonQueryAsyncCallContext)stateObject).Command.BeginExecuteNonQueryAsync(
                             callback,
-                            stateObject);
+                            stateObject,
+                            ((ExecuteNonQueryAsyncCallContext)stateObject).CancellationToken);
                     },
                     endMethod: static asyncResult =>
                     {
@@ -739,8 +754,15 @@ namespace Microsoft.Data.SqlClient
             {
                 s_diagnosticListener.WriteCommandError(operationId, this, _transaction, e);
 
+                if (context is not null)
+                {
+                    context.Dispose();
+                }
+                else
+                {
+                    registration.Dispose();
+                }
                 source.SetException(e);
-                context.Dispose();
             }
 
             return returnedTask;
@@ -962,6 +984,8 @@ namespace Microsoft.Data.SqlClient
         internal sealed class ExecuteNonQueryAsyncCallContext
             : AAsyncCallContext<SqlCommand, int, CancellationTokenRegistration>
         {
+            public CancellationToken CancellationToken { get; set; }
+
             public SqlCommand Command => _owner;
 
             public Guid OperationId { get; set; }
@@ -990,6 +1014,7 @@ namespace Microsoft.Data.SqlClient
             protected override void Clear()
             {
                 OperationId = Guid.Empty;
+                CancellationToken = default;
             }
         }
     }
