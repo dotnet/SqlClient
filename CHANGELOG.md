@@ -12,6 +12,29 @@ See the [core release notes](release-notes/7.1/7.1.3.md) for platform and depend
 
 ### Changed
 
+#### Restored default failover-partner alternation after login errors
+
+*What Changed:*
+
+- `Switch.Microsoft.Data.SqlClient.UseLegacyFailoverAlternationOnLoginSqlErrors` now defaults
+  to `true`, restoring partner alternation after login-phase SQL errors when the parser is
+  not closed. This restores behavior changed in 7.1.
+  ([#5029](https://github.com/dotnet/SqlClient/issues/5029),
+  [#5138](https://github.com/dotnet/SqlClient/pull/5138),
+  [#5205](https://github.com/dotnet/SqlClient/pull/5205))
+
+*Who Benefits:*
+
+- Applications using `Failover Partner` for database mirroring can reach the new primary
+  after a role change instead of stopping on a login error from the other partner.
+  This also addresses the reported listenerless Basic Availability Group scenario.
+
+*Impact:*
+
+- The restored default applies to `Open` and `OpenAsync`. Explicitly set the switch to `false`
+  before using SqlClient to retain the 7.1 login-error guard; its value is cached on first use.
+  Existing terminal authentication-error and timeout stop conditions remain unchanged.
+
 #### Configured certificate validation also applies to login-only TLS
 
 *What Changed:*
