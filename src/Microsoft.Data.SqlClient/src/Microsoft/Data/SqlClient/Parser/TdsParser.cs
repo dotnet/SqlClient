@@ -1428,6 +1428,8 @@ namespace Microsoft.Data.SqlClient.Parser
                 uint info = (shouldValidateServerCert ? TdsEnums.SNI_SSL_VALIDATE_CERTIFICATE : 0)
                     | TdsEnums.SNI_SSL_USE_SCHANNEL_CACHE;
 
+                _physicalStateObj.EnsureNoUnreadDataBeforeTls();
+
                 // The pre-login response selected the mode; record it before the TLS handshake.
                 _connHandler?.EncryptionInfoAccumulator?.Mode = GetEncryptionMode(_encryptionOption);
                 EnableSsl(info, encrypt, integratedSecurity, serverCertificateFilename);
