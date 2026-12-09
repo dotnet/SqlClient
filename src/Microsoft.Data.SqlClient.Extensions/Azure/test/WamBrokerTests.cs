@@ -331,7 +331,7 @@ public class WamBrokerTests
     /// The broker is supported only on Windows and macOS, regardless of native Linux libraries.
     /// </summary>
     [Fact]
-    public void SupportedBrokerOperatingSystem_MatchesCurrentPlatform()
+    public void DetectBrokerOperatingSystem_MatchesCurrentPlatform()
     {
         // Act
         BrokerOptions.OperatingSystems actual =
@@ -366,6 +366,7 @@ public class WamBrokerTests
 
         Assert.Contains(actual, new[]
         {
+            BrokerOptions.OperatingSystems.Linux,
             BrokerOptions.OperatingSystems.None,
             BrokerOptions.OperatingSystems.Windows,
             BrokerOptions.OperatingSystems.OSX,

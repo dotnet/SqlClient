@@ -59,18 +59,20 @@ public sealed partial class ActiveDirectoryAuthenticationProvider
     /// </exception>
     internal string GetRedirectUri(SqlAuthenticationMethod authenticationMethod)
     {
-        switch (s_brokerOperatingSystem)
-        {
-            case BrokerOptions.OperatingSystems.Windows:
-                return s_wamBrokerRedirectUriPrefix + _applicationClientId;
+        if (_useWamBroker) {
+            switch (s_brokerOperatingSystem)
+            {
+                case BrokerOptions.OperatingSystems.Windows:
+                    return s_wamBrokerRedirectUriPrefix + _applicationClientId;
 
-            case BrokerOptions.OperatingSystems.OSX:
-                return GetMacBrokerRedirectUri(
-                    authenticationMethod, 
-                    Interop.CoreFoundation.GetMainBundleIdentifier());
-            default:
-                // Unsupported platform; fall through to the default redirect URI.
-                break;
+                case BrokerOptions.OperatingSystems.OSX:
+                    return GetMacBrokerRedirectUri(
+                        authenticationMethod, 
+                        Interop.macOS.CoreFoundation.GetMainBundleIdentifier());
+                default:
+                    // Unsupported platform; fall through to the default redirect URI.
+                    break;
+            }
         }
 
         #if NETFRAMEWORK

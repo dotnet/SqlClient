@@ -71,6 +71,7 @@ public sealed partial class ActiveDirectoryAuthenticationProvider : SqlAuthentic
     // Manager on Windows, msalruntime broker on macOS) for interactive Entra ID flows.
     // Always true for the SqlClient first-party app id; for caller-supplied app ids, opt-in via
     // the Options-pattern constructor.
+    // TODO: move this to the broker partial
     private readonly bool _useWamBroker = false;
 
     private readonly string _type = typeof(ActiveDirectoryAuthenticationProvider).Name;
@@ -980,7 +981,7 @@ public sealed partial class ActiveDirectoryAuthenticationProvider : SqlAuthentic
             //      tenant.
             .WithAuthority(publicClientAppKey.Authority);
 
-        if (IsBrokerSupportedOnCurrentPlatform)
+        if (_useWamBroker && IsBrokerSupportedOnCurrentPlatform)
         {
             // Enable the native authentication broker for all supported authentication modes:
             // the Windows Account Manager (WAM) on Windows, and the msalruntime broker on

@@ -4,13 +4,11 @@
 
 using System.Runtime.InteropServices;
 
-namespace Microsoft.Data.SqlClient;
+namespace Microsoft.Data.SqlClient.Interop.macOS;
 
 /// <summary>
 /// Native imports used to read the host process' bundle identifier on macOS.
 /// </summary>
-internal static partial class Interop
-{
     internal static class CoreFoundation
     {
         private const string Library =
@@ -80,4 +78,3 @@ internal static partial class Interop
             IntPtr value, CFRange range,
             [Out, MarshalAs(UnmanagedType.LPArray, ArraySubType = UnmanagedType.U2)] char[] buffer);
     }
-}
