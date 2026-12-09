@@ -1201,7 +1201,7 @@ namespace Microsoft.Data.SqlClient
                 usedCache = TryGetCachedQueryMetadata(
                     isRetry, out SqlQueryMetadataCache.CachedQueryMetadata cachedMetadata);
 
-                long firstAttemptStart = ADP.TimerCurrent();
+                _retryBudgetStart = ADP.TimerCurrent();
                 try
                 {
                     return RunExecuteReaderWithEncryption(
@@ -1238,7 +1238,7 @@ namespace Microsoft.Data.SqlClient
                         runBehavior,
                         returnStream,
                         completion,
-                        TdsParserStaticMethods.GetRemainingTimeout(timeout, firstAttemptStart),
+                        TdsParserStaticMethods.GetRemainingTimeout(timeout, _retryBudgetStart),
                         out executeTask,
                         out usedCache,
                         isAsync,
@@ -1282,7 +1282,7 @@ namespace Microsoft.Data.SqlClient
                         runBehavior,
                         returnStream,
                         completion,
-                        TdsParserStaticMethods.GetRemainingTimeout(timeout, firstAttemptStart),
+                        TdsParserStaticMethods.GetRemainingTimeout(timeout, _retryBudgetStart),
                         out executeTask,
                         out usedCache,
                         asyncWrite: isAsync,
@@ -1903,6 +1903,11 @@ namespace Microsoft.Data.SqlClient
                         GenerateEnclavePackage(isAsync: false, CancellationToken.None)
                             .GetAwaiter()
                             .GetResult();
+                    }
+
+                    if (!isAsync)
+                    {
+                        _retryBudgetStart = ADP.TimerCurrent();
                     }
 
                     // Sync execution keeps the full timeout after preparation, as before.
