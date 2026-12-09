@@ -335,7 +335,7 @@ public class WamBrokerTests
     {
         // Act
         BrokerOptions.OperatingSystems actual =
-            ActiveDirectoryAuthenticationProvider.SupportedBrokerOperatingSystem;
+            ActiveDirectoryAuthenticationProvider.BrokerOperatingSystem;
 
         // Assert
         if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
@@ -362,7 +362,7 @@ public class WamBrokerTests
     public void SupportedBrokerOperatingSystem_IsASingleFlag()
     {
         BrokerOptions.OperatingSystems actual =
-            ActiveDirectoryAuthenticationProvider.SupportedBrokerOperatingSystem;
+            ActiveDirectoryAuthenticationProvider.BrokerOperatingSystem;
 
         Assert.Contains(actual, new[]
         {
@@ -380,7 +380,7 @@ public class WamBrokerTests
     {
         var provider = new ActiveDirectoryAuthenticationProvider(TestCustomAppId);
 
-        Assert.False(provider.IsBrokerEnabledOnCurrentPlatform);
+        Assert.False(provider.IsBrokerSupportedOnCurrentPlatform);
     }
 
     /// <summary>
@@ -393,9 +393,9 @@ public class WamBrokerTests
 
         Assert.True(provider.UseWamBroker);
         Assert.Equal(
-            ActiveDirectoryAuthenticationProvider.SupportedBrokerOperatingSystem
+            ActiveDirectoryAuthenticationProvider.BrokerOperatingSystem
                 != BrokerOptions.OperatingSystems.None,
-            provider.IsBrokerEnabledOnCurrentPlatform);
+            provider.IsBrokerSupportedOnCurrentPlatform);
     }
 
     /// <summary>
@@ -407,7 +407,7 @@ public class WamBrokerTests
     {
         var provider = new ActiveDirectoryAuthenticationProvider();
 
-        if (!provider.IsBrokerEnabledOnCurrentPlatform)
+        if (!provider.IsBrokerSupportedOnCurrentPlatform)
         {
             // Broker unsupported on this runtime; covered by the fallback test below.
             return;
@@ -435,7 +435,7 @@ public class WamBrokerTests
             });
 
         // Act
-        bool actual = provider.IsBrokerEnabledOnCurrentPlatform;
+        bool actual = provider.IsBrokerSupportedOnCurrentPlatform;
 
         // Assert
         Assert.False(actual);
@@ -564,7 +564,7 @@ public class WamBrokerTests
     {
         var provider = new ActiveDirectoryAuthenticationProvider(TestCustomAppId);
 
-        Assert.False(provider.IsBrokerEnabledOnCurrentPlatform);
+        Assert.False(provider.IsBrokerSupportedOnCurrentPlatform);
 
         #if NETFRAMEWORK
         Assert.Equal(
@@ -592,7 +592,7 @@ public class WamBrokerTests
                 UseWamBroker = true,
             });
 
-        if (!provider.IsBrokerEnabledOnCurrentPlatform)
+        if (!provider.IsBrokerSupportedOnCurrentPlatform)
         {
             return;
         }
@@ -609,7 +609,7 @@ public class WamBrokerTests
     public void GetRedirectUri_NonWindowsBroker_DoesNotEmbedClientId()
     {
         BrokerOptions.OperatingSystems brokerOs =
-            ActiveDirectoryAuthenticationProvider.SupportedBrokerOperatingSystem;
+            ActiveDirectoryAuthenticationProvider.BrokerOperatingSystem;
 
         if (brokerOs != BrokerOptions.OperatingSystems.OSX)
         {
@@ -661,7 +661,7 @@ public class WamBrokerTests
     /// Returns the redirect URI the current platform's broker expects for a given client id.
     /// </summary>
     private static string ExpectedBrokerRedirectUri(string applicationClientId) =>
-        ActiveDirectoryAuthenticationProvider.SupportedBrokerOperatingSystem switch
+        ActiveDirectoryAuthenticationProvider.BrokerOperatingSystem switch
         {
             BrokerOptions.OperatingSystems.Windows => BrokerRedirectUriPrefix + applicationClientId,
             BrokerOptions.OperatingSystems.OSX => MacUnsignedAppRedirectUri,

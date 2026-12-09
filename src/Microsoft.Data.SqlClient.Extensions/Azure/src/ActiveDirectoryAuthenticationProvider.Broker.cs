@@ -22,20 +22,25 @@ public sealed partial class ActiveDirectoryAuthenticationProvider
         DetectBrokerOperatingSystem();
 
     /// <summary>
-    /// The <see cref="BrokerOptions.OperatingSystems"/> flag supported by the current runtime, or
-    /// <see cref="BrokerOptions.OperatingSystems.None"/> when brokered authentication is not
-    /// available. Exposed as <c>internal</c> for tests.
+    /// The <see cref="BrokerOptions.OperatingSystems"/> flag corresponding to the current runtime, or
+    /// <see cref="BrokerOptions.OperatingSystems.None"/> when unknown. Exposed as <c>internal</c> for tests.
     /// </summary>
-    internal static BrokerOptions.OperatingSystems SupportedBrokerOperatingSystem =>
+    internal static BrokerOptions.OperatingSystems BrokerOperatingSystem =>
         s_brokerOperatingSystem;
 
     /// <summary>
-    /// Whether this provider instance will actually enable the broker: it must be opted in (see
-    /// <see cref="UseWamBroker"/>) and running on a platform where the broker is available.
+    /// Whether the broker is supported on the current platform. 
+    /// Only indicates driver support. MSAL may support additional platforms.
     /// Exposed as <c>internal</c> for tests.
     /// </summary>
-    internal bool IsBrokerEnabledOnCurrentPlatform =>
-        _useWamBroker && s_brokerOperatingSystem != BrokerOptions.OperatingSystems.None;
+    internal bool IsBrokerSupportedOnCurrentPlatform
+    {
+        get
+        {
+            return s_brokerOperatingSystem == BrokerOptions.OperatingSystems.Windows
+                || s_brokerOperatingSystem == BrokerOptions.OperatingSystems.OSX;
+        }
+    }
 
     /// <summary>
     /// Resolves the MSAL redirect URI for this provider instance.
@@ -54,17 +59,18 @@ public sealed partial class ActiveDirectoryAuthenticationProvider
     /// </exception>
     internal string GetRedirectUri(SqlAuthenticationMethod authenticationMethod)
     {
-        if (IsBrokerEnabledOnCurrentPlatform)
+        switch (s_brokerOperatingSystem)
         {
-            switch (s_brokerOperatingSystem)
-            {
-                case BrokerOptions.OperatingSystems.Windows:
-                    return s_wamBrokerRedirectUriPrefix + _applicationClientId;
+            case BrokerOptions.OperatingSystems.Windows:
+                return s_wamBrokerRedirectUriPrefix + _applicationClientId;
 
-                case BrokerOptions.OperatingSystems.OSX:
-                    return GetMacBrokerRedirectUri(
-                        authenticationMethod, Interop.CoreFoundation.GetMainBundleIdentifier());
-            }
+            case BrokerOptions.OperatingSystems.OSX:
+                return GetMacBrokerRedirectUri(
+                    authenticationMethod, 
+                    Interop.CoreFoundation.GetMainBundleIdentifier());
+            default:
+                // Unsupported platform; fall through to the default redirect URI.
+                break;
         }
 
         #if NETFRAMEWORK
@@ -87,7 +93,8 @@ public sealed partial class ActiveDirectoryAuthenticationProvider
     /// first-party app registration, so that combination is rejected with an actionable error.
     /// </remarks>
     internal string GetMacBrokerRedirectUri(
-        SqlAuthenticationMethod authenticationMethod, string? bundleIdentifier)
+        SqlAuthenticationMethod authenticationMethod, 
+        string? bundleIdentifier)
     {
         if (bundleIdentifier is null)
         {
@@ -105,6 +112,7 @@ public sealed partial class ActiveDirectoryAuthenticationProvider
                 return s_macUnsignedAppRedirectUri;
             }
 
+            //TODO this exception needs to be localized
             throw new Extensions.Azure.AuthenticationException(
                 authenticationMethod,
                 $"The macOS authentication broker requires the redirect URI " +
@@ -132,6 +140,12 @@ public sealed partial class ActiveDirectoryAuthenticationProvider
         if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
         {
             return BrokerOptions.OperatingSystems.OSX;
+        }
+
+        // Linux retains the non-broker authentication path.
+        if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
+        {
+            return BrokerOptions.OperatingSystems.None;
         }
 
         return BrokerOptions.OperatingSystems.None;

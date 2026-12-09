@@ -9,7 +9,7 @@ namespace Microsoft.Data.SqlClient;
 /// <summary>
 /// Windows-only portion of <see cref="ActiveDirectoryAuthenticationProvider"/>. Kept in a
 /// separate file so the Windows-specific P/Invoke helpers (console-window discovery, root-owner
-/// lookup) live next to the broker plumbing they support. The other halves of the partial class
+/// lookup) live next to the broker plumbing they support. The other parts of the partial class
 /// live in <c>ActiveDirectoryAuthenticationProvider.cs</c> and
 /// <c>ActiveDirectoryAuthenticationProvider.Broker.cs</c> and are fully cross-platform.
 /// </summary>

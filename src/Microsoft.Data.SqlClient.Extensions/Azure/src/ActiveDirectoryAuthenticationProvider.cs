@@ -128,7 +128,7 @@ public sealed partial class ActiveDirectoryAuthenticationProvider : SqlAuthentic
     /// interactive Entra ID flows. Exposed as <c>internal</c> for tests.
     /// </summary>
     /// <remarks>
-    /// This reflects the caller's intent only. Use <see cref="IsBrokerEnabledOnCurrentPlatform"/>
+    /// This reflects the caller's intent only. Use <see cref="IsBrokerSupportedOnCurrentPlatform"/>
     /// to know whether the broker is actually usable on the current runtime.
     /// </remarks>
     internal bool UseWamBroker => _useWamBroker;
@@ -980,7 +980,7 @@ public sealed partial class ActiveDirectoryAuthenticationProvider : SqlAuthentic
             //      tenant.
             .WithAuthority(publicClientAppKey.Authority);
 
-        if (IsBrokerEnabledOnCurrentPlatform)
+        if (IsBrokerSupportedOnCurrentPlatform)
         {
             // Enable the native authentication broker for all supported authentication modes:
             // the Windows Account Manager (WAM) on Windows, and the msalruntime broker on
