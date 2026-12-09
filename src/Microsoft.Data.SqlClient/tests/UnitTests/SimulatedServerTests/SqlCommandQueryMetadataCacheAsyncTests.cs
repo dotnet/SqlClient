@@ -168,11 +168,11 @@ namespace Microsoft.Data.SqlClient.UnitTests.SimulatedServerTests
         }
 
         /// <summary>
-        /// When encryption setup finishes inline, BeginExecuteNonQuery publishes its pending read
-        /// stage before returning, so the connection cannot be changed before EndExecuteNonQuery.
+        /// Inline encryption setup publishes the XML read stage before Begin returns, preventing
+        /// connection changes before End consumes the result.
         /// </summary>
         [Fact]
-        public void BeginExecuteNonQuery_ParameterlessSetupCompleted_ConnectionSetterThrows()
+        public void BeginExecuteXmlReader_ParameterlessSetupCompleted_ConnectionSetterThrows()
         {
             // Arrange
             using Fixture fixture = new();
@@ -181,14 +181,20 @@ namespace Microsoft.Data.SqlClient.UnitTests.SimulatedServerTests
                 SqlCommandColumnEncryptionSetting.Enabled);
 
             // Act
-            IAsyncResult result = command.BeginExecuteNonQuery();
-            Exception? error = Record.Exception(() => command.Connection = null);
+            IAsyncResult result = command.BeginExecuteXmlReader();
+            Exception? setterError = Record.Exception(() => command.Connection = null);
+            SqlConnection connectionAfterSetter = command.Connection;
+
+            // Consume the response before asserting; this server returns no XML column.
+            Exception? endError = Record.Exception(() => command.EndExecuteXmlReader(result));
 
             // Assert
-            Assert.IsType<InvalidOperationException>(error);
-            Assert.Same(fixture.Connection, command.Connection);
-            Assert.Equal(-1, command.EndExecuteNonQuery(result));
+            Assert.IsType<InvalidOperationException>(setterError);
+            Assert.Same(fixture.Connection, connectionAfterSetter);
+            Assert.IsType<InvalidOperationException>(endError);
+            Assert.Equal(SQL.NonXmlResult().Message, endError!.Message);
             Assert.False(IsInProgress(command));
+            Assert.Equal(0, fixture.AsyncCount);
         }
 
         /// <summary>
