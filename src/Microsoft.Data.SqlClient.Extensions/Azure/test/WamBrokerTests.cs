@@ -4,11 +4,13 @@
 
 using System.Reflection;
 using System.Runtime.InteropServices;
-using Microsoft.Data.SqlClient.Tests.Common;
 using Microsoft.Identity.Client;
 
 namespace Microsoft.Data.SqlClient.Extensions.Azure.Test;
 
+/// <summary>
+/// Verifies broker configuration, platform support, and redirect selection without signing in.
+/// </summary>
 [Collection(SqlAuthenticationProviderCollection.Name)]
 public class WamBrokerTests
 {
@@ -374,155 +376,170 @@ public class WamBrokerTests
     }
 
     /// <summary>
-    /// Opting out of the broker must keep it disabled no matter which platform the tests run on.
+    /// Platform support is independent of the application registration and its broker opt-in.
     /// </summary>
-    [Fact]
-    public void IsBrokerEnabledOnCurrentPlatform_CustomAppIdWithoutOptIn_IsFalse()
-    {
-        var provider = new ActiveDirectoryAuthenticationProvider(TestCustomAppId);
-
-        Assert.False(provider.IsBrokerSupportedOnCurrentPlatform);
-    }
-
-    /// <summary>
-    /// The broker is enabled for the first-party application id only on Windows and macOS.
-    /// </summary>
-    [Fact]
-    public void IsBrokerEnabledOnCurrentPlatform_FirstPartyAppId_TracksPlatformSupport()
-    {
-        var provider = new ActiveDirectoryAuthenticationProvider();
-
-        Assert.True(provider.UseWamBroker);
-        Assert.Equal(
-            ActiveDirectoryAuthenticationProvider.BrokerOperatingSystem
-                != BrokerOptions.OperatingSystems.None,
-            provider.IsBrokerSupportedOnCurrentPlatform);
-    }
-
-    /// <summary>
-    /// Each broker expects its own redirect URI scheme. Windows uses the WAM URI suffixed with
-    /// the client id, and macOS derives the URI from the host application bundle.
-    /// </summary>
-    [Fact]
-    public void GetRedirectUri_BrokerEnabled_UsesPlatformBrokerRedirectUri()
-    {
-        var provider = new ActiveDirectoryAuthenticationProvider();
-
-        if (!provider.IsBrokerSupportedOnCurrentPlatform)
-        {
-            // Broker unsupported on this runtime; covered by the fallback test below.
-            return;
-        }
-
-        Assert.Equal(
-            ExpectedBrokerRedirectUri(SqlClientApplicationId),
-            provider.GetRedirectUri(SqlAuthenticationMethod.ActiveDirectoryInteractive));
-    }
-
-    /// <summary>
-    /// Linux never enables the broker, even when requested for either application registration.
-    /// </summary>
-    [ConditionalTheory(typeof(Config), nameof(Config.OnLinux))]
-    [InlineData(SqlClientApplicationId)]
-    [InlineData(TestCustomAppId)]
-    public void IsBrokerEnabledOnCurrentPlatform_LinuxWithOptIn_IsFalse(string applicationClientId)
+    [Theory]
+    [InlineData(SqlClientApplicationId, false)]
+    [InlineData(SqlClientApplicationId, true)]
+    [InlineData(TestCustomAppId, false)]
+    [InlineData(TestCustomAppId, true)]
+    public void IsBrokerSupportedOnCurrentPlatform_ProviderOptions_DependsOnlyOnOperatingSystem(
+        string applicationClientId, bool useWamBroker)
     {
         // Arrange
         var provider = new ActiveDirectoryAuthenticationProvider(
             new ActiveDirectoryAuthenticationProviderOptions
             {
                 ApplicationClientId = applicationClientId,
-                UseWamBroker = true,
+                UseWamBroker = useWamBroker,
             });
 
         // Act
         bool actual = provider.IsBrokerSupportedOnCurrentPlatform;
 
         // Assert
-        Assert.False(actual);
+        Assert.Equal(
+            RuntimeInformation.IsOSPlatform(OSPlatform.Windows)
+                || RuntimeInformation.IsOSPlatform(OSPlatform.OSX),
+            actual);
     }
 
     /// <summary>
-    /// Linux retains the system-browser redirect URI even when the caller requests a broker.
+    /// Covers registration, opt-in, and authentication-method combinations on the running OS.
+    /// macOS test hosts are unbundled; bundle mapping is exercised independently below.
     /// </summary>
-    [ConditionalTheory(typeof(Config), nameof(Config.OnLinux))]
-    [InlineData(SqlClientApplicationId)]
-    [InlineData(TestCustomAppId)]
-    public void GetRedirectUri_LinuxWithOptIn_UsesSystemBrowserRedirectUri(string applicationClientId)
+    public static TheoryData<string, bool, SqlAuthenticationMethod, string> RedirectUriData
+    {
+        get
+        {
+            var data = new TheoryData<string, bool, SqlAuthenticationMethod, string>();
+            foreach (string applicationClientId in
+                new[] { SqlClientApplicationId, TestCustomAppId })
+            {
+                foreach (bool useWamBroker in new[] { false, true })
+                {
+                    // First-party registrations always request the broker, regardless of opt-in.
+                    bool brokerRequested =
+                        applicationClientId == SqlClientApplicationId || useWamBroker;
+                    string expected = NonBrokerRedirectUri;
+                    if (brokerRequested && RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+                    {
+                        expected = BrokerRedirectUriPrefix + applicationClientId;
+                    }
+                    else if (brokerRequested && RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+                    {
+                        expected = MacUnsignedAppRedirectUri;
+                    }
+
+                    foreach (SqlAuthenticationMethod method in
+                        Enum.GetValues(typeof(SqlAuthenticationMethod)))
+                    {
+                        data.Add(applicationClientId, useWamBroker, method, expected);
+                    }
+                }
+            }
+
+            return data;
+        }
+    }
+
+    /// <summary>
+    /// Redirect selection honors both platform support and opt-in. Linux always falls back,
+    /// while Windows uses the client id and macOS uses the unbundled test host's identity.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(RedirectUriData))]
+    public void GetRedirectUri_ProviderOptions_UsesExpectedPlatformRedirectUri(
+        string applicationClientId, bool useWamBroker,
+        SqlAuthenticationMethod authenticationMethod, string expected)
     {
         // Arrange
         var provider = new ActiveDirectoryAuthenticationProvider(
             new ActiveDirectoryAuthenticationProviderOptions
             {
                 ApplicationClientId = applicationClientId,
-                UseWamBroker = true,
+                UseWamBroker = useWamBroker,
             });
 
         // Act
-        string actual = provider.GetRedirectUri(SqlAuthenticationMethod.ActiveDirectoryInteractive);
+        string actual = provider.GetRedirectUri(authenticationMethod);
 
         // Assert
-        Assert.Equal("http://localhost", actual);
+        Assert.Equal(expected, actual);
     }
 
     /// <summary>
-    /// The macOS broker derives the redirect URI from the host application bundle. The test host
-    /// is not a bundled application, so it must get the fixed unsigned-app URI.
+    /// Supplies bundle mappings independently of the test host OS or its bundle identity.
     /// </summary>
-    [ConditionalFact(typeof(Config), nameof(Config.OnMacOS))]
-    public void GetRedirectUri_MacBroker_NonBundledHost_UsesUnsignedAppRedirectUri()
+    public static TheoryData<string, string?, SqlAuthenticationMethod, string> MacRedirectUriData
     {
-        // Arrange
-        var provider = new ActiveDirectoryAuthenticationProvider();
+        get
+        {
+            var data = new TheoryData<string, string?, SqlAuthenticationMethod, string>();
+            foreach (SqlAuthenticationMethod method in
+                Enum.GetValues(typeof(SqlAuthenticationMethod)))
+            {
+                data.Add(SqlClientApplicationId, null, method, MacUnsignedAppRedirectUri);
+                data.Add(TestCustomAppId, null, method, MacUnsignedAppRedirectUri);
+                data.Add(TestCustomAppId, "com.contoso.sqlclient", method,
+                    "msauth.com.contoso.sqlclient://auth");
+            }
 
-        // Act
-        string actual = provider.GetRedirectUri(SqlAuthenticationMethod.ActiveDirectoryInteractive);
-
-        // Assert
-        Assert.Equal(MacUnsignedAppRedirectUri, actual);
+            data.Add(SqlClientApplicationId, "com.contoso.sqlclient",
+                SqlAuthenticationMethod.ActiveDirectoryDeviceCodeFlow, MacUnsignedAppRedirectUri);
+            return data;
+        }
     }
 
     /// <summary>
-    /// A bundled macOS host uses its bundle identity with the caller's application registration.
-    /// </summary>
-    [Fact]
-    public void GetMacBrokerRedirectUri_CustomAppIdAndBundle_UsesBundleIdentifier()
-    {
-        // Arrange
-        var provider = new ActiveDirectoryAuthenticationProvider(TestCustomAppId);
-
-        // Act
-        string actual = provider.GetMacBrokerRedirectUri(
-            SqlAuthenticationMethod.ActiveDirectoryInteractive, "com.contoso.sqlclient");
-
-        // Assert
-        Assert.Equal("msauth.com.contoso.sqlclient://auth", actual);
-    }
-
-    /// <summary>
-    /// An unbundled host uses the registered unsigned-app URI for either application id.
+    /// Custom registrations use bundle-derived URIs. Unbundled hosts and first-party device-code
+    /// authentication use the fixed unsigned-app URI.
     /// </summary>
     [Theory]
-    [InlineData(SqlClientApplicationId)]
-    [InlineData(TestCustomAppId)]
-    public void GetMacBrokerRedirectUri_NoBundle_UsesUnsignedAppRedirectUri(string applicationClientId)
+    [MemberData(nameof(MacRedirectUriData))]
+    public void GetMacBrokerRedirectUri_HostIdentity_UsesExpectedRedirectUri(
+        string applicationClientId, string? bundleIdentifier,
+        SqlAuthenticationMethod authenticationMethod, string expected)
     {
         // Arrange
         var provider = new ActiveDirectoryAuthenticationProvider(applicationClientId);
 
         // Act
-        string actual = provider.GetMacBrokerRedirectUri(
-            SqlAuthenticationMethod.ActiveDirectoryInteractive, null);
+        string actual = provider.GetMacBrokerRedirectUri(authenticationMethod, bundleIdentifier);
 
         // Assert
-        Assert.Equal(MacUnsignedAppRedirectUri, actual);
+        Assert.Equal(expected, actual);
     }
 
     /// <summary>
-    /// Bundled hosts cannot use the built-in registration for brokered interactive sign-in.
+    /// Supplies methods that cannot use a bundled host's identity with the built-in registration.
     /// </summary>
-    [Fact]
-    public void GetMacBrokerRedirectUri_BuiltInAppIdAndBundle_ThrowsActionableError()
+    public static TheoryData<SqlAuthenticationMethod> BundledFirstPartyMethods
+    {
+        get
+        {
+            var data = new TheoryData<SqlAuthenticationMethod>();
+            foreach (SqlAuthenticationMethod method in
+                Enum.GetValues(typeof(SqlAuthenticationMethod)))
+            {
+                if (method != SqlAuthenticationMethod.ActiveDirectoryDeviceCodeFlow)
+                {
+                    data.Add(method);
+                }
+            }
+
+            return data;
+        }
+    }
+
+    /// <summary>
+    /// Bundled hosts cannot register their own broker identity on SqlClient's built-in app.
+    /// The resource-backed error preserves the method, required URI, and recovery guidance.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(BundledFirstPartyMethods))]
+    public void GetMacBrokerRedirectUri_BuiltInAppIdAndBundle_ThrowsActionableError(
+        SqlAuthenticationMethod authenticationMethod)
     {
         // Arrange
         var provider = new ActiveDirectoryAuthenticationProvider();
@@ -530,112 +547,14 @@ public class WamBrokerTests
         // Act
         AuthenticationException exception = Assert.Throws<AuthenticationException>(
             () => provider.GetMacBrokerRedirectUri(
-                SqlAuthenticationMethod.ActiveDirectoryInteractive, "com.contoso.sqlclient"));
+                authenticationMethod, "com.contoso.sqlclient"));
 
         // Assert
-        Assert.Equal(SqlAuthenticationMethod.ActiveDirectoryInteractive, exception.Method);
+        Assert.Equal(authenticationMethod, exception.Method);
         Assert.Contains("msauth.com.contoso.sqlclient://auth", exception.Message);
-        Assert.Contains(nameof(ActiveDirectoryAuthenticationProviderOptions.ApplicationClientId),
+        Assert.Contains("ActiveDirectoryAuthenticationProviderOptions.ApplicationClientId",
             exception.Message);
-    }
-
-    /// <summary>
-    /// Device-code authentication remains available to bundled hosts using the built-in id.
-    /// </summary>
-    [Fact]
-    public void GetMacBrokerRedirectUri_BuiltInAppIdAndDeviceCode_UsesUnsignedAppRedirectUri()
-    {
-        // Arrange
-        var provider = new ActiveDirectoryAuthenticationProvider();
-
-        // Act
-        string actual = provider.GetMacBrokerRedirectUri(
-            SqlAuthenticationMethod.ActiveDirectoryDeviceCodeFlow, "com.contoso.sqlclient");
-
-        // Assert
-        Assert.Equal(MacUnsignedAppRedirectUri, actual);
-    }
-
-    /// <summary>
-    /// Without the broker, modern .NET uses the loopback system-browser redirect URI. .NET
-    /// Framework keeps the native client URI used by the embedded WebView.
-    /// </summary>
-    [Fact]
-    public void GetRedirectUri_BrokerDisabled_UsesNonBrokerRedirectUri()
-    {
-        var provider = new ActiveDirectoryAuthenticationProvider(TestCustomAppId);
-
-        Assert.False(provider.IsBrokerSupportedOnCurrentPlatform);
-
-        #if NETFRAMEWORK
-        Assert.Equal(
-            NativeClientRedirectUri,
-            provider.GetRedirectUri(SqlAuthenticationMethod.ActiveDirectoryInteractive));
-        #else
-        Assert.Equal(
-            "http://localhost",
-            provider.GetRedirectUri(SqlAuthenticationMethod.ActiveDirectoryInteractive));
-        #endif
-    }
-
-    /// <summary>
-    /// A custom application id that opts into the broker must get a redirect URI suffixed with
-    /// its own client id, not the SqlClient first-party id. Only Windows embeds the client id in
-    /// the redirect URI, so the other platforms are unaffected by the client id in use.
-    /// </summary>
-    [Fact]
-    public void GetRedirectUri_CustomAppIdWithOptIn_UsesCustomClientId()
-    {
-        var provider = new ActiveDirectoryAuthenticationProvider(
-            new ActiveDirectoryAuthenticationProviderOptions
-            {
-                ApplicationClientId = TestCustomAppId,
-                UseWamBroker = true,
-            });
-
-        if (!provider.IsBrokerSupportedOnCurrentPlatform)
-        {
-            return;
-        }
-
-        Assert.Equal(
-            ExpectedBrokerRedirectUri(TestCustomAppId),
-            provider.GetRedirectUri(SqlAuthenticationMethod.ActiveDirectoryInteractive));
-    }
-
-    /// <summary>
-    /// The macOS broker redirect URI uses the host bundle, not the client id.
-    /// </summary>
-    [Fact]
-    public void GetRedirectUri_NonWindowsBroker_DoesNotEmbedClientId()
-    {
-        BrokerOptions.OperatingSystems brokerOs =
-            ActiveDirectoryAuthenticationProvider.BrokerOperatingSystem;
-
-        if (brokerOs != BrokerOptions.OperatingSystems.OSX)
-        {
-            return;
-        }
-
-        var provider = new ActiveDirectoryAuthenticationProvider();
-        string redirectUri = provider.GetRedirectUri(SqlAuthenticationMethod.ActiveDirectoryInteractive);
-
-        Assert.DoesNotContain(SqlClientApplicationId, redirectUri, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain(BrokerRedirectUriPrefix, redirectUri, StringComparison.OrdinalIgnoreCase);
-    }
-
-    /// <summary>
-    /// The redirect URI is part of the PublicClientApplication cache key, so it must be stable
-    /// across calls for a given provider instance.
-    /// </summary>
-    [Fact]
-    public void GetRedirectUri_IsStableAcrossCalls()
-    {
-        var provider = new ActiveDirectoryAuthenticationProvider();
-
-        Assert.Equal(
-            provider.GetRedirectUri(SqlAuthenticationMethod.ActiveDirectoryInteractive),
-            provider.GetRedirectUri(SqlAuthenticationMethod.ActiveDirectoryIntegrated));
+        Assert.Contains("ActiveDirectoryDeviceCodeFlow", exception.Message);
     }
 
     /// <summary>
@@ -659,13 +578,12 @@ public class WamBrokerTests
     }
 
     /// <summary>
-    /// Returns the redirect URI the current platform's broker expects for a given client id.
+    /// Gets the fallback redirect URI for the target framework's browser implementation.
     /// </summary>
-    private static string ExpectedBrokerRedirectUri(string applicationClientId) =>
-        ActiveDirectoryAuthenticationProvider.BrokerOperatingSystem switch
-        {
-            BrokerOptions.OperatingSystems.Windows => BrokerRedirectUriPrefix + applicationClientId,
-            BrokerOptions.OperatingSystems.OSX => MacUnsignedAppRedirectUri,
-            _ => throw new InvalidOperationException("The broker is not supported on this platform."),
-        };
+    private static string NonBrokerRedirectUri =>
+        #if NETFRAMEWORK
+        NativeClientRedirectUri;
+        #else
+        "http://localhost";
+        #endif
 }

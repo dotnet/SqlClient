@@ -67,13 +67,6 @@ public sealed partial class ActiveDirectoryAuthenticationProvider : SqlAuthentic
     // single-string overload.
     private readonly string _applicationClientId = s_sqlClientApplicationId;
 
-    // True when this provider should enable the native authentication broker (Windows Account
-    // Manager on Windows, msalruntime broker on macOS) for interactive Entra ID flows.
-    // Always true for the SqlClient first-party app id; for caller-supplied app ids, opt-in via
-    // the Options-pattern constructor.
-    // TODO: move this to the broker partial
-    private readonly bool _useWamBroker = false;
-
     private readonly string _type = typeof(ActiveDirectoryAuthenticationProvider).Name;
     private Func<DeviceCodeResult, Task> _deviceCodeFlowCallback;
     private ICustomWebUi? _customWebUI = null;
@@ -123,16 +116,6 @@ public sealed partial class ActiveDirectoryAuthenticationProvider : SqlAuthentic
         // application id, the broker is opt-in via ProviderOptions.UseWamBroker.
         _useWamBroker = _applicationClientId == s_sqlClientApplicationId || options.UseWamBroker;
     }
-
-    /// <summary>
-    /// Indicates whether this provider instance has the native authentication broker enabled for
-    /// interactive Entra ID flows. Exposed as <c>internal</c> for tests.
-    /// </summary>
-    /// <remarks>
-    /// This reflects the caller's intent only. Use <see cref="IsBrokerSupportedOnCurrentPlatform"/>
-    /// to know whether the broker is actually usable on the current runtime.
-    /// </remarks>
-    internal bool UseWamBroker => _useWamBroker;
 
     /// <summary>
     /// The Entra ID application client id used by this provider instance. Exposed as <c>internal</c> for tests.

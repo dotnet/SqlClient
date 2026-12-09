@@ -95,10 +95,10 @@ public sealed partial class ActiveDirectoryAuthenticationProvider
         // Fall back to finding the console window, then getting its root owner. The Win32 calls
         // are documented to return NULL on failure rather than throwing, so we treat any
         // IntPtr.Zero return as "no console window available".
-        IntPtr consoleHandle = Interop.Kernel32.GetConsoleWindow();
+        IntPtr consoleHandle = Interop.Windows.Kernel32.GetConsoleWindow();
         if (consoleHandle != IntPtr.Zero)
         {
-            IntPtr rootOwner = Interop.User32.GetRootOwner(consoleHandle);
+            IntPtr rootOwner = Interop.Windows.User32.GetRootOwner(consoleHandle);
             if (rootOwner != IntPtr.Zero)
             {
                 return rootOwner;

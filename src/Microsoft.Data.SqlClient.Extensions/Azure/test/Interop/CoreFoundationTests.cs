@@ -33,7 +33,7 @@ public class CoreFoundationTests
         try
         {
             // Act
-            string actual = Interop.CoreFoundation.GetString(value);
+            string actual = Interop.macOS.CoreFoundation.GetString(value);
 
             // Assert
             Assert.Equal(expected, actual);
@@ -60,7 +60,7 @@ public class CoreFoundationTests
         try
         {
             // Act
-            string actual = Interop.CoreFoundation.GetString(value);
+            string actual = Interop.macOS.CoreFoundation.GetString(value);
 
             // Assert
             Assert.Equal(expected, actual);

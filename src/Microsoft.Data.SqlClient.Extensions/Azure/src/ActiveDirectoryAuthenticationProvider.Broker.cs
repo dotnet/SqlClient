@@ -2,6 +2,8 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
+using System.Globalization;
+using System.Resources;
 using System.Runtime.InteropServices;
 using Microsoft.Identity.Client;
 
@@ -18,8 +20,27 @@ namespace Microsoft.Data.SqlClient;
 /// </remarks>
 public sealed partial class ActiveDirectoryAuthenticationProvider
 {
+    /// <summary>
+    /// Loads broker diagnostics using the current UI culture and neutral-resource fallback.
+    /// </summary>
+    private static readonly ResourceManager s_brokerResources = new(
+        "Microsoft.Data.SqlClient.Resources.Strings",
+        typeof(ActiveDirectoryAuthenticationProvider).Assembly);
+
+    /// <summary>
+    /// Records broker opt-in, always true for the first-party application registration.
+    /// Platform support is checked separately before enabling the broker.
+    /// </summary>
+    private readonly bool _useWamBroker;
+
     private static readonly BrokerOptions.OperatingSystems s_brokerOperatingSystem =
         DetectBrokerOperatingSystem();
+
+    /// <summary>
+    /// Whether this provider requests broker authentication. The broker is enabled only when
+    /// this is true and <see cref="IsBrokerSupportedOnCurrentPlatform"/> is also true.
+    /// </summary>
+    internal bool UseWamBroker => _useWamBroker;
 
     /// <summary>
     /// The <see cref="BrokerOptions.OperatingSystems"/> flag corresponding to the current runtime, or
@@ -29,7 +50,7 @@ public sealed partial class ActiveDirectoryAuthenticationProvider
         s_brokerOperatingSystem;
 
     /// <summary>
-    /// Whether the broker is supported on the current platform. 
+    /// Whether the broker is supported on the current platform.
     /// Only indicates driver support. MSAL may support additional platforms.
     /// Exposed as <c>internal</c> for tests.
     /// </summary>
@@ -59,7 +80,8 @@ public sealed partial class ActiveDirectoryAuthenticationProvider
     /// </exception>
     internal string GetRedirectUri(SqlAuthenticationMethod authenticationMethod)
     {
-        if (_useWamBroker) {
+        if (_useWamBroker)
+        {
             switch (s_brokerOperatingSystem)
             {
                 case BrokerOptions.OperatingSystems.Windows:
@@ -67,7 +89,7 @@ public sealed partial class ActiveDirectoryAuthenticationProvider
 
                 case BrokerOptions.OperatingSystems.OSX:
                     return GetMacBrokerRedirectUri(
-                        authenticationMethod, 
+                        authenticationMethod,
                         Interop.macOS.CoreFoundation.GetMainBundleIdentifier());
                 default:
                     // Unsupported platform; fall through to the default redirect URI.
@@ -95,7 +117,7 @@ public sealed partial class ActiveDirectoryAuthenticationProvider
     /// first-party app registration, so that combination is rejected with an actionable error.
     /// </remarks>
     internal string GetMacBrokerRedirectUri(
-        SqlAuthenticationMethod authenticationMethod, 
+        SqlAuthenticationMethod authenticationMethod,
         string? bundleIdentifier)
     {
         if (bundleIdentifier is null)
@@ -114,15 +136,18 @@ public sealed partial class ActiveDirectoryAuthenticationProvider
                 return s_macUnsignedAppRedirectUri;
             }
 
-            //TODO this exception needs to be localized
             throw new Extensions.Azure.AuthenticationException(
                 authenticationMethod,
-                $"The macOS authentication broker requires the redirect URI " +
-                $"'{s_macBrokerRedirectUriPrefix}{bundleIdentifier}{s_macBrokerRedirectUriSuffix}' for bundled applications, " +
-                $"which cannot be registered on SqlClient's built-in application id. Register that redirect URI on your " +
-                $"own Entra ID application and supply its client id via " +
-                $"{nameof(ActiveDirectoryAuthenticationProviderOptions)}.{nameof(ActiveDirectoryAuthenticationProviderOptions.ApplicationClientId)}, " +
-                $"or use {nameof(SqlAuthenticationMethod.ActiveDirectoryDeviceCodeFlow)} instead.");
+                string.Format(
+                    CultureInfo.CurrentCulture,
+                    s_brokerResources.GetString(
+                        "MacBrokerRequiresCustomApplicationId", CultureInfo.CurrentUICulture)
+                        ?? throw new MissingManifestResourceException(
+                            "MacBrokerRequiresCustomApplicationId"),
+                    s_macBrokerRedirectUriPrefix + bundleIdentifier + s_macBrokerRedirectUriSuffix,
+                    nameof(ActiveDirectoryAuthenticationProviderOptions) + "." +
+                        nameof(ActiveDirectoryAuthenticationProviderOptions.ApplicationClientId),
+                    nameof(SqlAuthenticationMethod.ActiveDirectoryDeviceCodeFlow)));
         }
 
         return s_macBrokerRedirectUriPrefix + bundleIdentifier + s_macBrokerRedirectUriSuffix;
