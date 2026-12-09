@@ -232,6 +232,10 @@ namespace Microsoft.Data.SqlClient
         private SqlConnectionInternal _describeParameterEncryptionConnection;
         private SqlConnectionInternal _enclaveRetryConnection;
 
+        // Start of the encrypted execution attempt that bounds a synchronous retry. Sync
+        // execution moves it past preparation, so preparation does not consume the retry budget.
+        private long _retryBudgetStart;
+
         /// <summary>
         /// On 8.0 and above the Prepared state cannot be left. Once a command is prepared it will
         /// always be prepared. A change in parameters, command text, etc (IsDirty) automatically
