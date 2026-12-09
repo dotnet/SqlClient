@@ -73,6 +73,10 @@ The scheduler-sensitive `SsrpClientTests` share the nonparallel `SimulatedServer
 Their UDP response assertions must not compete with unrelated blocking collections for thread-pool
 completion workers during the transport's one-second receive timeout. This isolation does not change
 the exclusive scheduler used by the regression or increase production timeouts.
+Start the UDP responder and await its readiness before issuing the request: the transport's
+one-second receive budget must not include creating the responder thread. Observe the responder
+task during cleanup even if a response assertion fails, so a failed exchange cannot leave an
+unobserved worker behind.
 Transport initialization and socket closure share a lock so shutdown cannot invalidate a
 `TcpClient` while its worker acquires the stream or initializes the parser. The worker-drain
 wait stays outside that lock, allowing a stopped worker to finish its cleanup.
