@@ -956,8 +956,9 @@ namespace Microsoft.Data.SqlClient.Parser
             EncryptionInfoAccumulator accumulator = _connHandler?.EncryptionInfoAccumulator;
 
             // Managed SNI records the handshake into the accumulator from its certificate
-            // validation callback, before EnableSsl returns, so a failed handshake's login
-            // exception still carries what was observed.
+            // validation callback, before EnableSsl returns. Native SNI records it when EnableSsl
+            // fails, and otherwise once the handshake wait below completes. Either way a failed
+            // handshake's login exception still carries what was observed.
             error = _physicalStateObj.EnableSsl(ref info, encrypt == SqlConnectionEncryptOption.Strict, serverCertificateFilename, accumulator);
 
             if (error != TdsEnums.SNI_SUCCESS)
@@ -976,7 +977,7 @@ namespace Microsoft.Data.SqlClient.Parser
             if (OsConstants.IsWindows)
 #endif
             {
-                error = _physicalStateObj.WaitForSSLHandShakeToComplete(out protocol);
+                error = _physicalStateObj.WaitForSSLHandShakeToComplete(out protocol, accumulator);
                 if (error != TdsEnums.SNI_SUCCESS)
                 {
                     _physicalStateObj.AddError(ProcessSNIError(_physicalStateObj));
@@ -999,8 +1000,8 @@ namespace Microsoft.Data.SqlClient.Parser
                 }
             }
 
-            // Transports that did not record the protocol during the handshake (native SNI) report
-            // it from the completed handshake instead.
+            // A transport that did not record a protocol (an SNI library without the capture
+            // exports, or one that reported none) reports it from the completed handshake instead.
             if (accumulator?.Protocol is null)
             {
                 RecordNegotiatedProtocol(protocol);
@@ -1110,7 +1111,7 @@ namespace Microsoft.Data.SqlClient.Parser
             // warning to preserve existing behavior.
             if (protocol == SslProtocols.None && !OsConstants.IsWindows)
             {
-                if (_physicalStateObj.WaitForSSLHandShakeToComplete(out SslProtocols reported) == TdsEnums.SNI_SUCCESS)
+                if (_physicalStateObj.WaitForSSLHandShakeToComplete(out SslProtocols reported, encryptionInfo: null) == TdsEnums.SNI_SUCCESS)
                 {
                     protocol = reported;
                 }
@@ -1278,6 +1279,7 @@ namespace Microsoft.Data.SqlClient.Parser
             int offset = 0;
             int option = payload[offset++];
             bool serverSupportsEncryption = false;
+            bool encryptionOptionPresent = false;
             bool terminatorFound = false;
 
             // The number of response bytes described by the option tokens, option headers and
@@ -1310,6 +1312,7 @@ namespace Microsoft.Data.SqlClient.Parser
                         break;
 
                     case (int)PreLoginOptions.ENCRYPT:
+                        encryptionOptionPresent = true;
                         if (tlsFirst)
                         {
                             // Can skip/ignore this option's value if we are doing TDS 8.
@@ -1401,19 +1404,26 @@ namespace Microsoft.Data.SqlClient.Parser
                 throw SQL.ParsingErrorLength(ParsingErrorState.CorruptedTdsStream, payload.Length);
             }
 
-            if (_encryptionOption == EncryptionOptions.ON ||
-                _encryptionOption == EncryptionOptions.LOGIN)
-            {
-                if (!serverSupportsEncryption)
-                {
-                    _physicalStateObj.AddError(new SqlError(TdsEnums.ENCRYPTION_NOT_SUPPORTED, (byte)0x00, TdsEnums.FATAL_ERROR_CLASS, _server, SQLMessage.EncryptionNotSupportedByServer(), "", 0));
-                    _physicalStateObj.Dispose();
-                    ThrowExceptionAndWarning(_physicalStateObj);
-                }
+            bool tlsNegotiated = _encryptionOption == EncryptionOptions.ON ||
+                _encryptionOption == EncryptionOptions.LOGIN;
+            bool validateServerCertificate = !trustServerCert && !string.IsNullOrEmpty(serverCertificateFilename);
 
-                // Validate Certificate if Trust Server Certificate=false and Encryption forced (EncryptionOptions.ON) from Server.
+            // An explicit pin requires TLS, even when Encrypt=Optional. Strict already
+            // validated the certificate in its TLS-first handshake.
+            if ((tlsNegotiated && !serverSupportsEncryption) ||
+                (!tlsFirst && !tlsNegotiated && validateServerCertificate))
+            {
+                _physicalStateObj.AddError(new SqlError(TdsEnums.ENCRYPTION_NOT_SUPPORTED, (byte)0x00, TdsEnums.FATAL_ERROR_CLASS, _server, SQLMessage.EncryptionNotSupportedByServer(), "", 0));
+                _physicalStateObj.Dispose();
+                ThrowExceptionAndWarning(_physicalStateObj);
+            }
+
+            if (tlsNegotiated)
+            {
+                // Configured pins apply to login-only TLS as well as full-session TLS.
                 bool shouldValidateServerCert = (_encryptionOption == EncryptionOptions.ON && !trustServerCert) ||
-                    (_connHandler.IsAccessTokenProvided && !trustServerCert);
+                    (_connHandler.IsAccessTokenProvided && !trustServerCert) ||
+                    validateServerCertificate;
 
                 uint info = (shouldValidateServerCert ? TdsEnums.SNI_SSL_VALIDATE_CERTIFICATE : 0)
                     | TdsEnums.SNI_SSL_USE_SCHANNEL_CACHE;
@@ -1426,6 +1436,11 @@ namespace Microsoft.Data.SqlClient.Parser
             }
             else if (encrypt != SqlConnectionEncryptOption.Strict)
             {
+                SqlClientEventSource.Log.TryTraceEvent(
+                    "<sc.TdsParser.ConsumePreLoginHandshake|INFO> {0}, " +
+                    "No TLS was negotiated. PreLogin encryption option present: {1}. Server supports encryption: {2}.",
+                    ObjectID, encryptionOptionPresent, serverSupportsEncryption);
+
                 // No TLS on this connection: either the server does not support encryption with
                 // Encrypt=Optional, or the client OS does not support encryption. In Strict mode TLS
                 // was already established (and recorded) before pre-login.
@@ -6307,7 +6322,10 @@ namespace Microsoft.Data.SqlClient.Parser
                 // an expression.
                 if ((reader.TableNames != null) && (col.tableNum > 0))
                 {
-                    Debug.Assert(reader.TableNames.Length >= col.tableNum, "invalid tableNames array!");
+                    if (col.tableNum > reader.TableNames.Length)
+                    {
+                        throw SQL.ParsingErrorValue(ParsingErrorState.CorruptedTdsStream, col.tableNum);
+                    }
                     col.tableName = reader.TableNames[col.tableNum - 1];
                 }
 
@@ -8925,6 +8943,13 @@ namespace Microsoft.Data.SqlClient.Parser
                 {
                     length = 0;
                     return result;
+                }
+                if (intLength < 0)
+                {
+                    // Length is encoded as an unsigned 32-bit value but consumed through signed
+                    // allocation APIs. Reject the upper half here so the maximum accepted value
+                    // remains int.MaxValue rather than wrapping into a small or negative length.
+                    throw SQL.ParsingErrorLength(ParsingErrorState.CorruptedTdsStream, intLength);
                 }
                 length = (ulong)intLength;
                 return TdsOperationStatus.Done;

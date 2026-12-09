@@ -24,3 +24,11 @@ synchronously. This change does not make key-store operations or enclave-package
 generation asynchronous; that work is tracked separately in
 [#4585](https://github.com/dotnet/SqlClient/pull/4585), as part of
 [#3672](https://github.com/dotnet/SqlClient/issues/3672).
+
+## Attestation response bounds
+
+The HGS, Azure and None providers validate response component lengths against the
+enclosing buffer before allocating or copying component data. HGS report lengths
+must also keep the report inside the signed statement. These defensive checks
+apply to synchronous and asynchronous session creation; valid responses retain
+the same cryptographic verification and session caching behavior.

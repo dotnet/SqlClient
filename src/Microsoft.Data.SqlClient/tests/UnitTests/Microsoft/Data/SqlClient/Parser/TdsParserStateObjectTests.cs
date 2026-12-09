@@ -228,4 +228,54 @@ public sealed class TdsParserStateObjectTests
             Switches.Dispose();
         }
     }
+
+#if NET
+    /// <summary>Valid non-PLP lengths produce one exact-sized value buffer.</summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(4096)]
+    public void TryReadByteArrayWithContinue_ValidLength_ReturnsExactSizedBuffer(int length)
+    {
+        // Arrange
+        TdsParserStateObject state = new TdsParser(false, false)._physicalStateObj;
+        byte[] payload = new byte[length];
+        state.SetBuffer(payload, 0, payload.Length);
+        state._inBytesPacket = payload.Length;
+
+        // Act
+        TdsOperationStatus result;
+        byte[]? value = null;
+        try
+        {
+            result = state.TryReadByteArrayWithContinue(length, false, out value);
+        }
+        finally
+        {
+            state.Dispose();
+        }
+
+        // Assert
+        Assert.Equal(TdsOperationStatus.Done, result);
+        Assert.Equal(length, Assert.IsType<byte[]>(value).Length);
+    }
+
+    /// <summary>A negative non-PLP length is malformed TDS data and cannot represent an empty value.</summary>
+    [Fact]
+    public void TryReadByteArrayWithContinue_NegativeLength_ThrowsParsingError()
+    {
+        // Arrange
+        TdsParserStateObject state = new TdsParser(false, false)._physicalStateObj;
+
+        // Act
+        Exception? error = Record.Exception(() => state.TryReadByteArrayWithContinue(-1, false, out _));
+        state.Dispose();
+
+        // Assert
+        InvalidOperationException exception = Assert.IsType<InvalidOperationException>(error);
+        Assert.Contains("Error state: 18", exception.Message);
+        Assert.Contains("Length: -1", exception.Message);
+    }
+
+#endif
 }
