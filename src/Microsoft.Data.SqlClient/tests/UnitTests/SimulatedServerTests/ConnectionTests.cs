@@ -275,6 +275,8 @@ namespace Microsoft.Data.SqlClient.UnitTests.SimulatedServerTests
                 "Expected at least one completed pre-login.");
         }
 
+        // Reported intermittent failure: Assert.Equal() Failure: Values differ; Expected: 1; Actual: 2.
+        [Trait("category", "flaky")]
         [Theory]
         [InlineData(true)]
         [InlineData(false)]
