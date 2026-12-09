@@ -30,9 +30,23 @@ internal sealed class TempCertFile : IDisposable
     }
 
     /// <summary>
-    /// Removes the temporary pin; cleanup errors remain visible to the test runner.
+    /// Removes the temporary pin on a best-effort basis.
     /// </summary>
-    public void Dispose() => File.Delete(Path);
+    public void Dispose()
+    {
+        try
+        {
+            File.Delete(Path);
+        }
+        catch (IOException)
+        {
+            // Best effort: a cleanup failure must not mask the assertion failure that
+            // caused the test to unwind through this Dispose.
+        }
+        catch (UnauthorizedAccessException)
+        {
+        }
+    }
 }
 
 #endif
