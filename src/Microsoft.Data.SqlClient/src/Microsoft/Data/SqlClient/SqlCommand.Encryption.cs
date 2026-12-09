@@ -581,13 +581,10 @@ namespace Microsoft.Data.SqlClient
                 ValidateConnectionForEnclaveExecution(retryConnection);
             }
 
-            Task describeTask = RunDescribeParameterEncryption(
-                isAsync, timeout, asyncWrite, isRetry, serializedAttestationParameters,
-                cancellationToken);
-            if (describeTask is not null)
-            {
-                await describeTask.ConfigureAwait(false);
-            }
+            await RunDescribeParameterEncryption(
+                    isAsync, timeout, asyncWrite, isRetry, serializedAttestationParameters,
+                    cancellationToken)
+                .ConfigureAwait(false);
         }
 
         private Task RunDescribeParameterEncryption(
@@ -644,7 +641,7 @@ namespace Microsoft.Data.SqlClient
                         Debug.Assert(describeParameterEncryptionDataReader == null,
                             "SqlDataReader created for describe parameter encryption params when it is not needed.");
 
-                        return null;
+                        return Task.CompletedTask;
                     }
 
                     Debug.Assert(describeParameterEncryptionDataReader != null,
@@ -683,7 +680,7 @@ namespace Microsoft.Data.SqlClient
                             Thread.Sleep(10000);
                         }
                         #endif
-                        return null;
+                        return Task.CompletedTask;
                     }
                 }
                 catch (Exception e)
