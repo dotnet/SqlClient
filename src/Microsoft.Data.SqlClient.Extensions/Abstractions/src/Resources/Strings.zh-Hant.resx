@@ -16,7 +16,7 @@
     <value>無法為 '{0}' 具現化類型為 '{1}' 的驗證提供者。</value>
   </data>
   <data name="SQL_CannotCreateAuthInitializer" xml:space="preserve">
-    <value>無法將類型為 '{0}' 的 SqlAuthenticationInitializer 具現化。</value>
+    <value>無法具現化類型為 '{0}' 的 SqlAuthenticationInitializer。</value>
   </data>
   <data name="SQL_UnsupportedAuthenticationByProvider" xml:space="preserve">
     <value>提供者 '{0}' 不支援驗證 '{1}'。</value>
@@ -25,30 +25,30 @@
     <value>不支援驗證 '{0}'。</value>
   </data>
   <data name="SQL_InvalidAuthenticationProviderCollection" xml:space="preserve">
-    <value>The authentication configuration property 'providers' must be a ProviderSettingsCollection.</value>
+    <value>驗證設定屬性 'providers' 必須是 ProviderSettingsCollection。</value>
   </data>
   <data name="SQL_InvalidAuthenticationBrokerValue" xml:space="preserve">
-    <value>Invalid authentication configuration value '{0}' for 'useWamBroker'; expected 'true' or 'false'.</value>
+    <value>'useWamBroker' 的驗證設定值 '{0}' 無效；預期值為 'true' 或 'false'。</value>
   </data>
   <data name="SQL_MissingAuthenticationConfigurationProperty" xml:space="preserve">
-    <value>The authentication configuration is missing property '{0}'.</value>
+    <value>驗證設定缺少屬性 '{0}'。</value>
   </data>
   <data name="SQL_InvalidAuthenticationConfigurationPropertyType" xml:space="preserve">
-    <value>Authentication configuration property '{0}' must be a string.</value>
+    <value>驗證設定屬性 '{0}' 必須是字串。</value>
   </data>
   <data name="SQL_InvalidAuthenticationConfigurationHandler" xml:space="preserve">
-    <value>Authentication configuration section '{0}' must use handler '{1}'; found '{2}'.</value>
+    <value>驗證設定區段 '{0}' 必須使用處理常式 '{1}';找到 '{2}'。</value>
   </data>
   <data name="SQL_InvalidAuthenticationInitializerInstance" xml:space="preserve">
-    <value>The configured initializer must create a non-null SqlAuthenticationInitializer instance.</value>
+    <value>設定的初始化器必須建立非 null 的 SqlAuthenticationInitializer 執行個體。</value>
   </data>
   <data name="SQL_InvalidAuthenticationProviderInstance" xml:space="preserve">
-    <value>The configured provider must create a non-null SqlAuthenticationProvider instance.</value>
+    <value>設定的提供者必須建立非 null 的 SqlAuthenticationProvider 執行個體。</value>
   </data>
   <data name="SQL_CannotRegisterAuthProvider" xml:space="preserve">
-    <value>Configured authentication provider '{1}' could not be registered for method '{0}'.</value>
+    <value>無法為方法 '{0}' 登錄設定的驗證提供者 '{1}'。</value>
   </data>
   <data name="SQL_EmptyAccessToken" xml:space="preserve">
-    <value>AccessToken must not be null or empty.</value>
+    <value>AccessToken 不得為 null 或空白。</value>
   </data>
 </root>

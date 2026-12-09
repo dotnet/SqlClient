@@ -9,6 +9,8 @@
 # Validates that every pull request has an open milestone assigned, that
 # milestones on PRs targeting main match SqlClientNextVersion, and that the
 # milestone is consistent with the branch the PR targets.
+# Read the next version from the latest target branch, not the PR merge ref,
+# which can retain an outdated version after the target branch advances.
 #
 # Milestones map to release branches by major.minor:
 #
@@ -96,6 +98,7 @@ jobs:
       - name: Checkout version check inputs
         uses: actions/checkout@v6
         with:
+          ref: ${{ github.event.pull_request.base.ref }}
           sparse-checkout: |
             .github/scripts
             src/Microsoft.Data.SqlClient/Versions.props

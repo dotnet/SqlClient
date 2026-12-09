@@ -64,6 +64,7 @@ namespace Microsoft.Data.SqlClient.AlwaysEncrypted
             cancellationToken.ThrowIfCancellationRequested();
             Debug.Assert(connection.DataSource is not null, @"serverName should not be null.");
             string serverName = connection.DataSource!;
+            SqlSecurityUtility.ThrowIfKeyPathIsNotTrustedForServer(serverName, keyInfo.keyPath);
             string cacheLookupKey = CreateCacheLookupKey(keyInfo, serverName);
 
             if (TryGetCachedKey(cacheLookupKey, out SymmetricKey? cachedKey))
@@ -118,6 +119,9 @@ namespace Microsoft.Data.SqlClient.AlwaysEncrypted
             bool isAsync,
             CancellationToken cancellationToken)
         {
+            // Trust may have changed while this caller waited for the key load gate.
+            SqlSecurityUtility.ThrowIfKeyPathIsNotTrustedForServer(serverName, keyInfo.keyPath);
+
             // Another caller may have published this key while we waited for the gate.
             if (TryGetCachedKey(cacheLookupKey, out SymmetricKey? cachedKey))
             {
@@ -125,7 +129,7 @@ namespace Microsoft.Data.SqlClient.AlwaysEncrypted
             }
 
             SqlColumnEncryptionKeyStoreProvider provider =
-                GetTrustedProvider(keyInfo, connection, command, serverName);
+                GetProvider(keyInfo, connection, command);
             cancellationToken.ThrowIfCancellationRequested();
 
             byte[] plaintextKey;
@@ -158,20 +162,13 @@ namespace Microsoft.Data.SqlClient.AlwaysEncrypted
         }
 
         /// <summary>
-        /// Verifies key path trust and resolves the provider.
+        /// Resolves the provider after key path trust has been verified.
         /// </summary>
-        private static SqlColumnEncryptionKeyStoreProvider GetTrustedProvider(
+        private static SqlColumnEncryptionKeyStoreProvider GetProvider(
             SqlEncryptionKeyInfo keyInfo,
             SqlConnection connection,
-            SqlCommand? command,
-            string serverName)
+            SqlCommand? command)
         {
-            Debug.Assert(SqlConnection.ColumnEncryptionTrustedMasterKeyPaths is not null,
-                @"SqlConnection.ColumnEncryptionTrustedMasterKeyPaths should not be null");
-
-            // Verify key path trust before adding the key to the cache.
-            SqlSecurityUtility.ThrowIfKeyPathIsNotTrustedForServer(serverName, keyInfo.keyPath);
-
             if (!SqlSecurityUtility.TryGetColumnEncryptionKeyStoreProvider(
                 keyInfo.keyStoreName,
                 out SqlColumnEncryptionKeyStoreProvider provider,
