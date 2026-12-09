@@ -2210,6 +2210,14 @@ namespace Microsoft.Data.SqlClient.Connection
             // current transaction, we cannot leave the connection enlisted in a transaction.
             try
             {
+                if (transaction == null || (IsEnlistedInTransaction && EnlistedTransaction is null))
+                {
+                    // A completed distributed transaction can leave the server session enlisted
+                    // after the client-side transaction reference has been detached. Unbind it
+                    // before sending the isolation reset, or SQL Server rejects the batch.
+                    Enlist(null, ConnectionOptions.ConnectTimeout);
+                }
+
                 if (_isolationLevelDirty &&
                     LocalAppContextSwitches.EnableTransactionIsolationLevelReset &&
                     EnlistedTransaction is null &&
@@ -2218,16 +2226,9 @@ namespace Microsoft.Data.SqlClient.Connection
                     ResetSessionIsolationLevel(timeout);
                 }
 
-                if (transaction != null)
+                if (transaction != null && ConnectionOptions.Enlist)
                 {
-                    if (ConnectionOptions.Enlist)
-                    {
-                        Enlist(transaction, ConnectionOptions.ConnectTimeout);
-                    }
-                }
-                else
-                {
-                    Enlist(null, ConnectionOptions.ConnectTimeout);
+                    Enlist(transaction, ConnectionOptions.ConnectTimeout);
                 }
             }
             catch (SqlException ex)

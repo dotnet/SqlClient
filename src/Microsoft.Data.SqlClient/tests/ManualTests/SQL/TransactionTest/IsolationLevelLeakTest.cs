@@ -226,6 +226,94 @@ FROM sys.dm_exec_sessions WHERE session_id = @@SPID;";
         }
 
         /// <summary>
+        /// Verifies that a reset on a pooled connection happens only after it is unenlisted from a
+        /// completed distributed transaction.
+        /// </summary>
+        /// <param name="async">
+        /// Whether to open connections and execute queries asynchronously.
+        /// </param>
+        [ConditionalTheory(
+            typeof(DataTestUtility),
+            nameof(DataTestUtility.AreConnStringsSetup),
+            nameof(DataTestUtility.IsNotAzureServer),
+            nameof(DataTestUtility.IsNotAzureSynapse))]
+        [InlineData(false)]
+        [InlineData(true)]
+        [PlatformSpecific(TestPlatforms.Windows)]
+        public static async Task DtcScope_AfterCompletionResetsIsolation(bool async)
+        {
+            using LocalAppContextSwitchesHelper switchesHelper = new();
+            switchesHelper.EnableTransactionIsolationLevelReset = true;
+#if NET
+            TransactionManager.ImplicitDistributedTransactions = true;
+#endif
+
+            string appName = $"IsoLeakTest-Dtc-{Guid.NewGuid():N}";
+            string masterCs = new SqlConnectionStringBuilder(DataTestUtility.TCPConnectionString)
+            {
+                InitialCatalog = "master",
+                Pooling = true,
+                MaxPoolSize = 1,
+                Enlist = true,
+                ApplicationName = $"{appName}-master"
+            }.ConnectionString;
+            string tempdbCs = new SqlConnectionStringBuilder(DataTestUtility.TCPConnectionString)
+            {
+                InitialCatalog = "tempdb",
+                Pooling = true,
+                MaxPoolSize = 1,
+                Enlist = true,
+                ApplicationName = $"{appName}-tempdb"
+            }.ConnectionString;
+
+            try
+            {
+                int tempdbSpid;
+                using (var scope = new TransactionScope(
+                    TransactionScopeOption.RequiresNew,
+                    new TransactionOptions
+                    {
+                        IsolationLevel = System.Transactions.IsolationLevel.Serializable
+                    },
+                    TransactionScopeAsyncFlowOption.Enabled))
+                using (SqlConnection root = DataTestUtility.CreateConnection(masterCs))
+                {
+                    await OpenConnection(root, async);
+
+                    using (SqlConnection enlisted = DataTestUtility.CreateConnection(tempdbCs))
+                    {
+                        await OpenConnection(enlisted, async);
+                        tempdbSpid = await GetSpid(enlisted, async);
+                        Guid distributedId =
+                            Transaction.Current.TransactionInformation.DistributedIdentifier;
+                        Assert.NotEqual(Guid.Empty, distributedId);
+                        Assert.Equal("Serializable", await GetIso(enlisted, async));
+                    }
+
+                    using (SqlConnection enlisted = DataTestUtility.CreateConnection(tempdbCs))
+                    {
+                        await OpenConnection(enlisted, async);
+                        Assert.Equal(tempdbSpid, await GetSpid(enlisted, async));
+                        Assert.Equal("Serializable", await GetIso(enlisted, async));
+                    }
+
+                    scope.Complete();
+                }
+
+                using (SqlConnection afterCompletion = DataTestUtility.CreateConnection(tempdbCs))
+                {
+                    await OpenConnection(afterCompletion, async);
+                    Assert.Equal(tempdbSpid, await GetSpid(afterCompletion, async));
+                    Assert.Equal("ReadCommitted", await GetIso(afterCompletion, async));
+                }
+            }
+            finally
+            {
+                SqlConnection.ClearAllPools();
+            }
+        }
+
+        /// <summary>
         /// Regression guard for the interaction with #146: the reset must not run while the
         /// connection is still enlisted, so a second Open inside the same TransactionScope must still
         /// observe Serializable.
