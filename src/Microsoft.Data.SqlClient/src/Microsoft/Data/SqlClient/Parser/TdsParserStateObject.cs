@@ -1252,7 +1252,9 @@ namespace Microsoft.Data.SqlClient.Parser
         {
             lock (this)
             {
-                if (_cancelled && 1 == _outputPacketNumber)
+                // Only abandon the request locally if none of it was sent. Use the non-wrapping
+                // packet count, because the one-byte packet number is 1 again after 256 packets.
+                if (_cancelled && _outputPacketCount == 0)
                 {
                     ResetBuffer();
                     _cancelled = false;
@@ -1425,6 +1427,19 @@ namespace Microsoft.Data.SqlClient.Parser
             _inBuff = new byte[size];
             _inBytesUsed = 0;
             _inBytesRead = 0;
+        }
+
+        internal void EnsureNoUnreadDataBeforeTls()
+        {
+            // The packet multiplexer can hold data received after the pre-login response in
+            // _partialPacket, so it must be rejected along with the active buffer state.
+            if (_inBytesUsed != _inBytesRead ||
+                _inBytesPacket != 0 ||
+                _partialHeaderBytesRead != 0 ||
+                _partialPacket != null)
+            {
+                throw SQL.ParsingError(ParsingErrorState.CorruptedTdsStream);
+            }
         }
 
         // This ensure that there is data available to be read in the buffer and that the header has been processed

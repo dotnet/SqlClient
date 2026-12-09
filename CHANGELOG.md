@@ -190,6 +190,22 @@ See the [core release notes](release-notes/8.1/8.1.0-preview1.md) for platform a
 
 ### Fixed
 
+- Fixed unread TDS data buffered after PRELOGIN being retained across the TLS upgrade.
+  Unread bytes, remaining packet payload, partial headers, and multiplexer partial packets
+  now produce a corrupted-TDS parsing error before TLS starts. This applies to full-session
+  and login-only TLS with both managed and native SNI, including .NET Framework.
+  Strict mode is unchanged because it establishes TLS before PRELOGIN.
+  ([#5167](https://github.com/dotnet/SqlClient/pull/5167))
+
+- Fixed a failed streamed table-valued parameter (TVP) leaving a pooled connection with an
+  unfinished RPC when the one-byte TDS packet number wraps. Synchronous and asynchronous
+  execution now send attention after a row-source failure even while the 257th, 513th, or
+  later wrapped packet is being filled. Cancellation during packet writing also uses the
+  packet count rather than the wrapped packet number, allowing the existing attention
+  cleanup to resynchronize the connection.
+  ([#4921](https://github.com/dotnet/SqlClient/issues/4921),
+  [#4993](https://github.com/dotnet/SqlClient/pull/4993))
+
 - Fixed cached Always Encrypted column encryption keys bypassing
   `SqlConnection.ColumnEncryptionTrustedMasterKeyPaths` validation. Synchronous and
   asynchronous key loads now check the configured trust policy before cache reuse and
