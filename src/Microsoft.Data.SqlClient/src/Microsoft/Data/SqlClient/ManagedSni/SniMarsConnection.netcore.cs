@@ -29,6 +29,10 @@ namespace Microsoft.Data.SqlClient.ManagedSni
         private int _currentHeaderByteCount;
         private int _dataBytesLeft;
         private SniPacket _currentPacket;
+        // Set under DemuxerSync when a receive fails, and consumed by HandleReceiveComplete once
+        // it has released the lock.
+        private SniMarsHandle[] _sessionsWithFailedReceive;
+        private bool _disposeAfterFailedReceive;
 
         /// <summary>
         /// Connection ID
@@ -209,6 +213,9 @@ namespace Microsoft.Data.SqlClient.ManagedSni
             }
             Debug.Assert(!packet.IsInvalid, "packet was returned by MarsConnection child, child sessions should not release the packet");
             ReturnPacket(packet);
+
+            _sessionsWithFailedReceive = new SniMarsHandle[_sessions.Count];
+            _sessions.Values.CopyTo(_sessionsWithFailedReceive, 0);
         }
 
         /// <summary>
@@ -227,6 +234,42 @@ namespace Microsoft.Data.SqlClient.ManagedSni
         /// <param name="packet">SNI packet</param>
         /// <param name="sniErrorCode">SNI error code</param>
         public void HandleReceiveComplete(SniPacket packet, uint sniErrorCode)
+        {
+            DemultiplexReceivedPacket(packet, sniErrorCode);
+
+            SniMarsHandle[] failedSessions;
+            bool disposeLowerHandle;
+            lock (DemuxerSync)
+            {
+                failedSessions = _sessionsWithFailedReceive;
+                disposeLowerHandle = _disposeAfterFailedReceive;
+                _sessionsWithFailedReceive = null;
+                _disposeAfterFailedReceive = false;
+            }
+
+            if (failedSessions == null)
+            {
+                return;
+            }
+
+            // A session takes its own lock before DemuxerSync when it sends, so its queued sends
+            // are failed here, outside DemuxerSync, and not from HandleReceiveError.
+            foreach (SniMarsHandle session in failedSessions)
+            {
+                session.FailQueuedSends();
+            }
+
+            if (disposeLowerHandle)
+            {
+                lock (DemuxerSync)
+                {
+                    _lowerHandle.Dispose();
+                    _lowerHandle = null;
+                }
+            }
+        }
+
+        private void DemultiplexReceivedPacket(SniPacket packet, uint sniErrorCode)
         {
             using (SqlClientSNIEventScope.Create(nameof(SniMarsConnection)))
             {
@@ -317,8 +360,9 @@ namespace Microsoft.Data.SqlClient.ManagedSni
                             SniLoadHandle.LastError = new SniError(SniProviders.SMUX_PROV, 0, SniCommon.InvalidParameterError, Strings.SNI_ERROR_5);
                             HandleReceiveError(packet);
                             SqlClientEventSource.Log.TrySNITraceEvent(nameof(SniMarsConnection), EventType.ERR, "Current Header Session Id {0} not found, MARS Session Id {1} will be destroyed, New SNI error created: {2}", args0: _currentHeader?.sessionId, args1: _lowerHandle?.ConnectionId, args2: sniErrorCode);
-                            _lowerHandle.Dispose();
-                            _lowerHandle = null;
+                            // Failing the queued sends returns their packets to the lower handle,
+                            // so HandleReceiveComplete disposes it after that.
+                            _disposeAfterFailedReceive = true;
                             return;
                         }
 

@@ -295,11 +295,15 @@ namespace Microsoft.Data.SqlClient.ManagedSni
         }
 
         /// <summary>
-        /// Completes sends still waiting for the send window with the connection error, and
-        /// releases a synchronous send waiting for an acknowledgment. Without this, a send queued
-        /// when the connection fails is never completed, because no acknowledgment can arrive.
+        /// Completes sends still waiting for the send window with the connection error. Without
+        /// this, a send queued when the connection fails is never completed, because no
+        /// acknowledgment can arrive.
         /// </summary>
-        private void FailQueuedSends()
+        /// <remarks>
+        /// Takes the session lock, which a sender holds while it takes
+        /// <see cref="SniMarsConnection.DemuxerSync"/>, so it must not be called with that lock held.
+        /// </remarks>
+        internal void FailQueuedSends()
         {
             if (!TryGetConnectionError(out SniError connectionError))
             {
@@ -314,8 +318,6 @@ namespace Microsoft.Data.SqlClient.ManagedSni
                     SqlClientEventSource.Log.TrySNITraceEvent(nameof(SniMarsHandle), EventType.ERR, "MARS Session Id {0}, failing queued send after connection error {1}", args0: ConnectionId, args1: connectionError);
                     HandleSendComplete(packet, SniCommon.ReportSNIError(connectionError));
                 }
-
-                _ackEvent.Set();
             }
         }
 
@@ -408,7 +410,10 @@ namespace Microsoft.Data.SqlClient.ManagedSni
                     ((TdsParserStateObject)_callbackObject).ReadAsyncCallback(PacketHandle.FromManagedPacket(packet), 1);
                 }
 
-                FailQueuedSends();
+                // Releases a synchronous send waiting for an acknowledgment, which then finds
+                // _connectionError. Queued asynchronous sends need the session lock, so
+                // SniMarsConnection fails them after it has released DemuxerSync.
+                _ackEvent.Set();
             }
         }
 

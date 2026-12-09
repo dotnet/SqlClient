@@ -8,6 +8,7 @@ using System;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Data.ProviderBase;
 using Microsoft.Data.SqlClient.Connection;
@@ -88,6 +89,71 @@ namespace Microsoft.Data.SqlClient.UnitTests.ManagedSni
         }
 
         /// <summary>
+        /// A packet for a session that does not exist ends the connection. Asynchronous sends
+        /// queued behind a full send window must complete then too, before the physical handle
+        /// that owns their packets is disposed.
+        /// </summary>
+        [Fact]
+        public async Task SendAsync_PacketForUnknownSessionWithQueuedSends_CompletesQueuedSends()
+        {
+            // Arrange
+            using LocalConnection connection = new();
+            SniMarsConnection mars = new(connection.Handle);
+            TdsParser parser = new(MARS: true, fAsynchronous: true);
+            TdsParserStateObjectManaged callback = new(parser) { TimeoutTime = long.MaxValue };
+            SniPacket[] packets = new SniPacket[InitialSendWindow + PacketsBeyondWindow];
+            try
+            {
+                Assert.Equal(TdsEnums.SNI_SUCCESS_IO_PENDING, mars.StartReceive());
+                SniMarsHandle session = mars.CreateMarsSession(callback, async: true);
+                for (int i = 0; i < packets.Length; i++)
+                {
+                    packets[i] = RentDataPacket(session);
+                }
+                foreach (SniPacket packet in packets)
+                {
+                    Assert.Equal(TdsEnums.SNI_SUCCESS_IO_PENDING, session.SendAsync(packet));
+                }
+                SniPacket[] sent = packets[..InitialSendWindow];
+                SniPacket[] queued = packets[InitialSendWindow..];
+                Assert.True(
+                    await WaitUntilAsync(() => Array.TrueForAll(sent, packet => packet.IsInvalid)));
+                Assert.All(queued, packet => Assert.False(packet.IsInvalid));
+                byte[] header = new byte[SniSmuxHeader.HEADER_LENGTH];
+                new SniSmuxHeader
+                {
+                    SMID = 83,
+                    flags = (byte)SniSmuxFlags.SMUX_ACK,
+                    sessionId = ushort.MaxValue,
+                    length = SniSmuxHeader.HEADER_LENGTH
+                }.Write(header);
+
+                // Act
+                parser.State = TdsParserState.Broken;
+                connection.SendFromPeer(header);
+
+                // Assert
+                Assert.Equal(TdsEnums.SNI_ERROR, await ReceiveAsync(session));
+                bool completed = await WaitUntilAsync(
+                    () => Array.TrueForAll(queued, packet => packet.IsInvalid));
+                Assert.True(completed, "Queued sends did not complete after the connection ended.");
+            }
+            finally
+            {
+                // Cleanup
+                foreach (SniPacket? packet in packets)
+                {
+                    if (packet is not null && !packet.IsInvalid)
+                    {
+                        connection.Handle.ReturnPacket(packet);
+                    }
+                }
+                callback.Dispose();
+                parser._physicalStateObj.Dispose();
+            }
+        }
+
+        /// <summary>
         /// A synchronous send blocked on a full send window must return an error when the
         /// connection is reset instead of waiting for an acknowledgment that can no longer arrive.
         /// </summary>
@@ -111,8 +177,15 @@ namespace Microsoft.Data.SqlClient.UnitTests.ManagedSni
                     session.ReturnPacket(packet);
                 }
                 blocked = RentDataPacket(session);
-                Task<uint> send = Task.Factory.StartNew(
-                    () => session.Send(blocked), TaskCreationOptions.LongRunning);
+                uint sendResult = TdsEnums.SNI_SUCCESS;
+                Thread send = new(() => sendResult = session.Send(blocked)) { IsBackground = true };
+                send.Start();
+                // The reset must find the send already waiting for the acknowledgment. A send
+                // that starts after the reset returns the error without waiting, and would not
+                // show that a waiting send is released.
+                Assert.True(
+                    await WaitUntilAsync(() => IsWaiting(send)),
+                    "The send did not wait for the send window.");
 
                 // Act
                 parser.State = TdsParserState.Broken;
@@ -120,8 +193,10 @@ namespace Microsoft.Data.SqlClient.UnitTests.ManagedSni
 
                 // Assert
                 Assert.Equal(TdsEnums.SNI_ERROR, await ReceiveAsync(session));
-                Assert.Same(send, await Task.WhenAny(send, Task.Delay(s_timeout)));
-                Assert.Equal(TdsEnums.SNI_ERROR, await send);
+                Assert.True(
+                    await WaitUntilAsync(() => !send.IsAlive),
+                    "The waiting send was not released after the connection reset.");
+                Assert.Equal(TdsEnums.SNI_ERROR, sendResult);
             }
             finally
             {
@@ -134,6 +209,62 @@ namespace Microsoft.Data.SqlClient.UnitTests.ManagedSni
                 parser._physicalStateObj.Dispose();
             }
         }
+
+        /// <summary>
+        /// A sender holds its session lock while it takes the demultiplexer lock, so handling a
+        /// connection reset must not wait for a session lock while it holds the demultiplexer
+        /// lock; otherwise the two threads deadlock.
+        /// </summary>
+        [Fact]
+        public async Task ConnectionReset_SessionLockHeld_ReleasesDemuxerLock()
+        {
+            // Arrange
+            using LocalConnection connection = new();
+            SniMarsConnection mars = new(connection.Handle);
+            TdsParser parser = new(MARS: true, fAsynchronous: true);
+            TdsParserStateObjectManaged callback = new(parser) { TimeoutTime = long.MaxValue };
+            try
+            {
+                Assert.Equal(TdsEnums.SNI_SUCCESS_IO_PENDING, mars.StartReceive());
+                SniMarsHandle session = mars.CreateMarsSession(callback, async: true);
+                parser.State = TdsParserState.Broken;
+
+                // Act
+                bool demuxerLockTaken = await Task.Run(() =>
+                {
+                    // The lock order of a sender: session first, then the demultiplexer.
+                    lock (session)
+                    {
+                        connection.Reset();
+                        // The error is visible once the reset is being handled.
+                        Assert.Equal(
+                            TdsEnums.SNI_ERROR,
+                            session.Receive(out _, (int)s_timeout.TotalMilliseconds));
+
+                        bool taken = Monitor.TryEnter(mars.DemuxerSync, s_timeout);
+                        if (taken)
+                        {
+                            Monitor.Exit(mars.DemuxerSync);
+                        }
+                        return taken;
+                    }
+                });
+
+                // Assert
+                Assert.True(
+                    demuxerLockTaken,
+                    "The demultiplexer lock was held while waiting for the session lock.");
+            }
+            finally
+            {
+                // Cleanup
+                callback.Dispose();
+                parser._physicalStateObj.Dispose();
+            }
+        }
+
+        private static bool IsWaiting(Thread thread) =>
+            (thread.ThreadState & System.Threading.ThreadState.WaitSleepJoin) != 0;
 
         private static SniPacket RentDataPacket(SniMarsHandle session)
         {
@@ -196,6 +327,8 @@ namespace Microsoft.Data.SqlClient.UnitTests.ManagedSni
                 _peer.LingerState = new LingerOption(true, 0);
                 _peer.Close();
             }
+
+            public void SendFromPeer(byte[] bytes) => _peer.Send(bytes);
 
             public void Dispose()
             {
