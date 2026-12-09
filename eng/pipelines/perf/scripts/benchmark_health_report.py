@@ -2,7 +2,7 @@
 # Licensed to the .NET Foundation under one or more agreements.
 # The .NET Foundation licenses this file to you under the MIT license.
 
-"""Compare worst-observed async health metrics, retaining raw cohort provenance."""
+"""Compare worst-observed async-health metrics."""
 
 import argparse
 from collections import Counter, defaultdict
@@ -14,14 +14,13 @@ import re
 DISPATCH_WARNING_THRESHOLD_MS = 1.0
 DISPATCH_UNHEALTHY_THRESHOLD_MS = 10.0
 STATUS_LABELS = {
-    "healthy": "\U0001f7e2 healthy",
-    "warning": "\U0001f7e1 warning",
-    "unhealthy": "\U0001f534 unhealthy",
-    "unknown": "\u2754 unknown",
+    "healthy": "\U0001f7e2 Healthy",
+    "warning": "\U0001f7e1 Warning",
+    "unhealthy": "\U0001f534 Unhealthy",
+    "unknown": "\u2754 Unknown",
 }
 METRICS = {
     "DispatchP99Ms": "Dispatch p99 (ms)",
-    "FirstWorkerQueueP99Ms": "First worker queue p99 (ms)",
     "ThreadPoolThreadsPeak": "Peak ThreadPool threads",
     "ProcessThreadsPeak": "Peak process threads",
 }
@@ -104,10 +103,9 @@ def _load(root):
                 raise ValueError(f"Conflicting BDN artifact aliases: {data['CaseId']}")
             if repetition is not None:
                 previous["repetition"] = repetition
-            previous["sources"].append(relative.as_posix())
         else:
             seen[identity] = dict(data=data, side=side, repetition=repetition,
-                                  sources=[relative.as_posix()], configuration=signature)
+                                  configuration=signature)
     return list(seen.values())
 
 
@@ -118,62 +116,33 @@ def _number(value):
     return value
 
 
-def _resource_evidence(data):
-    measurement = data.get("Measurement") or {}
-    if measurement.get("ObserverError") is not None:
-        return "Invalid"
-    dropped = _number(measurement.get("ResourceSamplesDropped"))
-    samples = measurement.get("Resources")
-    if dropped is None or not isinstance(samples, list):
-        return "Unknown"
-    return "Truncated" if dropped else "Complete" if samples else "Missing"
-
-
 def _reduce(records):
-    """Take independent metric maxima, retaining every tied origin and incomplete cohort."""
+    """Take independent metric maxima and preserve failures for the report exit status."""
     data = [record["data"] for record in records]
     summaries = [item.get("Summary") or {} for item in data]
     drivers = {(item["Configuration"]["DriverVersion"], item["Configuration"]["DriverSha256"])
                for item in data}
     if len(drivers) != 1:
         raise ValueError("Multiple driver identities in one BDN side/configuration.")
-    metrics, origins, missing_values = {}, {}, {}
+    metrics = {}
     for metric in METRICS:
         values = [_number(summary.get(metric)) for summary in summaries]
         metrics[metric] = max((v for v in values if v is not None), default=None)
-        origins[metric] = [r for r, value in zip(records, values)
-                           if value is not None and value == metrics[metric]]
-        missing_values[metric] = values.count(None)
 
-    phases = defaultdict(set)
-    issues, unknown = Counter(), set()
-    samples, missing_probes = [], []
+    # Keep validating raw diagnostics even though the table displays only three metrics.
     for item, summary in zip(data, summaries):
-        observed = phases[item["CaseId"]]
-        # Execution-failure markers can repeat the last window's snapshot.
-        if item.get("Measurement") is None:
+        _number(summary.get("FirstWorkerQueueP99Ms"))
+        measurement = item.get("Measurement")
+        if measurement is None:
             continue
-        observed.add(item["Phase"])
-        samples.append(_number(summary.get("Samples")))
-        missing_probes.append(_number(summary.get("Missing")))
+        _number(summary.get("Samples"))
+        _number(summary.get("Missing"))
+        if measurement.get("ObserverError") is None:
+            _number(measurement.get("ResourceSamplesDropped"))
+        operations = item.get("Operations") or {}
         for field in OUTCOME_FIELDS:
-            value = _number((item.get("Operations") or {}).get(field))
-            if value is None:
-                unknown.add(field)
-            else:
-                issues[field] += value
-    return dict(
-        records=records, metrics=metrics, origins=origins, driver=next(iter(drivers)),
-        missingValues=missing_values, issues=issues, unknownCounters=sorted(unknown),
-        samples=samples, missingProbes=missing_probes,
-        missingPhases={case: sorted(PHASES - observed) for case, observed in sorted(phases.items())
-                       if observed != PHASES},
-        statuses=Counter(item["Status"] for item in data),
-        resourceEvidence=Counter(_resource_evidence(item) for item in data),
-        operationEvidence=Counter(s.get("OperationEvidence", "Unknown") for s in summaries),
-        dispatchEvidence=Counter(s.get("DispatchEvidence", "Unknown") for s in summaries),
-        firstQueueEvidence=Counter(s.get("FirstWorkerQueueEvidence", "Unknown") for s in summaries),
-        firstQueueSamples=[summary.get("FirstWorkerQueueSamples") for summary in summaries])
+            _number(operations.get(field))
+    return dict(metrics=metrics, failed=any(item["Status"] == "Failed" for item in data))
 
 
 def build_comparison(root):
@@ -206,8 +175,8 @@ def build_comparison(root):
         else:
             status = "healthy"
         entries.append(dict(benchmark=benchmark, parameters=parameters,
-                            configuration=json.loads(signature), baseline=baseline, current=current,
-                            metrics=metrics, status=status, key=(benchmark, parameters, signature)))
+                            metrics=metrics, status=status, key=(benchmark, parameters, signature),
+                            failed=any(side["failed"] for side in (baseline, current) if side)))
     entries.sort(key=lambda e: (e["metrics"]["DispatchP99Ms"]["deltaPct"] is None,
                                -(e["metrics"]["DispatchP99Ms"]["deltaPct"] or 0), e["key"]))
     return entries
@@ -231,64 +200,10 @@ def _cell(values, metric):
             f"({percent}; {_value(values['delta'], metric, signed=True)})")
 
 
-def _counts(values):
-    return ", ".join(f"{key}={value}" for key, value in sorted(values.items())) or "none"
-
-
-def _provenance(entry, index):
-    """Keep coverage and per-metric origins outside the compact metric table."""
-    lines = [f"### {index}. {_text(entry['benchmark'])} {_text(entry['parameters'])}", "",
-             "Matching configuration: `" + _text(json.dumps(
-                 entry["configuration"], sort_keys=True)) + "`", ""]
-    for side in ("baseline", "current"):
-        group = entry[side]
-        if group is None:
-            lines.extend([f"**{side}: unmatched configuration** (no compatible side).", ""])
-            continue
-        lines.extend([
-            f"**{side}**: {len(group['records'])} unique records; "
-            f"status: {_counts(group['statuses'])}; "
-            f"resource evidence: {_counts(group['resourceEvidence'])}; "
-            f"operation evidence: {_counts(group['operationEvidence'])}.",
-            f"Dispatch p99 sampling: {_counts(group['dispatchEvidence'])}; "
-            f"first-worker p99 sampling: {_counts(group['firstQueueEvidence'])}; "
-            f"first-worker sample counts: `{json.dumps(group['firstQueueSamples'])}`.",
-            "Probe sample counts by window: `" + json.dumps(group["samples"]) +
-            "`; missing/censored probe counts by window: `" +
-            json.dumps(group["missingProbes"]) + "` (null means unavailable).",
-            "Missing phases: `" + _text(json.dumps(group["missingPhases"], sort_keys=True)) + "`.",
-            "Outcome/retention issues: " + _counts(
-                {key: value for key, value in group["issues"].items() if value}) +
-            "; unknown counters: " + (", ".join(group["unknownCounters"]) or "none") + ".",
-            "Missing metric values: " + _counts(
-                {key: value for key, value in group["missingValues"].items() if value}) + ".",
-            f"Driver: `{_text(group['driver'][0])}`; SHA-256 `{_text(group['driver'][1])}`.", "",
-        ])
-        for metric in METRICS:
-            origins = [
-                f"{r['data']['CaseId']}/{r['data']['Phase']} "
-                f"(rep {r['repetition'] if r['repetition'] is not None else 'unlabelled'})"
-                for r in group["origins"][metric]]
-            lines.append(f"- {METRICS[metric]} maximum "
-                         f"{_value(group['metrics'][metric], metric)}: "
-                         + _text("; ".join(origins) or "N/A"))
-        lines.extend(["", "Raw cohort provenance (all duplicate aliases retained):", ""])
-        for record in group["records"]:
-            data = record["data"]
-            phase = data["Phase"] if data.get("Measurement") is not None else "execution"
-            sources = "; ".join(f"`{_text(path)}`" for path in record["sources"])
-            lines.append(f"- `{_text(data['CaseId'])}/{phase}`; "
-                         f"rep {record['repetition'] or 'unlabelled'}; "
-                         f"PID {data['Configuration']['ProcessId']}; "
-                         f"{data['Status']}; {sources}")
-        lines.append("")
-    return lines
-
-
 def render(root, source_label=None):
-    """Render current dispatch health separately from relative deltas and coverage qualifications."""
+    """Render the async-health table and its collapsible legend."""
     entries = build_comparison(root)
-    lines = ["# Benchmark async-health comparison", ""]
+    lines = ["# Async health", ""]
     if source_label:
         lines.extend(["Source: " + _text(source_label), ""])
     if not entries:
@@ -296,67 +211,35 @@ def render(root, source_label=None):
         return "\n".join(lines) + "\n", False
 
     lines.extend([
-        f"Current dispatch-p99 health: below **{DISPATCH_WARNING_THRESHOLD_MS:g}ms** is "
-        f"healthy (green); from **{DISPATCH_WARNING_THRESHOLD_MS:g}ms** through "
-        f"**{DISPATCH_UNHEALTHY_THRESHOLD_MS:g}ms** inclusive is warning (yellow); above "
-        f"**{DISPATCH_UNHEALTHY_THRESHOLD_MS:g}ms** is unhealthy (red). "
-        "Missing current values are unknown.",
-        "These indicators use observed current latency, not best-of-N confirmation or "
-        "percentage change. Coverage qualifications remain separate.",
-        "Each metric cell is **current maximum (signed percentage delta; signed raw difference)** "
-        "to the baseline maximum. Startup, ExtraIteration and available repetitions are reduced "
-        "independently per metric. Existing cohort p99 values are not pooled or recomputed.",
-        "Percentages are N/A when either value is missing or the baseline is zero, including 0 to 0.",
-        "",
-        "| Status | Benchmark | Parameters | " + " | ".join(METRICS.values()) + " |",
-        "| --- | --- | --- | --- | --- | --- | --- |",
+        "| Status | Workload | " + " | ".join(METRICS.values()) + " |",
+        "| --- | --- | ---: | ---: | ---: |",
     ])
     identities = Counter((e["benchmark"], e["parameters"]) for e in entries)
     for index, entry in enumerate(entries, 1):
-        parameters = entry["parameters"]
-        if identities[(entry["benchmark"], parameters)] > 1:
-            parameters += f" (configuration {index})"
-        benchmark = ".".join(entry["benchmark"].rsplit(".", 2)[-2:])
-        values = [STATUS_LABELS[entry["status"]], benchmark, parameters]
+        workload = ".".join(entry["benchmark"].rsplit(".", 2)[-2:])
+        if entry["parameters"]:
+            workload += f" {entry['parameters']}"
+        if identities[(entry["benchmark"], entry["parameters"])] > 1:
+            workload += f" (configuration {index})"
+        values = [STATUS_LABELS[entry["status"]], workload]
         values.extend(_cell(entry["metrics"][metric], metric) for metric in METRICS)
         lines.append("| " + " | ".join(_text(value) for value in values) + " |")
-    groups = [entry[side] for entry in entries for side in ("baseline", "current") if entry[side]]
-    resources = sum((group["resourceEvidence"] for group in groups), Counter())
-    missing_phases = sum(len(group["missingPhases"]) for group in groups)
-    failures = sum(group["statuses"].get("Failed", 0) for group in groups)
     lines.extend([
-        "", "## Coverage and provenance", "",
-        f"Unique records: {sum(len(group['records']) for group in groups)}; "
-        f"resource evidence: {_counts(resources)}; "
-        f"cases with missing phases: {missing_phases}; failed records: {failures}.",
-        "**Coverage warning:** a green or yellow indicator is not proof of complete or sufficient "
-        "evidence. Short/censored cohorts remain insufficient; missing phases, missing outcomes and failures "
-        "are not waived by a low observed p99.",
-        "Startup includes fixture initialization; ExtraIteration excludes successful fixture "
-        "setup/cleanup. Raw phase JSON is unchanged. Individual maxima can come from different "
-        "phases, processes and repetitions; tied origins and all artifact aliases are listed below.",
-        "",
+        "", "<details>", "<summary>Legend</summary>", "",
+        "- Only benchmarks from suites tagged with `[AsyncHealthDiagnoser]` appear in this report.",
+        "- **Status** is based on current dispatch p99: "
+        f"{STATUS_LABELS['healthy']} below {DISPATCH_WARNING_THRESHOLD_MS:g} ms \u00b7 "
+        f"{STATUS_LABELS['warning']} from {DISPATCH_WARNING_THRESHOLD_MS:g} through "
+        f"{DISPATCH_UNHEALTHY_THRESHOLD_MS:g} ms \u00b7 "
+        f"{STATUS_LABELS['unhealthy']} above {DISPATCH_UNHEALTHY_THRESHOLD_MS:g} ms \u00b7 "
+        f"{STATUS_LABELS['unknown']} when no value is available.",
+        "- **Dispatch p99** measures how long a ThreadPool probe waits to run.",
+        "- **Metric cells** show `current value (percent change; signed difference)` versus the "
+        "baseline. Each metric uses its own maximum across measured windows. Deltas are N/A "
+        "without a matching baseline; percent change is also N/A when the baseline is zero.",
+        "", "</details>", "",
     ])
-    for side in ("baseline", "current"):
-        side_groups = [entry[side] for entry in entries if entry[side]]
-        evidence = sum((group["operationEvidence"] for group in side_groups), Counter())
-        dispatch = sum((group["dispatchEvidence"] for group in side_groups), Counter())
-        first_queue = sum((group["firstQueueEvidence"] for group in side_groups), Counter())
-        resources = sum((group["resourceEvidence"] for group in side_groups), Counter())
-        issues = sum((group["issues"] for group in side_groups), Counter())
-        unknown = sorted({field for group in side_groups for field in group["unknownCounters"]})
-        lines.append(f"- **{side} coverage:** operation evidence: {_counts(evidence)}; "
-                     f"dispatch p99 sampling: {_counts(dispatch)}; "
-                     f"first-worker p99 sampling: {_counts(first_queue)}; "
-                     f"resource evidence: {_counts(resources)}; "
-                     f"outcome/retention issues: {_counts(issues)}; "
-                     f"unknown counters: {', '.join(unknown) or 'none'}.")
-    lines.extend(["", "<details>",
-                  "<summary>Per-row coverage and raw cohort provenance</summary>", ""])
-    for index, entry in enumerate(entries, 1):
-        lines.extend(_provenance(entry, index))
-    lines.extend(["</details>", ""])
-    return "\n".join(lines) + "\n", failures > 0
+    return "\n".join(lines), any(entry["failed"] for entry in entries)
 
 
 def main(argv=None):

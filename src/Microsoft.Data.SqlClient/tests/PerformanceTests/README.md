@@ -7,10 +7,11 @@ and the extra diagnostic iteration, not normal timing. Startup includes fixture 
 iteration excludes it.
 Raw scheduling and operation evidence lives under `BenchmarkDotNet.Artifacts/async-health`;
 short, censored or failed windows are not sufficient evidence of health.
-Schema-3 summaries contain the four report metrics and completeness fields; additional latency
-statistics can be derived from retained raw observations. Schema-2 reports remain readable.
+Schema-3 summaries contain dispatch and first-worker queue p99s, both thread peaks, and completeness
+fields. Additional latency statistics can be derived from raw observations. Schema 2 remains readable.
 
-The compact report preserves baseline/current deltas, phase coverage and raw provenance.
+The compact report shows dispatch p99 and both thread peaks with baseline deltas and an expandable
+legend. First-worker queue p99 and phase coverage remain in the raw JSON.
 Its current dispatch-p99 indicator is green below 1ms, yellow from 1-10ms inclusive, and red
 above 10ms; missing values are unknown. This does not replace sampling qualifications or
 ordinary performance regression policy.

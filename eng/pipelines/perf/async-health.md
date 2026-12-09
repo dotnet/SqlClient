@@ -59,14 +59,13 @@ Dispatch-p99 adequacy requires at least 25 seconds, 1,000 executed probes and no
 First-worker adequacy requires 1,000 retained starts and complete outcomes; resource completeness
 is separate. A first-worker p99 below 100 samples is the observed maximum, not a precise estimate.
 Short/censored/incomplete windows remain insufficient regardless of the report's health color.
-The report derives complete/missing/truncated/invalid resource evidence from raw observations.
 Observer bookkeeping affects diagnostic allocation/CPU measurements; it is not driver-only cost.
 
-New artifacts use schema 3: summaries retain the four displayed metrics and completeness fields,
-not the old 100ms `Health` verdict or extra producer/open/failure/cancellation latency percentiles.
+New artifacts use schema 3: summaries retain dispatch and first-worker queue p99s, both thread
+peaks, and completeness fields, but not the old 100ms `Health` verdict or extra latency percentiles.
 Throughput remains in `Operations.CompletedPerSecond`; raw timestamps/outcomes are unchanged and
 support recalculating other metrics from retained samples, subject to recorded truncation.
-The reader still accepts schema 2; missing raw resource metadata is reported as `Unknown`.
+The reader still accepts schema 2.
 
 ## Pipeline integration and artifacts
 
@@ -85,18 +84,17 @@ health verdict. Invalid artifacts and report-generation failures still fail the 
 
 ### Compact comparison
 
-`benchmark-async-health-report-github.md` pairs matching configurations by method/parameters. It
-takes independent maxima across phases/repetitions for dispatch p99, first-worker queue p99 and both
-thread peaks.
-It never pools percentiles. Cells show current values with signed percentage/raw baseline deltas.
+`benchmark-async-health-report-github.md` pairs matching configurations by method/parameters. Its
+table takes independent maxima across phases and repetitions for dispatch p99 and both thread peaks.
+It never pools percentiles. Cells show current values with signed percentage and raw baseline deltas.
 Rows sort by descending unrounded dispatch percentage delta, undefined last, with deterministic ties.
 Missing/zero-baseline percentages are N/A. Current dispatch p99 is green below 1ms, yellow from
 1-10ms inclusive, red above 10ms, and unknown when missing, independently of baseline/gating.
 
-Coverage warnings and expanded provenance retain phase/sample/outcome completeness, driver hashes,
-all aliases and each maximum's source. Conflicting aliases/origins or mixed driver identities fail;
-incompatible execution conditions remain unpaired in the async-health report.
-A green/yellow indicator does not waive missing evidence. Historical artifacts retain retired cases.
+The expandable legend explains which benchmarks appear and how to read the table. First-worker
+queue p99 and coverage details remain in the raw JSON artifacts. Colors describe observed latency,
+not sample sufficiency. Conflicting aliases/origins or mixed driver identities fail; incompatible
+execution conditions remain unpaired. Historical artifacts retain retired cases.
 To regenerate without overwriting an original:
 
 ```powershell

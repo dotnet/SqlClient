@@ -17,8 +17,8 @@ The compact async-health report pairs baseline/current worst-observed metrics ac
 phases and repetitions. Its leading indicator is **healthy (green)** below **1ms**,
 **warning (yellow)** from **1ms through 10ms inclusive**, and **unhealthy (red)** above **10ms**,
 using the current maximum dispatch p99. Missing current values are unknown.
-Relative deltas and their ordering are unchanged; ordinary performance
-statuses still use `regressionThreshold`. Coverage qualifications and raw provenance remain separate.
+Relative deltas and their ordering are unchanged; ordinary performance statuses still use
+`regressionThreshold`. The report has an expandable legend; coverage details remain in raw JSON.
 
 All runner configs support `ProcessIsolation` (`PerRunner` by default, or `PerCase`) and optional
 `AdditionalRttMilliseconds`. These are independent of diagnoser annotations. The dispatcher
@@ -41,7 +41,7 @@ iterations.
 | `scripts/run-perf-tests.ps1` | Windows equivalent (ProcessorAffinity instead of `taskset`). |
 | `scripts/interleave_perf.py` | Interleaved + best-of-N orchestrator: runs each unit baseline↔candidate back-to-back and confirms regressions across N passes. |
 | `scripts/compare_perf.py` | Compares baseline vs current BenchmarkDotNet JSON → delta (md + json). Reused by the orchestrator. |
-| `scripts/benchmark_health_report.py` | Pairs worst-observed async-health metrics and reports dispatch health bands and coverage. |
+| `scripts/benchmark_health_report.py` | Pairs worst-observed async-health metrics and reports dispatch health bands. |
 | `scripts/perf_to_kusto.py` | Translates BenchmarkDotNet "full" JSON → Kusto `PerfRun` + `PerfBenchmarkResult` NDJSON. |
 | `scripts/ingest_kusto.py` | Queued Kusto ingestion (az CLI auth, runs on the agent). |
 
