@@ -288,8 +288,8 @@ namespace Microsoft.Data.SqlClient
         /// determine if the connection has closed between prepare and execute.
         /// </summary>
         private int _preparedConnectionCloseCount = -1;
-        // Parameters that were declared as bounded ANSI types and can expand to MAX on reuse.
-        private List<int> _preparedBoundedAnsiParameters;
+        // Byte capacities of prepared ANSI declarations that can widen on reuse.
+        private List<(int Index, int ByteCapacity)> _preparedBoundedAnsiParameters;
 
         /// <summary>
         /// Number of times the connection was reconnected when the command was prepared. Used to
@@ -2204,12 +2204,6 @@ namespace Microsoft.Data.SqlClient
                     }
 
                     mt = sqlParam.GetAnsiTypeForWrite(mt, parser._defaultEncoding);
-                    if (preparing && sqlParam.Direction != ParameterDirection.Output &&
-                        SqlParameter.GetAnsiPromotionEncoding(mt, parser._defaultEncoding) != null)
-                    {
-                        (_preparedBoundedAnsiParameters ??= new()).Add(i);
-                    }
-
                     paramList.Append(mt.TypeName);
                 }
 
@@ -2247,10 +2241,18 @@ namespace Microsoft.Data.SqlClient
                                                                    and not SqlDbType.Structured)
                 {
                     int size = sqlParam.Size;
+                    Encoding promotionEncoding = preparing && sqlParam.Direction != ParameterDirection.Output
+                        ? SqlParameter.GetAnsiPromotionEncoding(mt, parser._defaultEncoding)
+                        : null;
 
                     // If using non-unicode types, obtain the actual length in bytes from the
                     // parser, with it's associated code page.
-                    if (mt.IsAnsiType)
+                    if (promotionEncoding != null)
+                    {
+                        size = Math.Max(size,
+                            sqlParam.GetAnsiByteCountForWrite(promotionEncoding, sqlParam.GetActualSize()));
+                    }
+                    else if (mt.IsAnsiType)
                     {
                         object val = sqlParam.GetCoercedValue();
                         string s = null;
@@ -2291,6 +2293,11 @@ namespace Microsoft.Data.SqlClient
                         size = mt.IsSizeInCharacters
                             ? TdsEnums.MAXSIZE >> 1
                             : TdsEnums.MAXSIZE;
+                    }
+
+                    if (promotionEncoding != null)
+                    {
+                        (_preparedBoundedAnsiParameters ??= new()).Add((i, size));
                     }
 
                     paramList.AppendFormat("({0})", size);

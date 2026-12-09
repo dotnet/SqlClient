@@ -7,6 +7,7 @@ using System.Data;
 using System.Data.Common;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Data.Common;
@@ -575,12 +576,14 @@ namespace Microsoft.Data.SqlClient
                 return false;
             }
 
-            foreach (int index in _preparedBoundedAnsiParameters)
+            foreach ((int index, int byteCapacity) in _preparedBoundedAnsiParameters)
             {
                 SqlParameter parameter = _parameters[index];
                 parameter.Validate(index, isCommandProc: false);
-                MetaType type = parameter.InternalMetaType;
-                if (!type.IsLong && parameter.GetAnsiTypeForWrite(type, parser._defaultEncoding).IsPlp)
+                Encoding encoding = SqlParameter.GetAnsiPromotionEncoding(
+                    parameter.InternalMetaType, parser._defaultEncoding);
+                if (encoding != null && (parameter.CoercedValueIsDataFeed ||
+                    parameter.GetAnsiByteCountForWrite(encoding, parameter.GetActualSize()) > byteCapacity))
                 {
                     return true;
                 }

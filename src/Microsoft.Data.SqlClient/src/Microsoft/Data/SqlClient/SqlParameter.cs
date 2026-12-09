@@ -2143,19 +2143,25 @@ namespace Microsoft.Data.SqlClient
                 return type;
             }
 
+            // Promotion depends on the connection encoding; do not persist it on the parameter.
+            return GetAnsiByteCountForWrite(writeEncoding, charCount) > TdsEnums.TYPE_SIZE_LIMIT
+                ? MetaType.MetaMaxVarChar
+                : type;
+        }
+
+        internal int GetAnsiByteCountForWrite(Encoding writeEncoding, int charCount)
+        {
             string value = GetCoercedValue() switch
             {
-                SqlString sqlString => sqlString.Value,
-                SqlChars sqlChars => new string(sqlChars.Value),
+                SqlString sqlString when !sqlString.IsNull => sqlString.Value,
+                SqlChars sqlChars when !sqlChars.IsNull => new string(sqlChars.Value),
                 string text => text,
                 _ => null
             };
 
-            // Promotion depends on the connection encoding; do not persist it on the parameter.
-            return value != null &&
-                writeEncoding.GetByteCount(value, Offset, charCount) > TdsEnums.TYPE_SIZE_LIMIT
-                ? MetaType.MetaMaxVarChar
-                : type;
+            return string.IsNullOrEmpty(value)
+                ? 0
+                : writeEncoding.GetByteCount(value, Offset, charCount);
         }
 
         // func will change type to that with a 4 byte length if the type has a two

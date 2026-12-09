@@ -32,18 +32,21 @@ public class SqlCommandTests
         "Data Source=async-ae-unit-test;Column Encryption Setting=Enabled";
 
     /// <summary>
-    /// Verifies a prepared varchar declaration is rebuilt when a best fit expands past 8,000 bytes.
+    /// Verifies a prepared varchar declaration is rebuilt when a best fit exceeds its capacity.
     /// </summary>
-    [Fact]
-    public void BuildParamList_PreparedAnsiValueCrossesByteLimit_RebuildsDeclaration()
+    [Theory]
+    [InlineData(1, "varchar(2)")]
+    [InlineData(8000, "varchar(max)")]
+    public void BuildParamList_PreparedAnsiValueCrossesByteLimit_RebuildsDeclaration(
+        int size, string expectedType)
     {
         // Arrange
         using LocalAppContextSwitchesHelper switches = new();
         switches.UseSqlServerCodePageConversion = true;
         using SqlCommand command = new("SELECT @value");
         TdsParser parser = new(false, false) { _defaultEncoding = Encoding.GetEncoding(932) };
-        SqlParameter parameter = command.Parameters.Add("@value", SqlDbType.VarChar, 8000);
-        parameter.Value = new string('a', 8000);
+        SqlParameter parameter = command.Parameters.Add("@value", SqlDbType.VarChar, size);
+        parameter.Value = new string('a', size);
 
         // Simulate the prepared handle after building the initial declaration, without a server.
         const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
@@ -54,7 +57,41 @@ public class SqlCommandTests
         execType.SetValue(command, Enum.Parse(execType.FieldType, "PREPARED"));
 
         // Act
-        parameter.Value = new string('a', 7999) + "\u3099";
+        parameter.Value = new string('a', size - 1) + "\u3099";
+        object? requiresReprepare = typeof(SqlCommand).GetMethod("RequiresAnsiWriteReprepare", flags)!
+            .Invoke(command, new object[] { parser });
+        object? expanded = buildParamList.Invoke(command, arguments);
+
+        // Assert
+        Assert.Equal($"@value varchar({size})", initial);
+        Assert.True(Assert.IsType<bool>(requiresReprepare));
+        Assert.Equal($"@value {expectedType}", Assert.IsType<string>(expanded).TrimEnd());
+        Assert.Equal(size, parameter.Size);
+    }
+
+    /// <summary>Verifies a stream widens a prepared declaration without reading the stream.</summary>
+    [Fact]
+    public void BuildParamList_PreparedAnsiValueBecomesStream_RebuildsWithoutReading()
+    {
+        // Arrange
+        using LocalAppContextSwitchesHelper switches = new();
+        switches.UseSqlServerCodePageConversion = true;
+        using SqlCommand command = new("SELECT @value");
+        TdsParser parser = new(false, false) { _defaultEncoding = Encoding.GetEncoding(932) };
+        SqlParameter parameter = command.Parameters.Add("@value", SqlDbType.VarChar, 8000);
+        parameter.Value = new string('a', 8000);
+        using StringReader reader = new(new string('a', 7999) + "\u3099");
+
+        // Simulate a prepared handle with the original bounded declaration.
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        MethodInfo buildParamList = typeof(SqlCommand).GetMethod("BuildParamList", flags)!;
+        object[] arguments = { parser, command.Parameters, false, true };
+        object? initial = buildParamList.Invoke(command, arguments);
+        FieldInfo execType = typeof(SqlCommand).GetField("_execType", flags)!;
+        execType.SetValue(command, Enum.Parse(execType.FieldType, "PREPARED"));
+
+        // Act
+        parameter.Value = reader;
         object? requiresReprepare = typeof(SqlCommand).GetMethod("RequiresAnsiWriteReprepare", flags)!
             .Invoke(command, new object[] { parser });
         object? expanded = buildParamList.Invoke(command, arguments);
@@ -63,7 +100,7 @@ public class SqlCommandTests
         Assert.Equal("@value varchar(8000)", initial);
         Assert.True(Assert.IsType<bool>(requiresReprepare));
         Assert.Equal("@value varchar(max)", Assert.IsType<string>(expanded).TrimEnd());
-        Assert.Equal(8000, parameter.Size);
+        Assert.Equal(new string('a', 7999) + "\u3099", reader.ReadToEnd());
     }
 
     /// <summary>A pending parameter write must keep the original connection attached.</summary>

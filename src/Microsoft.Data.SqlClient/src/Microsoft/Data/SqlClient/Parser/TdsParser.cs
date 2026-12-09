@@ -8066,11 +8066,6 @@ namespace Microsoft.Data.SqlClient.Parser
             MetaType metatype = MetaType.GetMetaTypeFromValue(value);
             int length = 0;
 
-            if (metatype.IsAnsiType)
-            {
-                length = GetEncodingCharLength((string)value, length, 0, _defaultEncoding);
-            }
-
             switch (metatype.TDSType)
             {
                 case TdsEnums.SQLFLT4:
@@ -8130,7 +8125,7 @@ namespace Microsoft.Data.SqlClient.Parser
                     {
                         string s = (string)value;
 
-                        length = s.Length;
+                        length = GetEncodingCharLength(s, s.Length, 0, _defaultEncoding);
                         WriteSqlVariantHeader(9 + length, metatype.TDSType, metatype.PropBytes, stateObj);
                         WriteUnsignedInt(_defaultCollation._info, stateObj); // propbytes: collation.Info
                         stateObj.WriteByte(_defaultCollation._sortId); // propbytes: collation.SortId
