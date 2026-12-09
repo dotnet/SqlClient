@@ -190,7 +190,12 @@ Unsigned, non-bundled executables and scripts use
 the macOS broker. Errors loading Core Foundation or reading the bundle identity propagate rather
 than selecting an unsigned-app identity.
 
-Interactive macOS broker calls must run on the main thread as described in the
+For a console host, keep `MacMainThreadScheduler.Instance().StartMessageLoop()` running on
+the process main thread and open connections on a worker, using either `Open` or `OpenAsync`.
+SqlClient dispatches the interactive MSAL request to the running scheduler. Do not run a
+synchronous connection open on that scheduler: it would block the loop needed by authentication.
+Stop the loop when the worker finishes, including on failure. Without a running loop, MSAL
+reports `wam_ui_thread` when interactive sign-in is needed. See the
 [MSAL macOS broker documentation](https://learn.microsoft.com/entra/msal/dotnet/acquiring-tokens/desktop-mobile/macos-broker-dotnet-sdk).
 
 ## Authentication Logging

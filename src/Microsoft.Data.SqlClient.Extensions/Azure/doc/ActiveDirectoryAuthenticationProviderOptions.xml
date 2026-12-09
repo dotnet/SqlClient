@@ -65,7 +65,16 @@
                     Signed, non-bundled executables are not supported by the macOS broker.
                 </para>
                 <para>
-                    On macOS, MSAL requires interactive token acquisition to run on the process main thread when the host is not running an AppKit message loop. A console application must therefore drive its work through <c>MacMainThreadScheduler</c> so that <c>SqlConnection.Open</c> resolves on the main thread. Applications that do not do so fail with <c>MsalClientException</c> ("Interactive requests with mac broker enabled must be executed on the main thread on macOS") when interactive sign-in is needed. This does not affect <c>SqlAuthenticationMethod.ActiveDirectoryIntegrated</c> or any flow satisfied from the token cache.
+                    On macOS, MSAL requires interactive token acquisition to run on the process main thread
+                    when the host is not running an AppKit message loop. A console application must keep
+                    <c>MacMainThreadScheduler.Instance().StartMessageLoop()</c> running on its process main
+                    thread and run <c>SqlConnection.Open</c> or <c>SqlConnection.OpenAsync</c> on a worker.
+                    SqlClient dispatches the interactive MSAL request to that running scheduler. Do not
+                    schedule a synchronous connection open on the main thread: it blocks the loop needed
+                    to complete authentication. Stop the loop after the worker finishes, including on failure.
+                    Without a running loop, MSAL reports <c>wam_ui_thread</c> when interactive sign-in
+                    is needed. This requirement does not affect
+                    <c>SqlAuthenticationMethod.ActiveDirectoryIntegrated</c> or a flow satisfied from the token cache.
                 </para>
             </remarks>
         </UseWamBroker>

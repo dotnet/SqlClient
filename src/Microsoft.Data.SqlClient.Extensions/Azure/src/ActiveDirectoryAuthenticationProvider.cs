@@ -699,7 +699,7 @@ public sealed partial class ActiveDirectoryAuthenticationProvider : SqlAuthentic
         return result;
     }
 
-    private static async Task<AuthenticationResult> AcquireTokenInteractiveDeviceFlowAsync(IPublicClientApplication app, string[] scopes, Guid connectionId, string? userId,
+    private async Task<AuthenticationResult> AcquireTokenInteractiveDeviceFlowAsync(IPublicClientApplication app, string[] scopes, Guid connectionId, string? userId,
         SqlAuthenticationMethod authenticationMethod, CancellationTokenSource cts, ICustomWebUi? customWebUI, Func<DeviceCodeResult, Task> deviceCodeFlowCallback)
     {
         try
@@ -752,6 +752,24 @@ public sealed partial class ActiveDirectoryAuthenticationProvider : SqlAuthentic
                 if (customWebUI != null)
                 {
                     builder.WithCustomWebUi(customWebUI);
+                }
+
+                if (_useWamBroker && s_brokerOperatingSystem == BrokerOptions.OperatingSystems.OSX &&
+                    Microsoft.Identity.Client.Utils.MacMainThreadScheduler.Instance().IsRunning())
+                {
+                    // SqlConnection invokes authentication on a worker. Queue the MSAL request,
+                    // not the connection open, so a synchronous open cannot block the UI loop.
+                    Task<AuthenticationResult>? request = null;
+                    await Microsoft.Identity.Client.Utils.MacMainThreadScheduler.Instance()
+                        .RunOnMainThreadAsync(
+                            () => request = builder.ExecuteAsync(ctsInteractive.Token))
+                        .ConfigureAwait(false);
+
+                    // Await the original task as well: MSAL's scheduler does not propagate
+                    // cancellation of the queued task.
+                    return await (request ?? throw new InvalidOperationException(
+                        "The macOS main-thread scheduler did not execute the token request."))
+                        .ConfigureAwait(false);
                 }
 
                 return await builder
