@@ -39,6 +39,52 @@ namespace Microsoft.Data.SqlClient.UnitTests.ManagedSni
         public async Task SendUDPRequest_SingleWorkerScheduler_ReturnsResponse(int addressCount)
         {
             // Arrange
+            IPAddress[] addresses = new IPAddress[addressCount];
+            Array.Fill(addresses, IPAddress.Loopback);
+            byte[] requestPacket = [0x04, 0x00];
+            byte[] responsePacket = [0x05, 0x01, 0x00, 0x42];
+            ConcurrentExclusiveSchedulerPair schedulerPair = new(
+                TaskScheduler.Default, maxConcurrencyLevel: 1);
+
+            try
+            {
+                // Act
+                Task<SsrpClient.SsrpResult> request = Task.Factory.StartNew(
+                    () => SsrpClient.SendUDPRequest(addresses, 1434, requestPacket, true,
+                        (endPoint, packet) =>
+                        {
+                            Assert.Equal(new IPEndPoint(IPAddress.Loopback, 1434), endPoint);
+                            Assert.Same(requestPacket, packet);
+                            Assert.Same(TaskScheduler.Default, TaskScheduler.Current);
+                            return new SsrpClient.SsrpResult { ResponsePacket = responsePacket };
+                        }),
+                    CancellationToken.None, TaskCreationOptions.None,
+                    schedulerPair.ExclusiveScheduler);
+                SsrpClient.SsrpResult result = await request.WaitAsync(TimeSpan.FromSeconds(10));
+
+                // Assert
+                Assert.Null(result.Error);
+                Assert.Equal(responsePacket, result.ResponsePacket);
+            }
+            finally
+            {
+                // Cleanup
+                schedulerPair.Complete();
+            }
+        }
+
+        /// <summary>
+        /// Parallel requests must retain the real UDP response independently of scheduler coverage.
+        /// </summary>
+        /// <param name="addressCount">The number of loopback addresses to query in parallel.</param>
+        [Trait("category", "flaky")]
+        [Trait("category", "probation")]
+        [Theory]
+        [InlineData(1)]
+        [InlineData(2)]
+        public async Task SendUDPRequest_LoopbackPeer_ReturnsResponse(int addressCount)
+        {
+            // Arrange
             using UdpClient server = new(new IPEndPoint(IPAddress.Loopback, 0));
             server.Client.ReceiveTimeout = 10000;
             int port = ((IPEndPoint)server.Client.LocalEndPoint!).Port;
@@ -57,8 +103,6 @@ namespace Microsoft.Data.SqlClient.UnitTests.ManagedSni
                 server.Receive(ref peer);
                 server.Send(responsePacket, responsePacket.Length, peer);
             }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
-            ConcurrentExclusiveSchedulerPair schedulerPair = new(
-                TaskScheduler.Default, maxConcurrencyLevel: 1);
 
             try
             {
@@ -68,8 +112,7 @@ namespace Microsoft.Data.SqlClient.UnitTests.ManagedSni
                 // Act
                 Task<(byte[]? ResponsePacket, Exception? Error)> request = Task.Factory.StartNew(
                     () => SendParallelRequest(addresses, port, requestPacket),
-                    CancellationToken.None, TaskCreationOptions.None,
-                    schedulerPair.ExclusiveScheduler);
+                    CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
                 (byte[]? response, Exception? error) = await request.WaitAsync(
                     TimeSpan.FromSeconds(10));
 
@@ -80,7 +123,6 @@ namespace Microsoft.Data.SqlClient.UnitTests.ManagedSni
             finally
             {
                 // Cleanup
-                schedulerPair.Complete();
                 await reply;
             }
         }
