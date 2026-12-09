@@ -244,6 +244,7 @@ namespace Microsoft.Data.SqlClient.UnitTests.SimulatedServerTests
 
         [Fact]
         [Trait("Category", "flaky")]
+        // Reported failure: Assert.Equal() Failure: Values differ; Expected: 1; Actual: 2.
         public void NetworkError_WithUserProvidedPartner_RetryDisabled_ShouldConnectToFailoverPartner()
         {
             using TdsServer failoverServer = new(
@@ -291,6 +292,10 @@ namespace Microsoft.Data.SqlClient.UnitTests.SimulatedServerTests
 
         [Fact]
         [Trait("Category", "flaky")]
+        // Reported failure: Microsoft.Data.SqlClient.SqlException: Connection Timeout Expired while
+        // consuming the pre-login handshake acknowledgement when connecting to the Failover server.
+        // [Pre-Login] initialization=4; handshake=2996.
+        // Inner System.ComponentModel.Win32Exception: The wait operation timed out.
         public void NetworkError_WithUserProvidedPartner_RetryEnabled_ShouldConnectToFailoverPartner()
         {
             using TdsServer failoverServer = new(
@@ -525,6 +530,7 @@ namespace Microsoft.Data.SqlClient.UnitTests.SimulatedServerTests
         }
 
         [Fact]
+        // Reported failure: Assert.Equal() Failure: Values differ; Expected: 1; Actual: 2.
         public void TransientFault_IgnoreServerProvidedFailoverPartner_ShouldConnectToUserProvidedPartner()
         {
             // Arrange
