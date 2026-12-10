@@ -49,9 +49,9 @@ public sealed class PlpRentedBufferReturnTests
     private const int RentedBufferLength = 1_048_576;
 
     /// <summary>
-    /// Size in bytes of each PLP chunk of the value.
+    /// Number of bytes of token data that fit in one packet after its header.
     /// </summary>
-    private const int ChunkSize = 4000;
+    private const int PacketDataSize = PacketSize - 8;
 
     /// <summary>
     /// Ensures an async read that is replayed for every packet of the value returns every buffer it
@@ -216,6 +216,14 @@ public sealed class PlpRentedBufferReturnTests
 
     /// <summary>
     /// Writes the column metadata and one row with one <c>nvarchar(max)</c> column as raw bytes.
+    /// The token must be the first one of its message, because it derives the packet boundaries
+    /// from the number of bytes it has written.
+    /// <para>
+    /// Like SQL Server, it ends every PLP chunk at or before the end of a packet. The driver reads
+    /// the characters of a chunk in blocks from its receive buffer without looking at the packet
+    /// boundary, so a chunk that continues in the next packet is read through that packet's header
+    /// when one receive holds more than one packet, as it regularly does on Linux.
+    /// </para>
     /// </summary>
     private sealed class ValueRowToken : TDSPacketToken
     {
@@ -234,27 +242,40 @@ public sealed class PlpRentedBufferReturnTests
         {
             byte[] valueBytes = Encoding.Unicode.GetBytes(_value);
 
+            // The start of the message is buffered, so that its length is known.
+            using MemoryStream head = new();
+
             // COLMETADATA for one nullable nvarchar(max) column named "value".
-            destination.WriteByte(0x81);
-            WriteUShort(destination, 1);
-            WriteUInt(destination, 0); // user type
-            WriteUShort(destination, 0x0009); // flags: nullable, updatable unknown
-            destination.WriteByte(0xE7); // NVARCHAR
-            WriteUShort(destination, 0xFFFF); // max
-            destination.Write(new byte[] { 0x09, 0x04, 0xD0, 0x00, 0x34 }, 0, 5); // collation
+            head.WriteByte(0x81);
+            WriteUShort(head, 1);
+            WriteUInt(head, 0); // user type
+            WriteUShort(head, 0x0009); // flags: nullable, updatable unknown
+            head.WriteByte(0xE7); // NVARCHAR
+            WriteUShort(head, 0xFFFF); // max
+            head.Write(new byte[] { 0x09, 0x04, 0xD0, 0x00, 0x34 }, 0, 5); // collation
             byte[] nameBytes = Encoding.Unicode.GetBytes("value");
-            destination.WriteByte((byte)(nameBytes.Length / 2));
-            destination.Write(nameBytes, 0, nameBytes.Length);
+            head.WriteByte((byte)(nameBytes.Length / 2));
+            head.Write(nameBytes, 0, nameBytes.Length);
 
             // ROW with the value as PLP data: total length, chunks, terminator.
-            destination.WriteByte(0xD1);
-            WriteUInt(destination, (uint)valueBytes.Length);
-            WriteUInt(destination, 0);
-            for (int offset = 0; offset < valueBytes.Length; offset += ChunkSize)
+            head.WriteByte(0xD1);
+            WriteUInt(head, (uint)valueBytes.Length);
+            WriteUInt(head, 0);
+            head.WriteTo(destination);
+
+            // Each chunk holds the whole characters that fit in the packet in which its data
+            // starts, after the length of the chunk.
+            long written = head.Length;
+            int offset = 0;
+            while (offset < valueBytes.Length)
             {
-                int count = Math.Min(ChunkSize, valueBytes.Length - offset);
+                int dataStart = (int)((written + sizeof(uint)) % PacketDataSize);
+                int room = (PacketDataSize - dataStart) & ~1;
+                int count = Math.Min(room, valueBytes.Length - offset);
                 WriteUInt(destination, (uint)count);
                 destination.Write(valueBytes, offset, count);
+                written += sizeof(uint) + count;
+                offset += count;
             }
             WriteUInt(destination, 0);
         }
