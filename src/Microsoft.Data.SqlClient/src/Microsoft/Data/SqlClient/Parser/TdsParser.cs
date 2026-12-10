@@ -953,7 +953,13 @@ namespace Microsoft.Data.SqlClient.Parser
 #if NETFRAMEWORK
             Debug.Assert((_encryptionOption & EncryptionOptions.CLIENT_CERT) == 0, "Client certificate authentication support has been removed");
 #endif
-            error = _physicalStateObj.EnableSsl(ref info, encrypt == SqlConnectionEncryptOption.Strict, serverCertificateFilename);
+            EncryptionInfoAccumulator accumulator = _connHandler?.EncryptionInfoAccumulator;
+
+            // Managed SNI records the handshake into the accumulator from its certificate
+            // validation callback, before EnableSsl returns. Native SNI records it when EnableSsl
+            // fails, and otherwise once the handshake wait below completes. Either way a failed
+            // handshake's login exception still carries what was observed.
+            error = _physicalStateObj.EnableSsl(ref info, encrypt == SqlConnectionEncryptOption.Strict, serverCertificateFilename, accumulator);
 
             if (error != TdsEnums.SNI_SUCCESS)
             {
@@ -971,7 +977,7 @@ namespace Microsoft.Data.SqlClient.Parser
             if (OsConstants.IsWindows)
 #endif
             {
-                error = _physicalStateObj.WaitForSSLHandShakeToComplete(out protocol);
+                error = _physicalStateObj.WaitForSSLHandShakeToComplete(out protocol, accumulator);
                 if (error != TdsEnums.SNI_SUCCESS)
                 {
                     _physicalStateObj.AddError(ProcessSNIError(_physicalStateObj));
@@ -994,7 +1000,12 @@ namespace Microsoft.Data.SqlClient.Parser
                 }
             }
 
-            RecordNegotiatedProtocol(protocol);
+            // A transport that did not record a protocol (an SNI library without the capture
+            // exports, or one that reported none) reports it from the completed handshake instead.
+            if (accumulator?.Protocol is null)
+            {
+                RecordNegotiatedProtocol(protocol);
+            }
 
             // create a new packet encryption changes the internal packet size Bug# 228403
             _physicalStateObj.ClearAllWritePackets();
@@ -1100,7 +1111,7 @@ namespace Microsoft.Data.SqlClient.Parser
             // warning to preserve existing behavior.
             if (protocol == SslProtocols.None && !OsConstants.IsWindows)
             {
-                if (_physicalStateObj.WaitForSSLHandShakeToComplete(out SslProtocols reported) == TdsEnums.SNI_SUCCESS)
+                if (_physicalStateObj.WaitForSSLHandShakeToComplete(out SslProtocols reported, encryptionInfo: null) == TdsEnums.SNI_SUCCESS)
                 {
                     protocol = reported;
                 }
@@ -1268,6 +1279,7 @@ namespace Microsoft.Data.SqlClient.Parser
             int offset = 0;
             int option = payload[offset++];
             bool serverSupportsEncryption = false;
+            bool encryptionOptionPresent = false;
             bool terminatorFound = false;
 
             // The number of response bytes described by the option tokens, option headers and
@@ -1300,6 +1312,7 @@ namespace Microsoft.Data.SqlClient.Parser
                         break;
 
                     case (int)PreLoginOptions.ENCRYPT:
+                        encryptionOptionPresent = true;
                         if (tlsFirst)
                         {
                             // Can skip/ignore this option's value if we are doing TDS 8.
@@ -1391,22 +1404,31 @@ namespace Microsoft.Data.SqlClient.Parser
                 throw SQL.ParsingErrorLength(ParsingErrorState.CorruptedTdsStream, payload.Length);
             }
 
-            if (_encryptionOption == EncryptionOptions.ON ||
-                _encryptionOption == EncryptionOptions.LOGIN)
-            {
-                if (!serverSupportsEncryption)
-                {
-                    _physicalStateObj.AddError(new SqlError(TdsEnums.ENCRYPTION_NOT_SUPPORTED, (byte)0x00, TdsEnums.FATAL_ERROR_CLASS, _server, SQLMessage.EncryptionNotSupportedByServer(), "", 0));
-                    _physicalStateObj.Dispose();
-                    ThrowExceptionAndWarning(_physicalStateObj);
-                }
+            bool tlsNegotiated = _encryptionOption == EncryptionOptions.ON ||
+                _encryptionOption == EncryptionOptions.LOGIN;
+            bool validateServerCertificate = !trustServerCert && !string.IsNullOrEmpty(serverCertificateFilename);
 
-                // Validate Certificate if Trust Server Certificate=false and Encryption forced (EncryptionOptions.ON) from Server.
+            // An explicit pin requires TLS, even when Encrypt=Optional. Strict already
+            // validated the certificate in its TLS-first handshake.
+            if ((tlsNegotiated && !serverSupportsEncryption) ||
+                (!tlsFirst && !tlsNegotiated && validateServerCertificate))
+            {
+                _physicalStateObj.AddError(new SqlError(TdsEnums.ENCRYPTION_NOT_SUPPORTED, (byte)0x00, TdsEnums.FATAL_ERROR_CLASS, _server, SQLMessage.EncryptionNotSupportedByServer(), "", 0));
+                _physicalStateObj.Dispose();
+                ThrowExceptionAndWarning(_physicalStateObj);
+            }
+
+            if (tlsNegotiated)
+            {
+                // Configured pins apply to login-only TLS as well as full-session TLS.
                 bool shouldValidateServerCert = (_encryptionOption == EncryptionOptions.ON && !trustServerCert) ||
-                    (_connHandler.IsAccessTokenProvided && !trustServerCert);
+                    (_connHandler.IsAccessTokenProvided && !trustServerCert) ||
+                    validateServerCertificate;
 
                 uint info = (shouldValidateServerCert ? TdsEnums.SNI_SSL_VALIDATE_CERTIFICATE : 0)
                     | TdsEnums.SNI_SSL_USE_SCHANNEL_CACHE;
+
+                _physicalStateObj.EnsureNoUnreadDataBeforeTls();
 
                 // The pre-login response selected the mode; record it before the TLS handshake.
                 _connHandler?.EncryptionInfoAccumulator?.Mode = GetEncryptionMode(_encryptionOption);
@@ -1414,6 +1436,11 @@ namespace Microsoft.Data.SqlClient.Parser
             }
             else if (encrypt != SqlConnectionEncryptOption.Strict)
             {
+                SqlClientEventSource.Log.TryTraceEvent(
+                    "<sc.TdsParser.ConsumePreLoginHandshake|INFO> {0}, " +
+                    "No TLS was negotiated. PreLogin encryption option present: {1}. Server supports encryption: {2}.",
+                    ObjectID, encryptionOptionPresent, serverSupportsEncryption);
+
                 // No TLS on this connection: either the server does not support encryption with
                 // Encrypt=Optional, or the client OS does not support encryption. In Strict mode TLS
                 // was already established (and recorded) before pre-login.
@@ -6295,7 +6322,10 @@ namespace Microsoft.Data.SqlClient.Parser
                 // an expression.
                 if ((reader.TableNames != null) && (col.tableNum > 0))
                 {
-                    Debug.Assert(reader.TableNames.Length >= col.tableNum, "invalid tableNames array!");
+                    if (col.tableNum > reader.TableNames.Length)
+                    {
+                        throw SQL.ParsingErrorValue(ParsingErrorState.CorruptedTdsStream, col.tableNum);
+                    }
                     col.tableName = reader.TableNames[col.tableNum - 1];
                 }
 
@@ -8914,6 +8944,13 @@ namespace Microsoft.Data.SqlClient.Parser
                     length = 0;
                     return result;
                 }
+                if (intLength < 0)
+                {
+                    // Length is encoded as an unsigned 32-bit value but consumed through signed
+                    // allocation APIs. Reject the upper half here so the maximum accepted value
+                    // remains int.MaxValue rather than wrapping into a small or negative length.
+                    throw SQL.ParsingErrorLength(ParsingErrorState.CorruptedTdsStream, intLength);
+                }
                 length = (ulong)intLength;
                 return TdsOperationStatus.Done;
             }
@@ -10173,7 +10210,9 @@ namespace Microsoft.Data.SqlClient.Parser
 
         internal void FailureCleanup(TdsParserStateObject stateObj, Exception e)
         {
-            int old_outputPacketNumber = stateObj._outputPacketNumber;
+            // _outputPacketNumber is the one-byte TDS header packet number and wraps around, so it
+            // cannot tell whether packets were sent. Use the non-wrapping packet count instead.
+            bool packetsSent = stateObj._outputPacketCount > 0;
             SqlClientEventSource.Log.TryTraceEvent("<sc.TdsParser.FailureCleanup|ERR> Exception caught on ExecuteXXX: '{0}'", e);
 
             if (stateObj.HasOpenResult)
@@ -10185,7 +10224,7 @@ namespace Microsoft.Data.SqlClient.Parser
             stateObj.ResetBuffer();
             stateObj.ResetPacketCounters();
 
-            if (old_outputPacketNumber != 1 && _state == TdsParserState.OpenLoggedIn)
+            if (packetsSent && _state == TdsParserState.OpenLoggedIn)
             {
                 Debug.Assert(_connHandler._parserLock.ThreadMayHaveLock, "Should not be calling into FailureCleanup without first taking the parser lock");
 
@@ -10196,8 +10235,8 @@ namespace Microsoft.Data.SqlClient.Parser
                     // Need to set this to true such that if we have an error sending\processing the attention, we won't deadlock ourselves
                     _connHandler.ThreadHasParserLockForClose = true;
 
-                    // If _outputPacketNumber prior to ResetBuffer was not equal to 1, a packet was already
-                    // sent to the server and so we need to send an attention and process the attention ack.
+                    // At least one packet of the request was already sent to the server, so we need
+                    // to send an attention and process the attention ack.
                     stateObj.SendAttention();
                     ProcessAttention(stateObj);
                 }
@@ -11668,7 +11707,9 @@ namespace Microsoft.Data.SqlClient.Parser
                         TdsColumnMetadata md = metadataCollection[col];
                         if (md.IsEncrypted)
                         {
-                            SqlSecurityUtility.DecryptSymmetricKey(md.CipherMetadata, connection, command);
+                            SqlSecurityUtility.DecryptSymmetricKey(
+                                md.CipherMetadata, connection, command,
+                                isAsync: false, CancellationToken.None).GetAwaiter().GetResult();
                         }
                     }
                 }

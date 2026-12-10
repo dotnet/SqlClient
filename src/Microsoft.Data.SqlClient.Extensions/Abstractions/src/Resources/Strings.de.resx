@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <root>
   <resheader name="resmimetype">
     <value>text/microsoft-resx</value>
@@ -13,15 +13,42 @@
     <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
   </resheader>
   <data name="SQL_CannotCreateAuthProvider" xml:space="preserve">
-    <value>Fehler beim Instanziieren eines Authentifizierungsanbieters des Typs "{1}" für "{0}".</value>
+    <value>Fehler beim Instanziieren eines Authentifizierungsanbieters vom Typ '{1}' für '{0}'.</value>
   </data>
   <data name="SQL_CannotCreateAuthInitializer" xml:space="preserve">
-    <value>Fehler beim Instanziieren eines SqlAuthenticationInitializer des Typs "{0}".</value>
+    <value>Eine SqlAuthenticationInitializer-Instanz vom Typ „{0}“ konnte nicht erstellt werden.</value>
   </data>
   <data name="SQL_UnsupportedAuthenticationByProvider" xml:space="preserve">
-    <value>Die Authentifizierung "{1}" wird vom Anbieter "{0}" nicht unterstützt.</value>
+    <value>Der Anbieter „{0}“ unterstützt die Authentifizierung „{1}“ nicht.</value>
   </data>
   <data name="SQL_UnsupportedAuthentication" xml:space="preserve">
-    <value>Die Authentifizierung "{0}" wird nicht unterstützt.</value>
+    <value>Die Authentifizierung „{0}“ wird nicht unterstützt.</value>
+  </data>
+  <data name="SQL_InvalidAuthenticationProviderCollection" xml:space="preserve">
+    <value>Die Eigenschaft „providers“ der Authentifizierungskonfiguration muss eine ProviderSettingsCollection sein.</value>
+  </data>
+  <data name="SQL_InvalidAuthenticationBrokerValue" xml:space="preserve">
+    <value>Ungültiger Wert „{0}“ für die Authentifizierungskonfiguration „useWamBroker“; erwartet wird „true“ oder „false“.</value>
+  </data>
+  <data name="SQL_MissingAuthenticationConfigurationProperty" xml:space="preserve">
+    <value>In der Authentifizierungskonfiguration fehlt die Eigenschaft „{0}“.</value>
+  </data>
+  <data name="SQL_InvalidAuthenticationConfigurationPropertyType" xml:space="preserve">
+    <value>Die Eigenschaft „{0}“ der Authentifizierungskonfiguration muss eine Zeichenfolge sein.</value>
+  </data>
+  <data name="SQL_InvalidAuthenticationConfigurationHandler" xml:space="preserve">
+    <value>Der Abschnitt „{0}“ muss den Handler „{1}“ verwenden. Gefunden wurde „{2}“.</value>
+  </data>
+  <data name="SQL_InvalidAuthenticationInitializerInstance" xml:space="preserve">
+    <value>Der konfigurierte Initialisierer muss eine SqlAuthenticationInitializer-Instanz erstellen, die nicht NULL ist.</value>
+  </data>
+  <data name="SQL_InvalidAuthenticationProviderInstance" xml:space="preserve">
+    <value>Der konfigurierte Anbieter muss eine SqlAuthenticationProvider-Instanz erstellen, die nicht NULL ist.</value>
+  </data>
+  <data name="SQL_CannotRegisterAuthProvider" xml:space="preserve">
+    <value>Der konfigurierte Authentifizierungsanbieter „{1}“ konnte nicht für die Methode „{0}“ registriert werden.</value>
+  </data>
+  <data name="SQL_EmptyAccessToken" xml:space="preserve">
+    <value>Das Zugriffstoken darf nicht null oder leer sein.</value>
   </data>
 </root>

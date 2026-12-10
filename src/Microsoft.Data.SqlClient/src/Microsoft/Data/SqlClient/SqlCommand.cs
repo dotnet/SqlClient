@@ -221,11 +221,20 @@ namespace Microsoft.Data.SqlClient
         // @TODO: Rename to match naming conventions _enclaveAttestationParameters
         private SqlEnclaveAttestationParameters enclaveAttestationParameters = null;
 
-        // Provider awaits can precede both parser-state acquisition and a cached async result.
+        // The encryption coordinator holds this across async preparation and TDS
+        // write/setup, before a cached async result can guard the command. The retry completion
+        // handler also holds it while invalidating a failed enclave session.
         private bool _enclaveAttestationInProgress;
+
+        // Covers asynchronous setup/write completion before the read stage publishes its result.
+        private bool _asyncReadStagePending;
 
         private SqlConnectionInternal _describeParameterEncryptionConnection;
         private SqlConnectionInternal _enclaveRetryConnection;
+
+        // Start of the encrypted execution attempt that bounds a synchronous retry. Sync
+        // execution moves it past preparation, so preparation does not consume the retry budget.
+        private long _retryBudgetStart;
 
         /// <summary>
         /// On 8.0 and above the Prepared state cannot be left. Once a command is prepared it will
@@ -612,7 +621,8 @@ namespace Microsoft.Data.SqlClient
                 if (_activeConnection != value && _activeConnection != null)
                 {
                     // If new value...
-                    if (_enclaveAttestationInProgress || (CachedAsyncState != null && CachedAsyncState.PendingAsyncOperation))
+                    if (_asyncReadStagePending || _enclaveAttestationInProgress ||
+                        (CachedAsyncState != null && CachedAsyncState.PendingAsyncOperation))
                     {
                         // If in pending async state, throw.
                         throw SQL.CannotModifyPropertyAsyncOperationInProgress();
@@ -752,12 +762,11 @@ namespace Microsoft.Data.SqlClient
         {
             get
             {
-                // Rollback or disposal of a transaction the server already aborted clears the
-                // mark, so drop that reference. Until then it stays attached: the getter still
-                // returns null, and the next execute is rejected instead of auto-committing.
                 if (_transaction is not null && _transaction.Connection is null)
                 {
-                    if (!_transaction.CompletedByServer)
+                    // Report a completed transaction as null, but keep the binding after a server
+                    // abort or during enclave preparation so execution cannot run outside it.
+                    if (!_transaction.CompletedByServer && !_enclaveAttestationInProgress)
                     {
                         _transaction = null;
                     }
@@ -773,7 +782,8 @@ namespace Microsoft.Data.SqlClient
                 if (_transaction != value && _activeConnection is not null)
                 {
                     // If new value...
-                    if (_enclaveAttestationInProgress || (CachedAsyncState != null && CachedAsyncState.PendingAsyncOperation))
+                    if (_asyncReadStagePending || _enclaveAttestationInProgress ||
+                        (CachedAsyncState != null && CachedAsyncState.PendingAsyncOperation))
                     {
                         // If in pending async state, throw.
                         throw SQL.CannotModifyPropertyAsyncOperationInProgress();
@@ -2509,11 +2519,24 @@ namespace Microsoft.Data.SqlClient
                         // Remove the entry from the cache since it was inconsistent
                         SqlQueryMetadataCache.GetInstance().InvalidateCacheEntry(this);
                         // Kick off the retry
-                        SqlConnectionInternal retryConnection = _activeConnection.InnerConnection as SqlConnectionInternal;
+                        SqlConnectionInternal retryConnection =
+                            _activeConnection.InnerConnection as SqlConnectionInternal;
                         Task<object> retryTask = null;
                         try
                         {
-                            await InvalidateEnclaveSessionAsync(cancellationToken).ConfigureAwait(false);
+                            // Deferred package failures have no pending async result. Keep the
+                            // command guarded until retry setup can acquire its own protection.
+                            _enclaveAttestationInProgress = true;
+                            try
+                            {
+                                await InvalidateEnclaveSessionAsync(cancellationToken).ConfigureAwait(false);
+                            }
+                            finally
+                            {
+                                // Internal retry validation must run without this guard.
+                                _enclaveAttestationInProgress = false;
+                            }
+
                             _internalEndExecuteInitiated = false;
                             _enclaveRetryConnection = retryConnection;
                             try
@@ -2533,6 +2556,8 @@ namespace Microsoft.Data.SqlClient
                             }
 
                             object result = await retryTask.ConfigureAwait(false);
+                            // The retry holds its own reservation for End, so release the original one.
+                            retryConnection?.DecrementAsyncCount();
                             globalCompletion.TrySetResult(result);
                         }
                         catch (Exception e2)
@@ -2934,7 +2959,7 @@ namespace Microsoft.Data.SqlClient
 
         private void ValidateAsyncCommand()
         {
-            if (_enclaveAttestationInProgress)
+            if (_asyncReadStagePending || _enclaveAttestationInProgress)
             {
                 throw SQL.PendingBeginXXXExists();
             }

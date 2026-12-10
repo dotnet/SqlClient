@@ -266,16 +266,17 @@ namespace Microsoft.Data.SqlClient
 
                 // Keep the connection reserved until the worker registers the reader.
                 // Legacy TDS completion is synchronous; provider I/O is awaited separately below.
-                describeParameterEncryptionDataReader = await Task.Run(() => CompleteAsyncExecuteReader(
+                describeParameterEncryptionDataReader = await Task.Run(() => CompleteAsyncExecutionSynchronously(
                     isInternal: false,
                     forDescribeParameterEncryption: true)).ConfigureAwait(false);
                 ReleaseDescribeParameterEncryptionConnection();
                 Debug.Assert(_stateObj is null, "non-null state object in PrepareForTransparentEncryption.");
 
-                await ReadDescribeEncryptionParameterResultsAsync(
+                await ReadDescribeEncryptionParameterResults(
                     describeParameterEncryptionDataReader,
                     describeParameterEncryptionRpcOriginalRpcMap,
                     isRetry,
+                    isAsync: true,
                     cancellationToken).ConfigureAwait(false);
 
                 #if DEBUG
@@ -491,23 +492,75 @@ namespace Microsoft.Data.SqlClient
         }
 
         /// <summary>
-        /// Executes the reader after checking to see if we need to encrypt input parameters and
-        /// then encrypting it if required.
-        /// * TryFetchInputParameterEncryptionInfo() ->
-        /// * ReadDescribeEncryptionParameterResults() ->
-        /// * EncryptInputParameters() ->
-        /// * RunExecuteReaderTds()
+        /// Looks up cached query metadata for this command. Batch RPC commands, retries and
+        /// parameterless commands do not use the cache.
         /// </summary>
-        private void PrepareForTransparentEncryption(
-            bool isAsync,
-            int timeout,
-            TaskCompletionSource<object> completion, // @TODO: Only used for debug checks
-            out Task returnTask,
-            bool asyncWrite,
-            out bool usedCache,
+        /// <remarks>
+        /// Execution reports a found entry as <c>usedCache</c> before its keys load, even if the
+        /// entry later turns out to be stale. Over-reporting it can only cause one additional retry
+        /// of an already failing execution, whereas under-reporting it would suppress the
+        /// <see cref="TdsEnums.TCE_CONVERSION_ERROR_CLIENT_RETRY"/> retry that a cache hit needs.
+        /// </remarks>
+        private bool TryGetCachedQueryMetadata(
             bool isRetry,
-            CancellationToken cancellationToken = default)
+            out SqlQueryMetadataCache.CachedQueryMetadata metadata)
         {
+            if (_batchRPCMode || isRetry || !(_parameters?.Count > 0))
+            {
+                metadata = default;
+                return false;
+            }
+
+            return SqlQueryMetadataCache.GetInstance()
+                .TryGetCachedQueryMetadata(this, out metadata);
+        }
+
+        /// <summary>
+        /// Prepares input parameter encryption before execution. Completes
+        /// <paramref name="cachedMetadata"/> when provided, and otherwise, or when the cached
+        /// entry is stale, runs the describe parameter encryption round trip.
+        /// </summary>
+        /// <remarks>
+        /// Both execution modes use the same cache completion and stale-entry fallback.
+        /// The execution coordinator owns the in-progress guard.
+        /// </remarks>
+        private async Task PrepareForTransparentEncryption(
+            SqlQueryMetadataCache.CachedQueryMetadata? cachedMetadata,
+            SqlConnectionInternal retryConnection,
+            int timeout,
+            bool asyncWrite,
+            bool isRetry,
+            string method,
+            bool isAsync,
+            CancellationToken cancellationToken)
+        {
+            if (cachedMetadata is SqlQueryMetadataCache.CachedQueryMetadata metadata)
+            {
+                SqlQueryMetadataCache cache = SqlQueryMetadataCache.GetInstance();
+
+                SqlConnection connection = _activeConnection;
+                int closeCount = connection.CloseCount;
+                string database = connection.Database;
+
+                bool cacheHit = await cache.CompleteCachedQueryMetadata(
+                        this, metadata, isAsync, cancellationToken)
+                    .ConfigureAwait(false);
+
+                if (isAsync)
+                {
+                    ValidateConnectionLifetime(connection, closeCount, database, method);
+                }
+
+                if (cacheHit)
+                {
+                    return;
+                }
+
+                // The cached key information was stale, so run the full describe parameter
+                // encryption round trip.
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+
             Debug.Assert(_activeConnection != null,
                 "_activeConnection should not be null in PrepareForTransparentEncryption.");
             Debug.Assert(_activeConnection.Parser != null,
@@ -517,45 +570,26 @@ namespace Microsoft.Data.SqlClient
             Debug.Assert(_columnEncryptionSetting == SqlCommandColumnEncryptionSetting.Enabled
                          || (_columnEncryptionSetting == SqlCommandColumnEncryptionSetting.UseConnectionSetting && _activeConnection.IsColumnEncryptionSettingEnabled),
                 "ColumnEncryption setting should be enabled for input parameter encryption.");
-            Debug.Assert(isAsync == (completion != null),
-                "completion should be null if and only if mode is async.");
 
-            returnTask = null;
-            usedCache = false;
-
-            // If we are not in _batchRPC and not already retrying, attempt to fetch the cipher MD for each parameter from the cache.
-            // If this succeeds then return immediately, otherwise just fall back to the full crypto MD discovery.
-            if (!_batchRPCMode &&
-                !isRetry &&
-                _parameters?.Count > 0 &&
-                SqlQueryMetadataCache.GetInstance().GetQueryMetadataIfExists(this))
+            byte[] serializedAttestationParameters = await PrepareEnclaveAttestation(
+                isRetry, isAsync, cancellationToken).ConfigureAwait(false);
+            if (isAsync)
             {
-                usedCache = true;
-                return;
+                cancellationToken.ThrowIfCancellationRequested();
+
+                // Preparation may have yielded, so revalidate before starting the describe.
+                ValidateConnectionForEnclaveExecution(retryConnection);
             }
 
-            if (isAsync && ShouldUseEnclaveBasedWorkflow)
-            {
-                returnTask = PrepareForTransparentEncryptionAsync(timeout, asyncWrite, isRetry, cancellationToken);
-            }
-            else
-            {
-                PrepareForTransparentEncryptionCore(
-                    isAsync, timeout, out returnTask, asyncWrite, isRetry,
-                    serializedAttestationParameters: null, cancellationToken);
-            }
-
-            // Completed preparation must not queue otherwise unreserved TDS setup.
-            if (returnTask?.Status == TaskStatus.RanToCompletion)
-            {
-                returnTask = null;
-            }
+            await RunDescribeParameterEncryption(
+                    isAsync, timeout, asyncWrite, isRetry, serializedAttestationParameters,
+                    cancellationToken)
+                .ConfigureAwait(false);
         }
 
-        private void PrepareForTransparentEncryptionCore(
+        private Task RunDescribeParameterEncryption(
             bool isAsync,
             int timeout,
-            out Task returnTask,
             bool asyncWrite,
             bool isRetry,
             byte[] serializedAttestationParameters,
@@ -564,7 +598,6 @@ namespace Microsoft.Data.SqlClient
             Task fetchInputParameterEncryptionInfoTask = null;
             bool describeParameterEncryptionNeeded = false;
             SqlDataReader describeParameterEncryptionDataReader = null;
-            returnTask = null;
 
             // A flag to indicate if finallyblock needs to execute.
             bool processFinallyBlock = true;
@@ -608,7 +641,7 @@ namespace Microsoft.Data.SqlClient
                         Debug.Assert(describeParameterEncryptionDataReader == null,
                             "SqlDataReader created for describe parameter encryption params when it is not needed.");
 
-                        return;
+                        return Task.CompletedTask;
                     }
 
                     Debug.Assert(describeParameterEncryptionDataReader != null,
@@ -620,7 +653,7 @@ namespace Microsoft.Data.SqlClient
                     if (isAsync)
                     {
                         processFinallyBlock = false;
-                        returnTask = CompleteParameterEncryptionAsync(
+                        Task returnTask = CompleteParameterEncryptionAsync(
                             fetchInputParameterEncryptionInfoTask,
                             describeParameterEncryptionDataReader,
                             describeParameterEncryptionRpcOriginalRpcMap,
@@ -629,13 +662,16 @@ namespace Microsoft.Data.SqlClient
                             cancellationToken);
 
                         decrementAsyncCountInFinallyBlock = false;
+                        return returnTask;
                     }
                     else
                     {
                         ReadDescribeEncryptionParameterResults(
                             describeParameterEncryptionDataReader,
                             describeParameterEncryptionRpcOriginalRpcMap,
-                            isRetry);
+                            isRetry,
+                            isAsync: false,
+                            CancellationToken.None).GetAwaiter().GetResult();
 
                         #if DEBUG
                         // Failpoint to force the thread to halt to simulate cancellation of SqlCommand.
@@ -644,6 +680,7 @@ namespace Microsoft.Data.SqlClient
                             Thread.Sleep(10000);
                         }
                         #endif
+                        return Task.CompletedTask;
                     }
                 }
                 catch (Exception e)
@@ -679,37 +716,51 @@ namespace Microsoft.Data.SqlClient
             }
         }
 
-        private async Task PrepareForTransparentEncryptionAsync(
-            int timeout,
-            bool asyncWrite,
-            bool isRetry,
-            CancellationToken cancellationToken)
+        /// <summary>
+        /// Rejects execution when the command's connection was replaced, closed and reopened, or
+        /// switched to another database while encryption preparation was pending. The query
+        /// metadata cache key includes the database, so metadata loaded for one database must not
+        /// be used to execute against another. Also repeats the transaction binding checks of
+        /// <see cref="ValidateCommand"/>, because a transaction may have begun or completed
+        /// meanwhile.
+        /// </summary>
+        private void ValidateConnectionLifetime(
+            SqlConnection connection,
+            int closeCount,
+            string database,
+            string method)
         {
-            SqlConnectionInternal retryConnection = _enclaveRetryConnection;
-            _enclaveAttestationInProgress = true;
-            try
+            if (!ReferenceEquals(_activeConnection, connection)
+                || connection.CloseCount != closeCount)
             {
-                byte[] serializedAttestationParameters = await PrepareEnclaveAttestationAsync(isRetry, cancellationToken)
-                    .ConfigureAwait(false);
-                cancellationToken.ThrowIfCancellationRequested();
-                ValidateConnectionForEnclaveExecution(retryConnection);
-                PrepareForTransparentEncryptionCore(
-                    isAsync: true, timeout, out Task task, asyncWrite, isRetry,
-                    serializedAttestationParameters, cancellationToken);
-                if (task is not null)
-                {
-                    await task.ConfigureAwait(false);
-                }
+                throw ADP.ClosedConnectionError();
             }
-            catch (Exception e) when (ADP.IsCatchableExceptionType(e))
+
+            if (!string.Equals(connection.Database, database, StringComparison.Ordinal))
             {
-                CachedAsyncState?.ResetAsyncState();
-                ReliablePutStateObject();
-                throw;
+                throw SQL.CannotModifyPropertyAsyncOperationInProgress(
+                    nameof(SqlConnection.Database));
             }
-            finally
+
+            // ValidateCommand cleared any completed transaction before preparation, so this one
+            // completed while preparation was pending. Running without it would leave the
+            // command outside the transaction it was bound to.
+            if (_transaction is not null && _transaction.Connection is null)
             {
-                _enclaveAttestationInProgress = false;
+                throw ADP.TransactionZombied(_transaction);
+            }
+
+            // A closed connection has no transaction; a real close already failed the count check.
+            if (connection.State == ConnectionState.Open
+                && connection.HasLocalTransactionFromAPI
+                && _transaction is null)
+            {
+                throw ADP.TransactionRequired(method);
+            }
+
+            if (_transaction is not null && connection != _transaction.Connection)
+            {
+                throw ADP.TransactionConnectionMismatch();
             }
         }
 
@@ -723,7 +774,10 @@ namespace Microsoft.Data.SqlClient
             }
         }
 
-        private async Task<byte[]> PrepareEnclaveAttestationAsync(bool isRetry, CancellationToken cancellationToken)
+        private async ValueTask<byte[]> PrepareEnclaveAttestation(
+            bool isRetry,
+            bool isAsync,
+            CancellationToken cancellationToken)
         {
             if (!ShouldUseEnclaveBasedWorkflow)
             {
@@ -733,20 +787,44 @@ namespace Microsoft.Data.SqlClient
             SqlConnectionAttestationProtocol protocol = _activeConnection.AttestationProtocol;
             string enclaveType = _activeConnection.Parser.EnclaveType;
             EnclaveSessionParameters parameters = GetEnclaveSessionParameters();
-            var session = await EnclaveDelegate.Instance.GetEnclaveSessionAsync(
-                protocol, enclaveType, parameters, generateCustomData: true, isRetry, cancellationToken)
-                .ConfigureAwait(false);
-            customData = session.CustomData;
-            customDataLength = session.CustomDataLength;
-            if (session.SqlEnclaveSession is not null)
+            SqlEnclaveSession session;
+            if (isAsync)
+            {
+                var result = await EnclaveDelegate.Instance.GetEnclaveSessionAsync(
+                    protocol, enclaveType, parameters, generateCustomData: true, isRetry,
+                    cancellationToken).ConfigureAwait(false);
+                session = result.SqlEnclaveSession;
+                customData = result.CustomData;
+                customDataLength = result.CustomDataLength;
+            }
+            else
+            {
+                EnclaveDelegate.Instance.GetEnclaveSession(
+                    protocol, enclaveType, parameters, generateCustomData: true, isRetry,
+                    out session, out customData, out customDataLength);
+            }
+
+            if (session is not null)
             {
                 return null;
             }
 
-            enclaveAttestationParameters = await EnclaveDelegate.Instance.GetAttestationParametersAsync(
-                protocol, enclaveType, parameters.AttestationUrl, customData, customDataLength, cancellationToken)
-                .ConfigureAwait(false);
-            return EnclaveDelegate.Instance.GetSerializedAttestationParameters(enclaveAttestationParameters, enclaveType);
+            if (isAsync)
+            {
+                enclaveAttestationParameters =
+                    await EnclaveDelegate.Instance.GetAttestationParametersAsync(
+                        protocol, enclaveType, parameters.AttestationUrl, customData,
+                        customDataLength, cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                enclaveAttestationParameters = EnclaveDelegate.Instance.GetAttestationParameters(
+                    protocol, enclaveType, parameters.AttestationUrl, customData,
+                    customDataLength);
+            }
+
+            return EnclaveDelegate.Instance.GetSerializedAttestationParameters(
+                enclaveAttestationParameters, enclaveType);
         }
 
         /// <summary>
@@ -785,52 +863,50 @@ namespace Microsoft.Data.SqlClient
             }
         }
 
-        /// <summary>
-        /// Read the output of sp_describe_parameter_encryption
-        /// </summary>
-        /// <param name="ds">Resultset from calling to sp_describe_parameter_encryption</param>
-        /// <param name="describeParameterEncryptionRpcOriginalRpcMap"> Readonly dictionary with the map of parameter encryption rpc requests with the corresponding original rpc requests.</param>
-        /// <param name="isRetry">Indicates if this is a retry from a failed call.</param>
-        private void ReadDescribeEncryptionParameterResults(
-            SqlDataReader ds, // @TODO: Rename something more obvious
-            ReadOnlyDictionary<_SqlRPC, _SqlRPC> describeParameterEncryptionRpcOriginalRpcMap,
-            bool isRetry)
+        internal async ValueTask CreateEnclaveSession(
+            byte[] attestationInfo,
+            bool isRetry,
+            bool isAsync,
+            CancellationToken cancellationToken)
         {
-            foreach (byte[] attestationInfo in ReadDescribeEncryptionParameterResultsCore(ds, describeParameterEncryptionRpcOriginalRpcMap))
+            if (isAsync)
+            {
+                await EnclaveDelegate.Instance.CreateEnclaveSessionAsync(
+                    _activeConnection.AttestationProtocol, _activeConnection.Parser.EnclaveType,
+                    GetEnclaveSessionParameters(), attestationInfo, enclaveAttestationParameters,
+                    customData, customDataLength, isRetry, cancellationToken).ConfigureAwait(false);
+            }
+            else
             {
                 EnclaveDelegate.Instance.CreateEnclaveSession(
                     _activeConnection.AttestationProtocol, _activeConnection.Parser.EnclaveType,
                     GetEnclaveSessionParameters(), attestationInfo, enclaveAttestationParameters,
                     customData, customDataLength, isRetry);
-                enclaveAttestationParameters = null;
             }
-        }
 
-        private async Task ReadDescribeEncryptionParameterResultsAsync(
-            SqlDataReader ds,
-            ReadOnlyDictionary<_SqlRPC, _SqlRPC> describeParameterEncryptionRpcOriginalRpcMap,
-            bool isRetry,
-            CancellationToken cancellationToken)
-        {
-            foreach (byte[] attestationInfo in ReadDescribeEncryptionParameterResultsCore(ds, describeParameterEncryptionRpcOriginalRpcMap))
-            {
-                await CreateEnclaveSessionAsync(attestationInfo, isRetry, cancellationToken).ConfigureAwait(false);
-            }
-        }
-
-        private async Task CreateEnclaveSessionAsync(byte[] attestationInfo, bool isRetry, CancellationToken cancellationToken)
-        {
-            await EnclaveDelegate.Instance.CreateEnclaveSessionAsync(
-                _activeConnection.AttestationProtocol, _activeConnection.Parser.EnclaveType,
-                GetEnclaveSessionParameters(), attestationInfo, enclaveAttestationParameters,
-                customData, customDataLength, isRetry, cancellationToken).ConfigureAwait(false);
             enclaveAttestationParameters = null;
         }
 
-        // Yield at attestation boundaries so both execution modes share metadata parsing and cache updates.
-        private IEnumerable<byte[]> ReadDescribeEncryptionParameterResultsCore(
-            SqlDataReader ds,
-            ReadOnlyDictionary<_SqlRPC, _SqlRPC> describeParameterEncryptionRpcOriginalRpcMap)
+        /// <summary>
+        /// Reads the output of sp_describe_parameter_encryption, verifying column master key signatures,
+        /// creating enclave sessions, and decrypting column encryption keys as each result is read.
+        /// </summary>
+        /// <remarks>
+        /// Sync and async callers share this method. Key store and attestation calls use the async APIs
+        /// when <paramref name="isAsync"/> is true. Keys are decrypted one at a time, because metadata
+        /// entries frequently share a key and the first result populates the key cache.
+        /// </remarks>
+        /// <param name="ds">Resultset from calling to sp_describe_parameter_encryption</param>
+        /// <param name="describeParameterEncryptionRpcOriginalRpcMap">Readonly dictionary with the map of parameter encryption rpc requests with the corresponding original rpc requests.</param>
+        /// <param name="isRetry">Indicates if this is a retry from a failed call.</param>
+        /// <param name="isAsync">Whether to use the asynchronous key store and attestation APIs.</param>
+        /// <param name="cancellationToken">Token used to request cancellation of the operation</param>
+        private async ValueTask ReadDescribeEncryptionParameterResults(
+            SqlDataReader ds, // @TODO: Rename something more obvious
+            ReadOnlyDictionary<_SqlRPC, _SqlRPC> describeParameterEncryptionRpcOriginalRpcMap,
+            bool isRetry,
+            bool isAsync,
+            CancellationToken cancellationToken)
         {
             // @TODO: This should be SqlTceCipherInfoTable
             Dictionary<int, SqlTceCipherInfoEntry> columnEncryptionKeyTable = new Dictionary<int, SqlTceCipherInfoEntry>();
@@ -862,7 +938,9 @@ namespace Microsoft.Data.SqlClient
                 }
 
                 // 1) Read the first result set that contains the column encryption key list
-                bool enclaveMetadataExists = ReadDescribeEncryptionParameterResultsKeys(ds, columnEncryptionKeyTable);
+                bool enclaveMetadataExists = await ReadDescribeEncryptionParameterResultsKeys(
+                        ds, columnEncryptionKeyTable, isAsync, cancellationToken)
+                    .ConfigureAwait(false);
                 if (!enclaveMetadataExists && !ds.NextResult())
                 {
                     throw SQL.UnexpectedDescribeParamFormatParameterMetadata();
@@ -896,7 +974,9 @@ namespace Microsoft.Data.SqlClient
                 int receivedMetadataCount = 0;
                 if (!enclaveMetadataExists || ds.NextResult())
                 {
-                    receivedMetadataCount = ReadDescribeEncryptionParameterResultsMetadata(ds, rpc, columnEncryptionKeyTable);
+                    receivedMetadataCount = await ReadDescribeEncryptionParameterResultsMetadata(
+                            ds, rpc, columnEncryptionKeyTable, isAsync, cancellationToken)
+                        .ConfigureAwait(false);
                 }
 
                 // When the RPC object gets reused, the parameter array has more parameters that the valid params for the command.
@@ -926,10 +1006,8 @@ namespace Microsoft.Data.SqlClient
                         throw SQL.UnexpectedDescribeParamFormatAttestationInfo(_activeConnection.Parser.EnclaveType);
                     }
 
-                    foreach (byte[] attestationInfo in ReadDescribeEncryptionParameterResultsAttestation(ds))
-                    {
-                        yield return attestationInfo;
-                    }
+                    await ReadDescribeEncryptionParameterResultsAttestation(ds, isRetry, isAsync, cancellationToken)
+                        .ConfigureAwait(false);
                 }
 
                 // The server has responded with encryption related information for this rpc request. So clear the needsFetchParameterEncryptionMetadata flag.
@@ -955,7 +1033,11 @@ namespace Microsoft.Data.SqlClient
             }
         }
 
-        private IEnumerable<byte[]> ReadDescribeEncryptionParameterResultsAttestation(SqlDataReader ds)
+        private async ValueTask ReadDescribeEncryptionParameterResultsAttestation(
+            SqlDataReader ds,
+            bool isRetry,
+            bool isAsync,
+            CancellationToken cancellationToken)
         {
             bool attestationInfoRead = false;
             while (ds.Read())
@@ -979,7 +1061,7 @@ namespace Microsoft.Data.SqlClient
                     bufferIndex: 0,
                     length: attestationInfoLength);
 
-                yield return attestationInfo;
+                await CreateEnclaveSession(attestationInfo, isRetry, isAsync, cancellationToken).ConfigureAwait(false);
                 attestationInfoRead = true;
             }
 
@@ -991,9 +1073,11 @@ namespace Microsoft.Data.SqlClient
             }
         }
 
-        private bool ReadDescribeEncryptionParameterResultsKeys(
+        private async ValueTask<bool> ReadDescribeEncryptionParameterResultsKeys(
             SqlDataReader ds,
-            Dictionary<int, SqlTceCipherInfoEntry> columnEncryptionKeyTable)
+            Dictionary<int, SqlTceCipherInfoEntry> columnEncryptionKeyTable,
+            bool isAsync,
+            CancellationToken cancellationToken)
         {
             bool enclaveMetadataExists = true;
             while (ds.Read())
@@ -1093,13 +1177,16 @@ namespace Microsoft.Data.SqlClient
                             length: keySignatureLength);
                     }
 
-                    SqlSecurityUtility.VerifyColumnMasterKeySignature(
-                        providerName,
-                        keyPath,
-                        isEnclaveEnabled: isRequestedByEnclave,
-                        keySignature,
-                        _activeConnection,
-                        this);
+                    await SqlSecurityUtility.VerifyColumnMasterKeySignature(
+                            providerName,
+                            keyPath,
+                            isEnclaveEnabled: isRequestedByEnclave,
+                            keySignature,
+                            _activeConnection,
+                            this,
+                            isAsync,
+                            cancellationToken)
+                        .ConfigureAwait(false);
 
                     // Lookup the key, failing which throw an exception
                     // @TODO: Seriously, we *just* did this, why are we looking it up again??
@@ -1131,10 +1218,12 @@ namespace Microsoft.Data.SqlClient
             return enclaveMetadataExists;
         }
 
-        private int ReadDescribeEncryptionParameterResultsMetadata(
+        private async ValueTask<int> ReadDescribeEncryptionParameterResultsMetadata(
             SqlDataReader ds,
             _SqlRPC rpc,
-            Dictionary<int, SqlTceCipherInfoEntry> columnEncryptionKeyTable)
+            Dictionary<int, SqlTceCipherInfoEntry> columnEncryptionKeyTable,
+            bool isAsync,
+            CancellationToken cancellationToken)
         {
             Debug.Assert(rpc is not null, "Describe Parameter Encryption requested for non-TCE spec proc");
 
@@ -1190,7 +1279,9 @@ namespace Microsoft.Data.SqlClient
                                 normalizationRuleVersion: columnNormalizationRuleVersion);
 
                             // Decrypt the symmetric key. This will also validate and throw if needed.
-                            SqlSecurityUtility.DecryptSymmetricKey(sqlParameter.CipherMetadata, _activeConnection, this);
+                            await SqlSecurityUtility.DecryptSymmetricKey(
+                                    sqlParameter.CipherMetadata, _activeConnection, this, isAsync, cancellationToken)
+                                .ConfigureAwait(false);
 
                             // This is effective only for _batchRPCMode even though we set it for
                             // non-_batchRPCMode also, since for non-_batchRPCMode, param options
@@ -1279,36 +1370,6 @@ namespace Microsoft.Data.SqlClient
             inputParameterEncryptionNeeded = false;
             task = null;
             describeParameterEncryptionRpcOriginalRpcMap = null;
-            if (!isAsync && ShouldUseEnclaveBasedWorkflow)
-            {
-                SqlConnectionAttestationProtocol attestationProtocol = _activeConnection.AttestationProtocol;
-                string enclaveType = _activeConnection.Parser.EnclaveType;
-
-                EnclaveSessionParameters enclaveSessionParameters = GetEnclaveSessionParameters();
-                EnclaveDelegate.Instance.GetEnclaveSession(
-                    attestationProtocol,
-                    enclaveType,
-                    enclaveSessionParameters,
-                    generateCustomData: true,
-                    isRetry,
-                    out SqlEnclaveSession sqlEnclaveSession,
-                    out customData,
-                    out customDataLength);
-
-                if (sqlEnclaveSession is null)
-                {
-                    enclaveAttestationParameters = EnclaveDelegate.Instance.GetAttestationParameters(
-                        attestationProtocol,
-                        enclaveType,
-                        enclaveSessionParameters.AttestationUrl,
-                        customData,
-                        customDataLength);
-                    serializedAttestationParameters = EnclaveDelegate.Instance.GetSerializedAttestationParameters(
-                        enclaveAttestationParameters,
-                        enclaveType);
-                }
-            }
-
             // @TODO: I think these should just be separate methods
             if (_batchRPCMode)
             {

@@ -319,6 +319,7 @@ namespace Microsoft.Data.SqlClient
 
                 if (writeTask is not null)
                 {
+                    _asyncReadStagePending = true;
                     AsyncHelper.ContinueTaskWithState(
                         writeTask,
                         localCompletion,
@@ -327,7 +328,9 @@ namespace Microsoft.Data.SqlClient
                         {
                             var parameters = (Tuple<SqlCommand, TaskCompletionSource<object>>)state;
                             parameters.Item1.BeginExecuteReaderInternalReadStage(parameters.Item2);
-                        });
+                        },
+                        onFailure: static (state, _) => state.Item1._asyncReadStagePending = false,
+                        onCancellation: static state => state.Item1._asyncReadStagePending = false);
                 }
                 else
                 {
@@ -398,11 +401,13 @@ namespace Microsoft.Data.SqlClient
                 // Must finish caching information before ReadSni which can activate the callback
                 // before returning
                 CachedAsyncState.SetActiveConnectionAndResult(completion, nameof(EndExecuteReader), _activeConnection);
+                _asyncReadStagePending = false;
                 _stateObj.ReadSni(completion);
             }
             // @TODO: CER Exception Handling was removed here (see GH#3581)
             catch (Exception e) when (ADP.IsCatchableExceptionType(e))
             {
+                _asyncReadStagePending = false;
                 // Similarly, if an exception occurs put the stateObj back into the pool.
                 // and reset async cache information to allow a second async execute
                 CachedAsyncState?.ResetAsyncState();
@@ -630,7 +635,7 @@ namespace Microsoft.Data.SqlClient
             }
         }
 
-        private SqlDataReader CompleteAsyncExecuteReader(bool isInternal, bool forDescribeParameterEncryption)
+        private SqlDataReader CompleteAsyncExecutionSynchronously(bool isInternal, bool forDescribeParameterEncryption)
         {
             SqlDataReader reader = CachedAsyncState.CachedAsyncReader;
             // TODO(GH-3604): Fix this failing assertion.
@@ -669,7 +674,7 @@ namespace Microsoft.Data.SqlClient
             }
         }
 
-        private SqlDataReader EndExecuteReaderAsync(IAsyncResult asyncResult)
+        internal SqlDataReader EndExecuteReaderAsync(IAsyncResult asyncResult)
         {
             Debug.Assert(!_internalEndExecuteInitiated || _stateObj is null);
 
@@ -1061,8 +1066,14 @@ namespace Microsoft.Data.SqlClient
                     s_diagnosticListener.WriteCommandError(operationId, this, _transaction, e);
                 }
 
-                registration.Dispose();
-                context?.Dispose();
+                if (context is not null)
+                {
+                    context.Dispose();
+                }
+                else
+                {
+                    registration.Dispose();
+                }
                 source.SetException(e);
             }
 
@@ -1104,7 +1115,7 @@ namespace Microsoft.Data.SqlClient
 
             CheckThrowSNIException();
 
-            SqlDataReader reader = CompleteAsyncExecuteReader(isInternal, forDescribeParameterEncryption: false);
+            SqlDataReader reader = CompleteAsyncExecutionSynchronously(isInternal, forDescribeParameterEncryption: false);
             Debug.Assert(_stateObj is null, "non-null state object in InternalEndExecuteReader");
             return reader;
             // @TODO: CER Exception Handling was removed here (see GH#3581)
@@ -1167,22 +1178,13 @@ namespace Microsoft.Data.SqlClient
 
             if (IsColumnEncryptionEnabled)
             {
-                // @TODO: Make this a separate method
+                usedCache = TryGetCachedQueryMetadata(
+                    isRetry, out SqlQueryMetadataCache.CachedQueryMetadata cachedMetadata);
 
-                PrepareForTransparentEncryption(
-                    isAsync,
-                    timeout,
-                    completion,
-                    out Task prepareEncryptionTask,
-                    asyncWrite: asyncWrite && isAsync,
-                    out usedCache,
-                    isRetry,
-                    cancellationToken);
-
-                long firstAttemptStart = ADP.TimerCurrent();
+                _retryBudgetStart = ADP.TimerCurrent();
                 try
                 {
-                    return RunExecuteReaderTdsWithTransparentParameterEncryption(
+                    return RunExecuteReaderWithEncryption(
                         cmdBehavior,
                         runBehavior,
                         returnStream,
@@ -1191,8 +1193,10 @@ namespace Microsoft.Data.SqlClient
                         out executeTask,
                         asyncWrite: asyncWrite && isAsync,
                         isRetry,
-                        ds: null,
-                        describeParameterEncryptionTask: prepareEncryptionTask);
+                        method,
+                        usedCache ? cachedMetadata : null,
+                        completion,
+                        cancellationToken);
                 }
                 catch (EnclaveDelegate.RetryableEnclaveQueryExecutionException)
                 {
@@ -1207,14 +1211,6 @@ namespace Microsoft.Data.SqlClient
                     // First invalidate the entry from the cache, so that we refresh our encryption
                     // metadata.
                     SqlQueryMetadataCache.GetInstance().InvalidateCacheEntry(this);
-                    if (isAsync)
-                    {
-                        executeTask = RetryEnclaveCommandAsync(
-                            cmdBehavior, runBehavior, returnStream, completion,
-                            timeout, firstAttemptStart, asyncWrite, method, cancellationToken);
-                        return null;
-                    }
-
                     InvalidateEnclaveSession();
 
                     return RunExecuteReader(
@@ -1222,7 +1218,7 @@ namespace Microsoft.Data.SqlClient
                         runBehavior,
                         returnStream,
                         completion,
-                        TdsParserStaticMethods.GetRemainingTimeout(timeout, firstAttemptStart),
+                        TdsParserStaticMethods.GetRemainingTimeout(timeout, _retryBudgetStart),
                         out executeTask,
                         out usedCache,
                         isAsync,
@@ -1259,14 +1255,6 @@ namespace Microsoft.Data.SqlClient
                     // First invalidate the entry from the cache, so that we refresh our encryption
                     // metadata.
                     SqlQueryMetadataCache.GetInstance().InvalidateCacheEntry(this);
-                    if (isAsync)
-                    {
-                        executeTask = RetryEnclaveCommandAsync(
-                            cmdBehavior, runBehavior, returnStream, completion,
-                            timeout, firstAttemptStart, asyncWrite, method, cancellationToken);
-                        return null;
-                    }
-
                     InvalidateEnclaveSession();
 
                     return RunExecuteReader(
@@ -1274,7 +1262,7 @@ namespace Microsoft.Data.SqlClient
                         runBehavior,
                         returnStream,
                         completion,
-                        TdsParserStaticMethods.GetRemainingTimeout(timeout, firstAttemptStart),
+                        TdsParserStaticMethods.GetRemainingTimeout(timeout, _retryBudgetStart),
                         out executeTask,
                         out usedCache,
                         asyncWrite: isAsync,
@@ -1296,28 +1284,6 @@ namespace Microsoft.Data.SqlClient
                     isRetry);
             }
             // @TODO: CER Exception Handling was removed here (see GH#3581)
-        }
-
-        private async Task RetryEnclaveCommandAsync(
-            CommandBehavior behavior,
-            RunBehavior runBehavior,
-            bool returnStream,
-            TaskCompletionSource<object> completion,
-            int timeout,
-            long firstAttemptStart,
-            bool asyncWrite,
-            string method,
-            CancellationToken cancellationToken)
-        {
-            await InvalidateEnclaveSessionAsync(cancellationToken).ConfigureAwait(false);
-            RunExecuteReader(
-                behavior, runBehavior, returnStream, completion,
-                TdsParserStaticMethods.GetRemainingTimeout(timeout, firstAttemptStart),
-                out Task task, out _, asyncWrite, isRetry: true, method, cancellationToken);
-            if (task is not null)
-            {
-                await task.ConfigureAwait(false);
-            }
         }
 
         // @TODO: This method *needs* to be broken up into separate ones for each type of execution
@@ -1805,7 +1771,7 @@ namespace Microsoft.Data.SqlClient
                 });
         }
 
-        private SqlDataReader RunExecuteReaderTdsWithTransparentParameterEncryption(
+        private SqlDataReader RunExecuteReaderWithEncryption(
             CommandBehavior cmdBehavior,
             RunBehavior runBehavior,
             bool returnStream,
@@ -1814,88 +1780,163 @@ namespace Microsoft.Data.SqlClient
             out Task task,
             bool asyncWrite,
             bool isRetry,
-            SqlDataReader ds = null,
-            Task describeParameterEncryptionTask = null) // @TODO: This task should likely come from this method otherwise this is just setting up a continuation
+            string method,
+            SqlQueryMetadataCache.CachedQueryMetadata? cachedMetadata,
+            TaskCompletionSource<object> completion,
+            CancellationToken cancellationToken)
         {
             Debug.Assert(!asyncWrite || isAsync, "AsyncWrite should be always accompanied by Async");
 
-            if (ds is null && returnStream)
+            SqlDataReader reader = returnStream ? new SqlDataReader(this, cmdBehavior) : null;
+
+            if (isAsync)
             {
-                ds = new SqlDataReader(command: this, cmdBehavior);
+                Task<SqlDataReader> setupTask = RunExecuteReaderWithEncryptionCore(
+                    cmdBehavior, runBehavior, returnStream, isAsync, timeout, asyncWrite,
+                    isRetry, method, cachedMetadata, reader, completion, cancellationToken);
+
+                // Setup that finished inline returns no task, so callers publish their read
+                // stage inline rather than queueing it after the guard is released.
+                if (setupTask.Status == TaskStatus.RanToCompletion)
+                {
+                    task = null;
+                    return setupTask.GetAwaiter().GetResult();
+                }
+
+                task = setupTask;
+                return reader;
             }
 
-            if (describeParameterEncryptionTask is not null)
+            task = null;
+            return RunExecuteReaderWithEncryptionCore(
+                cmdBehavior, runBehavior, returnStream, isAsync, timeout, asyncWrite,
+                isRetry, method, cachedMetadata, reader, completion,
+                CancellationToken.None).GetAwaiter().GetResult();
+        }
+
+        /// <summary>
+        /// Prepares encryption and starts execution in either mode. Asynchronous execution owns
+        /// the preparation guard until TDS write/setup finishes, including failure or cancellation.
+        /// Setup-stage retries retain protection while invalidating the failed enclave session.
+        /// </summary>
+        private async Task<SqlDataReader> RunExecuteReaderWithEncryptionCore(
+            CommandBehavior cmdBehavior,
+            RunBehavior runBehavior,
+            bool returnStream,
+            bool isAsync,
+            int timeout,
+            bool asyncWrite,
+            bool isRetry,
+            string method,
+            SqlQueryMetadataCache.CachedQueryMetadata? cachedMetadata,
+            SqlDataReader reader,
+            TaskCompletionSource<object> completion,
+            CancellationToken cancellationToken)
+        {
+            long preparationStart = ADP.TimerCurrent();
+            SqlConnection connection = _activeConnection;
+            int closeCount = connection.CloseCount;
+            string database = connection.Database;
+            SqlConnectionInternal retryConnection = _enclaveRetryConnection;
+
+            if (isAsync)
             {
-                // @TODO: I guess this means async execution? Using tasks as the primary means of determining async vs sync is clunky. It would be better to have separate async vs sync pathways.
-                long parameterEncryptionStart = ADP.TimerCurrent();
-
-                // @TODO: This can totally be a non-generic TCS
-                // @TODO: This is a prime candidate for proper async-await execution
-                TaskCompletionSource<object> completion = new TaskCompletionSource<object>();
-                SqlConnectionInternal retryConnection = _enclaveRetryConnection;
-                AsyncHelper.ContinueTaskWithState(
-                    taskToContinue: describeParameterEncryptionTask,
-                    taskCompletionSource: completion,
-                    state: this,
-                    onSuccess: sqlCommand =>
-                    {
-                        sqlCommand.ValidateConnectionForEnclaveExecution(retryConnection);
-                        sqlCommand.GenerateEnclavePackage();
-                        sqlCommand.RunExecuteReaderTds(
-                            cmdBehavior,
-                            runBehavior,
-                            returnStream,
-                            isAsync,
-                            TdsParserStaticMethods.GetRemainingTimeout(timeout, parameterEncryptionStart),
-                            out Task subTask,
-                            asyncWrite,
-                            isRetry,
-                            ds);
-
-                        if (subTask is null)
-                        {
-                            // @TODO: Why would this ever be the case? We should structure this so that it doesn't need to be checked.
-                            completion.SetResult(null);
-                        }
-                        else
-                        {
-                            AsyncHelper.ContinueTaskWithState(
-                                taskToContinue: subTask,
-                                taskCompletionSource: completion,
-                                state: completion,
-                                onSuccess: static state => state.SetResult(null));
-                        }
-                    },
-                    onFailure: static (sqlCommand, exception) =>
-                    {
-                        sqlCommand.CachedAsyncState?.ResetAsyncState();
-                        if (exception is not null)
-                        {
-                            throw exception;
-                        }
-                    },
-                    onCancellation: static sqlCommand =>
-                    {
-                        sqlCommand.CachedAsyncState?.ResetAsyncState();
-                    });
-
-                task = completion.Task;
-                return ds;
+                Debug.Assert(!_enclaveAttestationInProgress, "Encryption execution already in progress.");
+                _enclaveAttestationInProgress = true;
             }
-            else
+
+            try
             {
-                // Synchronous execution
-                GenerateEnclavePackage();
-                return RunExecuteReaderTds(
-                    cmdBehavior,
-                    runBehavior,
-                    returnStream,
-                    isAsync,
-                    timeout,
-                    out task,
-                    asyncWrite,
-                    isRetry,
-                    ds);
+                try
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+
+                    await PrepareForTransparentEncryption(
+                        cachedMetadata, retryConnection, timeout, asyncWrite, isRetry,
+                        method, isAsync, cancellationToken).ConfigureAwait(false);
+
+                    if (isAsync)
+                    {
+                        ValidateConnectionLifetime(connection, closeCount, database, method);
+                        ValidateConnectionForEnclaveExecution(retryConnection);
+                    }
+
+                    if (isAsync && keysToBeSentToEnclave is not null && !keysToBeSentToEnclave.IsEmpty)
+                    {
+                        // Package generation still calls synchronous enclave/key providers.
+                        await Task.Run(() =>
+                        {
+                            ValidateConnectionLifetime(connection, closeCount, database, method);
+                            ValidateConnectionForEnclaveExecution(retryConnection);
+                            GenerateEnclavePackage();
+                        }).ConfigureAwait(false);
+
+                        cancellationToken.ThrowIfCancellationRequested();
+                        ValidateConnectionLifetime(connection, closeCount, database, method);
+                        ValidateConnectionForEnclaveExecution(retryConnection);
+                    }
+                    else
+                    {
+                        GenerateEnclavePackage();
+                    }
+
+                    if (!isAsync)
+                    {
+                        _retryBudgetStart = ADP.TimerCurrent();
+                    }
+
+                    // Sync execution keeps the full timeout after preparation, as before.
+                    int executionTimeout = isAsync
+                        ? TdsParserStaticMethods.GetRemainingTimeout(timeout, preparationStart)
+                        : timeout;
+                    reader = RunExecuteReaderTds(
+                        cmdBehavior, runBehavior, returnStream, isAsync, executionTimeout,
+                        out Task writeTask, asyncWrite, isRetry, reader);
+                    if (writeTask is not null)
+                    {
+                        await writeTask.ConfigureAwait(false);
+                    }
+
+                    return reader;
+                }
+                catch (EnclaveDelegate.RetryableEnclaveQueryExecutionException)
+                    when (isAsync && !isRetry)
+                {
+                    CachedAsyncState?.ResetAsyncState();
+                    ReliablePutStateObject();
+                    SqlQueryMetadataCache.GetInstance().InvalidateCacheEntry(this);
+
+                    await InvalidateEnclaveSessionAsync(cancellationToken).ConfigureAwait(false);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    ValidateConnectionLifetime(connection, closeCount, database, method);
+
+                    // Retry validation must run without the first attempt's preparation guard.
+                    _enclaveAttestationInProgress = false;
+                    reader = RunExecuteReader(
+                        cmdBehavior, runBehavior, returnStream, completion,
+                        TdsParserStaticMethods.GetRemainingTimeout(timeout, preparationStart),
+                        out Task retryTask, out _, asyncWrite, isRetry: true, method,
+                        cancellationToken);
+                    if (retryTask is not null)
+                    {
+                        await retryTask.ConfigureAwait(false);
+                    }
+
+                    return reader;
+                }
+            }
+            catch (Exception e) when (isAsync && ADP.IsCatchableExceptionType(e))
+            {
+                CachedAsyncState?.ResetAsyncState();
+                ReliablePutStateObject();
+                throw;
+            }
+            finally
+            {
+                if (isAsync)
+                {
+                    _enclaveAttestationInProgress = false;
+                }
             }
         }
 
