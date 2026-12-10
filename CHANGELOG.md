@@ -61,6 +61,14 @@ See the [core release notes](release-notes/7.1/7.1.3.md) for platform and depend
 
 ### Fixed
 
+- Fixed `SqlTransaction.Dispose()` throwing `NullReferenceException` or
+  `InvalidOperationException` when it races the close of a connection broken by a network
+  failure or an unacknowledged command timeout. Transaction cleanup no longer masks the
+  original command failure in this race. Explicit rollback retains its existing error behavior.
+  ([#4971](https://github.com/dotnet/SqlClient/issues/4971),
+  [#4972](https://github.com/dotnet/SqlClient/pull/4972),
+  [#5226](https://github.com/dotnet/SqlClient/pull/5226))
+
 - Fixed malformed Always Encrypted enclave-attestation responses allocating or copying
   components before their lengths were validated. HGS, Azure, and None attestation now
   reject truncated components and negative, oversized, or inconsistent lengths before
