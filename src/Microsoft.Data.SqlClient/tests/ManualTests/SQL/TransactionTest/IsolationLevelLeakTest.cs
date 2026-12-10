@@ -235,7 +235,7 @@ FROM sys.dm_exec_sessions WHERE session_id = @@SPID;";
         [ConditionalTheory(
             typeof(DataTestUtility),
             nameof(DataTestUtility.AreConnStringsSetup),
-            nameof(DataTestUtility.IsNotAzureServer),
+            nameof(DataTestUtility.IsSupportingDistributedTransactions),
             nameof(DataTestUtility.IsNotAzureSynapse))]
         [InlineData(false)]
         [InlineData(true)]
