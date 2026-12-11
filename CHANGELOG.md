@@ -6,6 +6,70 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 
 > **Note:** Releases are sorted in reverse chronological order (newest first).
 
+## [Stable Release 7.0.5]
+
+See the [core release notes](release-notes/7.0/7.0.5.md) for platform and dependency details.
+
+### Changed
+
+#### Configured certificate validation also applies to login-only TLS
+
+*What Changed:*
+
+- With `Encrypt=Optional`, `ServerCertificate` is now checked during login-only TLS when
+  `TrustServerCertificate=false`, before the login packet is sent. A configured certificate
+  also requires TLS: an unencrypted connection fails with the existing encryption-not-supported
+  error rather than silently ignoring the certificate.
+  ([#5164](https://github.com/dotnet/SqlClient/pull/5164),
+  [#5180](https://github.com/dotnet/SqlClient/pull/5180))
+
+*Who Benefits:*
+
+- Applications relying on an explicitly configured server certificate receive the same
+  validation in login-only and full-session TLS.
+
+*Impact:*
+
+- **Intentional compatibility change:** affected `Open`/`OpenAsync` calls now fail for a
+  mismatched, unreadable, or invalid certificate file, or when no TLS can be negotiated.
+  Correct the certificate configuration rather than depending on it being ignored.
+  Matching certificates, connections without `ServerCertificate`, and existing Mandatory,
+  Strict, access-token, and `TrustServerCertificate=true` behavior are unchanged.
+
+### Fixed
+
+- Fixed out-of-range table references in browse-mode result metadata surfacing as
+  `IndexOutOfRangeException`. COLINFO table numbers exceeding the preceding TABNAME entries
+  now produce the existing corrupted-stream parsing error (`InvalidOperationException`).
+  Responses without TABNAME, valid metadata, and connection cleanup are unchanged.
+  ([#5161](https://github.com/dotnet/SqlClient/pull/5161),
+  [#5172](https://github.com/dotnet/SqlClient/pull/5172))
+
+- Fixed malformed Always Encrypted enclave-attestation responses allocating or copying
+  components before their lengths were validated. HGS, Azure, and None attestation now
+  reject truncated components and negative, oversized, or inconsistent lengths before
+  allocating or copying the corresponding component buffers.
+  HGS report-package sizes must be self-consistent. Valid responses retain the existing
+  cryptographic verification and session caching; malformed responses fail through the
+  existing attestation-error paths.
+  ([#5162](https://github.com/dotnet/SqlClient/pull/5162),
+  [#5175](https://github.com/dotnet/SqlClient/pull/5175))
+
+- Fixed malformed legacy non-PLP `image`, `text`, and `ntext` lengths above `int.MaxValue`
+  wrapping to negative values. These lengths now produce a corrupted-TDS parsing error
+  before value-buffer allocation. Valid values retain exact-size, single-buffer
+  materialization; sequential streaming and PLP handling are unchanged. This does not
+  introduce incremental buffer growth or a smaller materialization limit.
+  ([#5163](https://github.com/dotnet/SqlClient/pull/5163),
+  [#5188](https://github.com/dotnet/SqlClient/pull/5188))
+
+### Companion packages
+
+- Released Microsoft.Data.SqlClient.AlwaysEncrypted.AzureKeyVaultProvider 7.0.5. See [release notes](release-notes/add-ons/AzureKeyVaultProvider/7.0/7.0.5.md).
+- Released Microsoft.Data.SqlClient.Extensions.Abstractions 7.0.5. See [release notes](release-notes/Extensions/Abstractions/7.0/7.0.5.md).
+- Released Microsoft.Data.SqlClient.Extensions.Azure 7.0.5. See [release notes](release-notes/Extensions/Azure/7.0/7.0.5.md).
+- Released Microsoft.Data.SqlClient.Internal.Logging 7.0.5. See [release notes](release-notes/Internal/Logging/7.0/7.0.5.md).
+
 ## [Stable Release 8.0.0] - 2026-11-26
 
 The driver and four companion packages align at `8.0.0`, with `AssemblyVersion 8.0.0.0`.
