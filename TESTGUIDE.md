@@ -70,9 +70,11 @@ Keep retry/error/partner assertions explicit; transport attempt counts are not p
 The simulator runs blocking handlers on dedicated workers. Fault budgets are reserved before
 response processing, and disposal must finish owned workers and report unexpected handler failures.
 The scheduler-sensitive `SsrpClientTests` share the nonparallel `SimulatedServerTestCollection`.
-Their UDP response assertions must not compete with unrelated blocking collections for thread-pool
-completion workers during the transport's one-second receive timeout. This isolation does not change
-the exclusive scheduler used by the regression or increase production timeouts.
+The exclusive-scheduler regression injects the endpoint operation, so a real socket's one-second
+deadline cannot masquerade as scheduler starvation. Separate loopback cases retain the actual UDP
+response assertions, using a dedicated caller and responder. Production timeouts remain unchanged.
+Await responder readiness before requesting, and observe its completion during cleanup even if
+an assertion fails. Readiness alone does not guarantee completion within a socket deadline.
 Transport initialization and socket closure share a lock so shutdown cannot invalidate a
 `TcpClient` while its worker acquires the stream or initializes the parser. The worker-drain
 wait stays outside that lock, allowing a stopped worker to finish its cleanup.

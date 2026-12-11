@@ -196,6 +196,15 @@ See the [core release notes](release-notes/8.1/8.1.0-preview1.md) for platform a
   ([#5120](https://github.com/dotnet/SqlClient/pull/5120),
   [#5190](https://github.com/dotnet/SqlClient/pull/5190))
 
+#### Updated .NET dependencies
+
+- Updated .NET package dependency minimums from `10.0.15` to `10.0.16`,
+  including `System.Text.Json` for net462 and netstandard2.0 to address
+  [CVE-2026-128145](https://github.com/advisories/GHSA-jhxf-6qff-p2jg).
+  The companion packages also update their applicable dependency minimums; target frameworks
+  and public APIs are unchanged.
+  ([#5230](https://github.com/dotnet/SqlClient/pull/5230))
+
 ### Fixed
 
 - Fixed unread TDS data buffered after PRELOGIN being retained across the TLS upgrade.
@@ -250,9 +259,9 @@ See the [core release notes](release-notes/8.1/8.1.0-preview1.md) for platform a
 
 ### Companion packages
 
-- Released Microsoft.Data.SqlClient.AlwaysEncrypted.AzureKeyVaultProvider 8.1.0-preview1. See [release notes](release-notes/add-ons/AzureKeyVaultProvider/8.1/8.1.0-preview1.md).
-- Released Microsoft.Data.SqlClient.Extensions.Abstractions 8.1.0-preview1. See [release notes](release-notes/Extensions/Abstractions/8.1/8.1.0-preview1.md).
-- Released Microsoft.Data.SqlClient.Extensions.Azure 8.1.0-preview1. See [release notes](release-notes/Extensions/Azure/8.1/8.1.0-preview1.md).
+- Released Microsoft.Data.SqlClient.AlwaysEncrypted.AzureKeyVaultProvider 8.1.0-preview1 with an updated .NET dependency. See [release notes](release-notes/add-ons/AzureKeyVaultProvider/8.1/8.1.0-preview1.md).
+- Released Microsoft.Data.SqlClient.Extensions.Abstractions 8.1.0-preview1 with translated authentication diagnostics and an updated .NET dependency. See [release notes](release-notes/Extensions/Abstractions/8.1/8.1.0-preview1.md).
+- Released Microsoft.Data.SqlClient.Extensions.Azure 8.1.0-preview1 with updated .NET dependencies. See [release notes](release-notes/Extensions/Azure/8.1/8.1.0-preview1.md).
 - Released Microsoft.Data.SqlClient.Internal.Logging 8.1.0-preview1. See [release notes](release-notes/Internal/Logging/8.1/8.1.0-preview1.md).
 
 ## [Stable Release 8.0.0] - 2026-11-26
