@@ -2930,7 +2930,16 @@ namespace System {
                 return ResourceManager.GetString("SQL_BulkLoadInvalidVariantValue", resourceCulture);
             }
         }
-        
+
+        /// <summary>
+        ///   Looks up a localized string similar to The bulk copy data source threw an OperationCanceledException that did not come from canceling the bulk copy operation. The current batch was aborted. See the inner exception for details..
+        /// </summary>
+        internal static string SQL_BulkLoadRowSourceOperationCanceled {
+            get {
+                return ResourceManager.GetString("SQL_BulkLoadRowSourceOperationCanceled", resourceCulture);
+            }
+        }
+
         /// <summary>
         ///   Looks up a localized string similar to The locale id &apos;{0}&apos; of the source column &apos;{1}&apos; and the locale id &apos;{2}&apos; of the destination column &apos;{3}&apos; do not match..
         /// </summary>

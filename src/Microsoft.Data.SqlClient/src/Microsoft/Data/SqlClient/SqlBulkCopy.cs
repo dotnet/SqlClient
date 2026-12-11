@@ -1514,16 +1514,39 @@ EXEC {CatalogName}..{TableCollationsStoredProc} N'{SchemaName}.{TableName}';
             }
         }
 
-        // Unified method to read a row from the current rowsource.
-        // When _isAsyncBulkCopy == true (i.e. async copy): returns Task<bool> when IDataReader is a DbDataReader, Null for others.
-        // When _isAsyncBulkCopy == false (i.e. sync copy): returns null. Uses ReadFromRowSource to get the boolean value.
-        // "more" -- should be used by the caller only when the return value is null.
+        // Unified method to read a row from the current rowsource and update _hasMoreRowToCopy.
+        // Returns null when the read completed synchronously; _hasMoreRowToCopy is then already
+        // up to date. Otherwise (async copy only) returns a Task that completes, faults or is
+        // canceled with the read, and updates _hasMoreRowToCopy once it has completed.
+        //
+        // The row source is user-supplied code. An OperationCanceledException it throws
+        // synchronously, or carries in a faulted task, is wrapped in an InvalidOperationException
+        // so that it aborts the batch like any other fault instead of being treated as a
+        // cancellation. Only a read task that is itself Canceled counts as a cancellation.
         private Task ReadFromRowSourceAsync(CancellationToken cts)
         {
+            // Do not call into the row source once the caller has canceled.
+            if (_isAsyncBulkCopy && cts.IsCancellationRequested)
+            {
+                return Task.FromCanceled(cts);
+            }
+
             if (_isAsyncBulkCopy && _dbDataReaderRowSource != null)
             {
                 // This will call ReadAsync for DbDataReader (for SqlDataReader it will be truly async read; for non-SqlDataReader it may block.)
-                Task<bool> readTask = _dbDataReaderRowSource.ReadAsync(cts);
+                Task<bool> readTask;
+                try
+                {
+                    readTask = _dbDataReaderRowSource.ReadAsync(cts);
+                }
+                catch (OperationCanceledException ex)
+                {
+                    return Task.FromException(SQL.BulkLoadRowSourceOperationCanceled(ex));
+                }
+                catch (Exception ex) when (ADP.IsCatchableExceptionType(ex))
+                {
+                    return Task.FromException(ex);
+                }
 
                 // Fast path: the read completed synchronously and successfully.
                 // Update state inline and report "ran synchronously" by returning
@@ -1567,7 +1590,18 @@ EXEC {CatalogName}..{TableCollationsStoredProc} N'{SchemaName}.{TableName}';
         // remain. Only reached when the read did not complete synchronously.
         private async Task AwaitReadFromDbDataReaderAsync(Task<bool> readTask)
         {
-            _hasMoreRowToCopy = await readTask.ConfigureAwait(false);
+            try
+            {
+                _hasMoreRowToCopy = await readTask.ConfigureAwait(false);
+            }
+            catch (OperationCanceledException ex) when (readTask.IsFaulted)
+            {
+                // The reader faulted with an OperationCanceledException. Rethrowing it
+                // from this async method would make the returned task Canceled, so
+                // wrap it to keep the read faulted. A read task that is itself
+                // Canceled does not match the filter and stays a cancellation.
+                throw SQL.BulkLoadRowSourceOperationCanceled(ex);
+            }
         }
 
         private bool ReadFromRowSource()
@@ -1576,7 +1610,16 @@ EXEC {CatalogName}..{TableCollationsStoredProc} N'{SchemaName}.{TableName}';
             {
                 case ValueSourceType.DbDataReader:
                 case ValueSourceType.IDataReader:
-                    return ((IDataReader)_rowSource).Read();
+                    try
+                    {
+                        return ((IDataReader)_rowSource).Read();
+                    }
+                    catch (OperationCanceledException ex)
+                    {
+                        // Read is user-supplied code, and a synchronous call cannot
+                        // report a cancellation: treat the exception as a fault.
+                        throw SQL.BulkLoadRowSourceOperationCanceled(ex);
+                    }
 
                 // Treatment for RowArray case is same as for DataTable, prevent code duplicate
                 case ValueSourceType.RowArray:
@@ -2817,7 +2860,19 @@ EXEC {CatalogName}..{TableCollationsStoredProc} N'{SchemaName}.{TableName}';
             bool isSqlType;
             bool isDataFeed;
             bool isNull;
-            object value = GetValueFromSourceRow(col, out isSqlType, out isDataFeed, out isNull); //this will return Task/null in future: as rTask
+            object value;
+            try
+            {
+                value = GetValueFromSourceRow(col, out isSqlType, out isDataFeed, out isNull);
+            }
+            catch (OperationCanceledException ex)
+            {
+                // GetValue, IsDBNull and friends are user-supplied for non-SqlDataReader
+                // sources. Wrap the exception so that it aborts the batch even when this
+                // runs inside an async method, where a bare OperationCanceledException
+                // would turn the copy into a cancellation that commits the partial batch.
+                throw SQL.BulkLoadRowSourceOperationCanceled(ex);
+            }
 
             TdsColumnMetadata metadata = _sortedColumnMappings[col]._metadata;
             if (!isDataFeed)

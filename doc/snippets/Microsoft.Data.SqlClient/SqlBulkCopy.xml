@@ -542,7 +542,10 @@ For more information, see [Cleaning Up Unmanaged Resources](https://learn.micros
         Copies all rows from the supplied <see cref="T:System.Data.Common.DbDataReader" /> array to a destination table specified by the <see cref="P:Microsoft.Data.SqlClient.SqlBulkCopy.DestinationTableName" /> property of the <see cref="T:Microsoft.Data.SqlClient.SqlBulkCopy" /> object.
       </summary>
       <exception cref="T:System.InvalidOperationException">
-        A <see cref="T:Microsoft.Data.SqlClient.SqlBulkCopyColumnOrderHint" /> did not specify a valid destination column name.
+        <list type="bullet">
+          <item><description>A <see cref="T:Microsoft.Data.SqlClient.SqlBulkCopyColumnOrderHint" /> did not specify a valid destination column name.</description></item>
+          <item><description>The reader threw an <see cref="T:System.OperationCanceledException" />. It is the <see cref="P:System.Exception.InnerException" />, and the rows of the current batch are not committed.</description></item>
+        </list>
       </exception>
     </WriteToServer>
     <WriteToServer name="IDataReaderParameter">
@@ -582,7 +585,10 @@ Transact-SQL `INSERT … SELECT` statement to copy the data.
 ]]></format>
       </example>
       <exception cref="T:System.InvalidOperationException">
-        A <see cref="T:Microsoft.Data.SqlClient.SqlBulkCopyColumnOrderHint" /> did not specify a valid destination column name.
+        <list type="bullet">
+          <item><description>A <see cref="T:Microsoft.Data.SqlClient.SqlBulkCopyColumnOrderHint" /> did not specify a valid destination column name.</description></item>
+          <item><description>The reader threw an <see cref="T:System.OperationCanceledException" />. It is the <see cref="P:System.Exception.InnerException" />, and the rows of the current batch are not committed.</description></item>
+        </list>
       </exception>
     </WriteToServer>
     <WriteToServer name="DataTableParameter">
@@ -797,6 +803,7 @@ This code is provided to demonstrate the syntax for using **SqlBulkCopy** only. 
           <item><description>The <see cref="T:System.Data.IDataReader" /> was closed before the completed <see cref="T:System.Threading.Tasks.Task" /> returned.</description></item>
           <item><description>The <see cref="T:System.Data.IDataReader" /> 's associated connection was closed before the completed <see cref="T:System.Threading.Tasks.Task" /> returned.</description></item>
           <item><description>A <see cref="T:Microsoft.Data.SqlClient.SqlBulkCopyColumnOrderHint" /> did not specify a valid destination column name.</description></item>
+          <item><description>Returned in the task object, the reader threw an <see cref="T:System.OperationCanceledException" />, or returned a faulted task holding one, that did not come from canceling this operation. It is the <see cref="P:System.Exception.InnerException" />, and the rows of the current batch are not committed.</description></item>
         </list>
       </exception>
       <exception cref="T:Microsoft.Data.SqlClient.SqlException">
@@ -844,6 +851,7 @@ This code is provided to demonstrate the syntax for using **SqlBulkCopy** only. 
           <item><description>The <see cref="T:System.Data.IDataReader" /> was closed before the completed <see cref="T:System.Threading.Tasks.Task" /> returned.</description></item>
           <item><description>The <see cref="T:System.Data.IDataReader" /> 's associated connection was closed before the completed <see cref="T:System.Threading.Tasks.Task" /> returned.</description></item>
           <item><description>A <see cref="T:Microsoft.Data.SqlClient.SqlBulkCopyColumnOrderHint" /> did not specify a valid destination column name.</description></item>
+          <item><description>Returned in the task object, the reader threw an <see cref="T:System.OperationCanceledException" /> that did not come from canceling this operation. It is the <see cref="P:System.Exception.InnerException" />, and the rows of the current batch are not committed.</description></item>
         </list>
       </exception>
       <exception cref="T:Microsoft.Data.SqlClient.SqlException">
@@ -879,6 +887,7 @@ This code is provided to demonstrate the syntax for using **SqlBulkCopy** only. 
           <item><description>The <see cref="T:System.Data.IDataReader" /> was closed before the completed <see cref="T:System.Threading.Tasks.Task" /> returned.</description></item>
           <item><description>The <see cref="T:System.Data.IDataReader" /> 's associated connection was closed before the completed <see cref="T:System.Threading.Tasks.Task" /> returned.</description></item>
           <item><description>A <see cref="T:Microsoft.Data.SqlClient.SqlBulkCopyColumnOrderHint" /> did not specify a valid destination column name.</description></item>
+          <item><description>Returned in the task object, the reader threw an <see cref="T:System.OperationCanceledException" /> that did not come from canceling this operation. It is the <see cref="P:System.Exception.InnerException" />, and the rows of the current batch are not committed.</description></item>
         </list>
       </exception>
       <exception cref="T:Microsoft.Data.SqlClient.SqlException">
