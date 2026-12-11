@@ -364,7 +364,6 @@ namespace Microsoft.Data.SqlClient.ManagedSni
                         $"DIAGNOSTIC send started local={client.Client.LocalEndPoint} " +
                         $"remote={endPoint} status={sendTask.Status} ms={diagnosticClock.ElapsedMilliseconds}");
 
-                    SqlClientEventSource.Log.TrySNITraceEvent(nameof(SsrpClient), EventType.INFO, "Waiting for UDP Client to fetch Port info.");
                     bool sent = sendTask.Wait(sendTimeOutMs);
                     SqlClientEventSource.Log.TrySNITraceEvent(nameof(SsrpClient), EventType.INFO,
                         $"DIAGNOSTIC send waited local={client.Client.LocalEndPoint} " +
@@ -372,6 +371,7 @@ namespace Microsoft.Data.SqlClient.ManagedSni
                     if (sent)
                     {
                         receiveTask = client.ReceiveAsync();
+                        SqlClientEventSource.Log.TrySNITraceEvent(nameof(SsrpClient), EventType.INFO, "Waiting for UDP Client to fetch Port info.");
                         SqlClientEventSource.Log.TrySNITraceEvent(nameof(SsrpClient), EventType.INFO,
                             $"DIAGNOSTIC receive started local={client.Client.LocalEndPoint} " +
                             $"status={receiveTask.Status} ms={diagnosticClock.ElapsedMilliseconds}");

@@ -1,0 +1,175 @@
+// Licensed to the .NET Foundation under one or more agreements.
+// The .NET Foundation licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for more information.
+
+using System;
+using System.Diagnostics.Tracing;
+using System.Net;
+using System.Net.Sockets;
+using System.Reflection;
+using System.Threading;
+
+namespace Microsoft.Data.SqlClient.UnitTests.Utilities
+{
+    /// <summary>
+    /// Exercises SSRP with its completion worker occupied in a disposable process.
+    /// </summary>
+    internal static class Program
+    {
+        private static int Main(string[] args)
+        {
+            try
+            {
+                VerifyResponse(args[0]);
+                return 0;
+            }
+            catch (Exception error)
+            {
+                Console.Error.WriteLine(error);
+                return 1;
+            }
+        }
+
+        private static void VerifyResponse(string driverPath)
+        {
+            // Arrange
+            using ManualResetEventSlim workerStarted = new();
+            using ManualResetEventSlim releaseWorker = new();
+            using ManualResetEventSlim receiveStarted = new();
+            using ReceiveListener listener = new(receiveStarted);
+            Assembly driver = Assembly.LoadFrom(driverPath);
+            Type type = driver.GetType("Microsoft.Data.SqlClient.ManagedSni.SsrpClient", true)!;
+            MethodInfo method = type.GetMethod("SendUDPRequest",
+                BindingFlags.Static | BindingFlags.NonPublic, null,
+                [typeof(IPEndPoint), typeof(byte[])], null)
+                ?? throw new MissingMethodException(type.FullName, "SendUDPRequest");
+
+            // Restrict only this child process, never the test runner's shared pool.
+            ThreadPool.GetMinThreads(out _, out int minIo);
+            ThreadPool.GetMaxThreads(out _, out int maxIo);
+            if (!ThreadPool.SetMinThreads(1, minIo) || !ThreadPool.SetMaxThreads(1, maxIo))
+            {
+                throw new InvalidOperationException("Could not constrain the child ThreadPool.");
+            }
+
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                workerStarted.Set();
+                releaseWorker.Wait();
+            });
+            if (!workerStarted.Wait(TimeSpan.FromSeconds(10)))
+            {
+                throw new TimeoutException("The child ThreadPool worker did not start.");
+            }
+
+            using UdpClient server = new(new IPEndPoint(IPAddress.Loopback, 0));
+            server.Client.ReceiveTimeout = 10000;
+            IPEndPoint endPoint = (IPEndPoint)server.Client.LocalEndPoint!;
+            byte[] expected = [5, 1, 0, 66];
+            Exception? responderError = null;
+            Thread responder = new(() =>
+            {
+                try
+                {
+                    IPEndPoint peer = new(IPAddress.Any, 0);
+                    server.Receive(ref peer);
+                    if (!receiveStarted.Wait(TimeSpan.FromSeconds(10)))
+                    {
+                        throw new TimeoutException("The transport did not enter its receive phase.");
+                    }
+
+                    // Send only after receive starts, not into a pre-filled client buffer.
+                    server.Send(expected, expected.Length, peer);
+                    Console.WriteLine("Peer sent four bytes with the completion worker occupied.");
+                }
+                catch (Exception error)
+                {
+                    responderError = error;
+                }
+            });
+            responder.Start();
+
+            object result;
+            try
+            {
+                // Act
+                // The caller and peer have dedicated threads; only I/O completion needs the pool.
+                result = method.Invoke(null, [endPoint, new byte[] { 4, 0 }])
+                    ?? throw new InvalidOperationException("SSRP returned no result.");
+            }
+            finally
+            {
+                // Cleanup
+                releaseWorker.Set();
+                if (!responder.Join(TimeSpan.FromSeconds(15)))
+                {
+                    throw new TimeoutException("The loopback peer did not finish.");
+                }
+            }
+
+            // Assert
+            if (responderError is not null)
+            {
+                throw new InvalidOperationException("The loopback peer failed.", responderError);
+            }
+
+            FieldInfo responseField = result.GetType().GetField("ResponsePacket")
+                ?? throw new MissingFieldException(result.GetType().FullName, "ResponsePacket");
+            FieldInfo errorField = result.GetType().GetField("Error")
+                ?? throw new MissingFieldException(result.GetType().FullName, "Error");
+            byte[]? response = (byte[]?)responseField.GetValue(result);
+            if (errorField.GetValue(result) is Exception transportError)
+            {
+                throw new InvalidOperationException("The SSRP transport failed.", transportError);
+            }
+
+            if (response is null || !response.AsSpan().SequenceEqual(expected))
+            {
+                throw new InvalidOperationException(
+                    "SSRP missed the response while its completion worker was occupied.");
+            }
+        }
+
+        private sealed class ReceiveListener : EventListener
+        {
+            private readonly ManualResetEventSlim? _receiveStarted;
+
+            internal ReceiveListener(ManualResetEventSlim receiveStarted)
+            {
+                _receiveStarted = receiveStarted;
+                foreach (EventSource source in EventSource.GetSources())
+                {
+                    EnableSsrp(source);
+                }
+            }
+
+            protected override void OnEventSourceCreated(EventSource eventSource)
+            {
+                if (_receiveStarted is not null)
+                {
+                    EnableSsrp(eventSource);
+                }
+            }
+
+            protected override void OnEventWritten(EventWrittenEventArgs eventData)
+            {
+                if (eventData.EventId == 19 && eventData.Payload is { Count: > 0 } payload &&
+                    payload[0] is string message &&
+                    message.Contains("SsrpClient.SendUDPRequest") &&
+                    message.EndsWith("Waiting for UDP Client to fetch Port info.",
+                        StringComparison.Ordinal))
+                {
+                    _receiveStarted?.Set();
+                }
+            }
+
+            private void EnableSsrp(EventSource source)
+            {
+                if (source.Name == "Microsoft.Data.SqlClient.EventSource")
+                {
+                    EnableEvents(source, EventLevel.Informational, (EventKeywords)2048);
+                }
+            }
+        }
+    }
+}

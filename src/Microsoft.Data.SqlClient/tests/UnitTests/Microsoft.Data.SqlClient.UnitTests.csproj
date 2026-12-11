@@ -14,6 +14,7 @@
 
   <!-- Embedded resources and content files  =========================== -->
   <ItemGroup>
+    <Compile Remove="Utilities/SsrpThreadPoolProbe/**/*.cs" />
     <EmbeddedResource Update="Resources.resx">
       <LogicalName>Microsoft.Data.SqlClient.UnitTests.Resources.resources</LogicalName>
       <Generator>ResXFileCodeGenerator</Generator>
@@ -120,6 +121,8 @@
 
   <!-- References for netcore -->
   <ItemGroup Condition="'$(TargetFramework)' != 'net462'">
+    <ProjectReference Include="Utilities/SsrpThreadPoolProbe/SsrpThreadPoolProbe.csproj"
+                      ReferenceOutputAssembly="false" />
     <PackageReference Include="Microsoft.DotNet.XUnitExtensions" />
     <!-- See the net462 group above for why this reference is declared explicitly. -->
     <PackageReference Include="Microsoft.Extensions.Caching.Memory" />
@@ -137,4 +140,15 @@
     <ProjectReference Include="$(RepoRoot)src\Microsoft.Data.SqlClient\tests\tools\TDS\TDS.EndPoint\TDS.EndPoint.csproj" />
     <ProjectReference Include="$(RepoRoot)src\Microsoft.Data.SqlClient\tests\tools\TDS\TDS.Servers\TDS.Servers.csproj" />
   </ItemGroup>
+
+  <Target Name="CopySsrpThreadPoolProbe" AfterTargets="Build"
+          Condition="'$(TargetFramework)' == 'net10.0'">
+    <MSBuild Projects="Utilities/SsrpThreadPoolProbe/SsrpThreadPoolProbe.csproj"
+             Targets="GetTargetPath"
+             Properties="Configuration=$(Configuration);TargetFramework=net10.0">
+      <Output TaskParameter="TargetOutputs" ItemName="_SsrpThreadPoolProbe" />
+    </MSBuild>
+    <Copy SourceFiles="@(_SsrpThreadPoolProbe)" DestinationFolder="$(OutDir)"
+          SkipUnchangedFiles="true" />
+  </Target>
 </Project>

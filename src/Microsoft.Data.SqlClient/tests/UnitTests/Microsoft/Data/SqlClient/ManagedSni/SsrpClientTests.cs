@@ -9,9 +9,11 @@
 using System;
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.IO;
 using System.Net;
 using System.Net.Sockets;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Data.SqlClient.ManagedSni;
@@ -33,6 +35,56 @@ namespace Microsoft.Data.SqlClient.UnitTests.ManagedSni
         public SsrpClientTests(ITestOutputHelper output)
         {
             _output = output;
+        }
+
+        /// <summary>
+        /// Receives a peer's response without needing another ThreadPool completion worker.
+        /// </summary>
+        [Fact]
+        public async Task SendUDPRequest_CompletionWorkerUnavailable_ReturnsResponse()
+        {
+            // Arrange
+            string directory = AppContext.BaseDirectory;
+            string host = Path.Combine(Path.GetFullPath(Path.Combine(
+                RuntimeEnvironment.GetRuntimeDirectory(), "..", "..", "..")),
+                OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet");
+            ProcessStartInfo start = new(host)
+            {
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false
+            };
+            foreach (string argument in new[]
+            {
+                "exec", "--runtimeconfig", Path.Combine(directory, "UnitTests.runtimeconfig.json"),
+                "--depsfile", Path.Combine(directory, "UnitTests.deps.json"),
+                Path.Combine(directory, "SsrpThreadPoolProbe.dll"),
+                typeof(SqlConnection).Assembly.Location
+            })
+            {
+                start.ArgumentList.Add(argument);
+            }
+
+            // Act
+            using Process child = Process.Start(start)
+                ?? throw new InvalidOperationException("The SSRP probe did not start.");
+            Task<string> output = child.StandardOutput.ReadToEndAsync();
+            Task<string> error = child.StandardError.ReadToEndAsync();
+            try
+            {
+                await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(30));
+
+                // Assert
+                Assert.True(child.ExitCode == 0, await output + Environment.NewLine + await error);
+            }
+            finally
+            {
+                // Cleanup
+                if (!child.HasExited)
+                {
+                    child.Kill(entireProcessTree: true);
+                }
+            }
         }
 
         /// <summary>
