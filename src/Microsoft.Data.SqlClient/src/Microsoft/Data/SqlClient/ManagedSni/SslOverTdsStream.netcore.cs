@@ -393,7 +393,7 @@ namespace Microsoft.Data.SqlClient.ManagedSni
                             }
                         }
 
-                        await _stream.FlushAsync().ConfigureAwait(false);
+                        await _stream.FlushAsync(cancellationToken).ConfigureAwait(false);
 
                         remaining = remaining.Slice(dataLength);
                     }
