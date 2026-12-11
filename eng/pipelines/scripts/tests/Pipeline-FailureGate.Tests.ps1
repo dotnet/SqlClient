@@ -123,7 +123,7 @@ Describe 'PR quarantine in <RelativePath>' -ForEach @(
         ))
     }
 
-    It 'preserves regular TRX output and publishes quarantine output recursively' {
+    It 'preserves separate regular and quarantine TRX output' {
         # Arrange
         $publish = Get-Content (
             Join-Path $pipelineRoot 'pr\steps\publish-test-results-step.yml'
@@ -137,10 +137,48 @@ Describe 'PR quarantine in <RelativePath>' -ForEach @(
             '-p:TestResultsFolderPath="${{ variables.testResultsPath }}/flaky"'
         ))
         $publish | Should -Match ([regex]::Escape(
-            'testResultsFiles: ${{ parameters.testResultsPath }}/**/*.trx'
+            'testResultsFiles: ${{ parameters.testResultsPath }}/*.trx'
         ))
     }
 
+}
+
+Describe 'PR test result completeness' {
+    BeforeAll {
+        $publish = Get-Content (
+            Join-Path $pipelineRoot 'pr\steps\publish-test-results-step.yml'
+        ) -Raw
+        $publishers = @([regex]::Matches(
+            $publish, '(?ms)^  - task: PublishTestResults@2\r?\n.*?(?=^  - |\z)'
+        ) | ForEach-Object { $_.Value })
+    }
+
+    It 'cannot satisfy missing quarantine output with regular results' {
+        # Act / Assert
+        $publishers.Count | Should -Be 2
+        $publishers[0] | Should -Match ([regex]::Escape(
+            'testResultsFiles: ${{ parameters.testResultsPath }}/*.trx'
+        ))
+        $publishers[1] | Should -Match ([regex]::Escape(
+            'testResultsFiles: ${{ parameters.testResultsPath }}/flaky/*.trx'
+        ))
+        foreach ($publisher in $publishers) {
+            $publisher | Should -Match 'failTaskOnMissingResultsFile: true'
+            $publisher | Should -Not -Match 'continueOnError: true'
+        }
+    }
+
+    It 'requires quarantine results after an attempted run but not failed prerequisite setup' {
+        # Act / Assert
+        $publishers.Count | Should -Be 2
+        $publishers[1] | Should -Match ([regex]::Escape(
+            "condition: and(succeededOrFailed(), eq(variables['testSetupSucceeded'], 'true'))"
+        ))
+        $publishers[1] | Should -Match (
+            'testRunTitle: "\$\{\{ parameters.platformDisplayName \}\}_' +
+            '\$\{\{ parameters.testDisplayName \}\}_flaky"'
+        )
+    }
 }
 
 Describe 'PR manual quarantine configuration' {
