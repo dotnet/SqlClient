@@ -10,6 +10,7 @@ using System.Linq;
 using System.Net;
 using System.Net.Sockets;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Threading;
 
 namespace Microsoft.Data.SqlClient.UnitTests.Utilities
@@ -39,6 +40,7 @@ namespace Microsoft.Data.SqlClient.UnitTests.Utilities
             using ManualResetEventSlim workerStarted = new();
             using ManualResetEventSlim releaseWorker = new();
             using ReceiveListener listener = new();
+            int workerFinished = 0;
             Assembly driver = Assembly.LoadFrom(driverPath);
             Console.WriteLine("Driver under test: " + driver.Location);
             if (!string.Equals(driver.Location, Path.GetFullPath(driverPath),
@@ -65,6 +67,7 @@ namespace Microsoft.Data.SqlClient.UnitTests.Utilities
             {
                 workerStarted.Set();
                 releaseWorker.Wait();
+                Volatile.Write(ref workerFinished, 1);
             });
             if (!workerStarted.Wait(TimeSpan.FromSeconds(10)))
             {
@@ -117,6 +120,12 @@ namespace Microsoft.Data.SqlClient.UnitTests.Utilities
                 // Cleanup
                 Volatile.Write(ref transportFinished, 1);
                 releaseWorker.Set();
+                if (!SpinWait.SpinUntil(() => Volatile.Read(ref workerFinished) != 0,
+                    TimeSpan.FromSeconds(10)))
+                {
+                    throw new TimeoutException("The child ThreadPool worker did not finish.");
+                }
+
                 if (!responder.Join(TimeSpan.FromSeconds(15)))
                 {
                     throw new TimeoutException("The loopback peer did not finish.");
@@ -158,7 +167,10 @@ namespace Microsoft.Data.SqlClient.UnitTests.Utilities
             {
                 if (thread.Id == threadId)
                 {
-                    return thread.ThreadState == System.Diagnostics.ThreadState.Wait;
+                    // .NET maps Darwin's TH_STATE_WAITING to Standby, not Wait.
+                    return thread.ThreadState == (RuntimeInformation.IsOSPlatform(OSPlatform.OSX)
+                        ? System.Diagnostics.ThreadState.Standby
+                        : System.Diagnostics.ThreadState.Wait);
                 }
             }
 

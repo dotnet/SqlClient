@@ -80,7 +80,7 @@ Its peer identifies the caller from the SNI receive-phase trace, then waits for 
 block before replying. The trace alone precedes the receive call and cannot prevent an early reply.
 The transport must still be active when the blocked caller is observed. The synchronous SSRP
 transport keeps the one-second socket deadlines without depending on another completion worker.
-The child releases its worker during cleanup; the test runner's ThreadPool settings are never
+The child releases and drains its worker during cleanup; the runner's ThreadPool settings are never
 changed.
 Transport initialization and socket closure share a lock so shutdown cannot invalidate a
 `TcpClient` while its worker acquires the stream or initializes the parser. The worker-drain
