@@ -289,6 +289,9 @@ namespace Microsoft.Data.SqlClient.UnitTests.SimulatedServerTests
         /// <summary>
         /// Selects the explicit partner after a primary transport failure without outer connect retry.
         /// </summary>
+        // Reported failure: Assert.Equal() Failure: Values differ
+        // Expected: 1
+        // Actual:   2
         [Trait("category", "flaky")]
         [Theory]
         [InlineData(false)]
@@ -343,6 +346,13 @@ namespace Microsoft.Data.SqlClient.UnitTests.SimulatedServerTests
         /// <summary>
         /// Selects the explicit partner after a primary transport failure with connect retry enabled.
         /// </summary>
+        // Reported failure: Microsoft.Data.SqlClient.SqlException: Connection Timeout Expired.
+        // The timeout period elapsed while attempting to consume the pre-login handshake
+        // acknowledgement. This could be because the pre-login handshake failed or the server
+        // was unable to respond back in time. This failure occurred while attempting to connect
+        // to the Failover server. The duration spent while attempting to connect to this server
+        // was - [Pre-Login] initialization=4; handshake=2996;
+        // Inner exception: System.ComponentModel.Win32Exception: The wait operation timed out.
         [Trait("category", "flaky")]
         [Theory]
         [InlineData(false)]
@@ -611,6 +621,10 @@ namespace Microsoft.Data.SqlClient.UnitTests.SimulatedServerTests
             Assert.Fail();
         }
 
+        // Reported failure: Assert.Equal() Failure: Values differ
+        // Expected: 1
+        // Actual:   2
+        [Trait("category", "flaky")]
         [Fact]
         public void TransientFault_IgnoreServerProvidedFailoverPartner_ShouldConnectToUserProvidedPartner()
         {
