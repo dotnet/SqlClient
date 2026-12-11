@@ -610,6 +610,80 @@ namespace Microsoft.Data.SqlClient.UnitTests.ConnectionPool
             Assert.False(state.HasError);
         }
 
+        [Fact]
+        public void ExitCallback_StaleTimerAfterNewEnter_DoesNotClearNewerErrorOrDisposeNewTimer()
+        {
+            var tp = new CapturingTimeProvider();
+            using var state = new BlockingPeriodErrorState(ownerPoolId: 1, timeProvider: tp);
+
+            state.Enter(new InvalidOperationException("first"));
+            CapturingTimer timer1 = tp.Timers[0];
+
+            state.Enter(new InvalidOperationException("second"));
+            CapturingTimer timer2 = tp.Timers[1];
+            Assert.True(timer1.Disposed);
+            Assert.False(timer2.Disposed);
+
+            // Simulate timer1's already-dispatched ThreadPool callback acquiring _lock after Enter("second").
+            timer1.InvokeCallback();
+
+            Assert.True(state.HasError);
+            Assert.False(timer2.Disposed);
+            var ex = Assert.Throws<InvalidOperationException>(() => state.ThrowIfActive());
+            Assert.Equal("second", ex.Message);
+        }
+
+        [Fact]
+        public void Enter_AfterDispose_DoesNotArmTimerOrSetError()
+        {
+            var tp = new CapturingTimeProvider();
+            var state = new BlockingPeriodErrorState(ownerPoolId: 1, timeProvider: tp);
+            state.Dispose();
+
+            state.Enter(new InvalidOperationException("late-failure"));
+
+            Assert.False(state.HasError);
+            Assert.Empty(tp.Timers);
+        }
+
+        private sealed class CapturingTimeProvider : TimeProvider
+        {
+            public System.Collections.Generic.List<CapturingTimer> Timers { get; } = new();
+
+            public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+            {
+                var timer = new CapturingTimer(callback, state);
+                Timers.Add(timer);
+                return timer;
+            }
+        }
+
+        private sealed class CapturingTimer : ITimer
+        {
+            private readonly TimerCallback _callback;
+            private readonly object? _state;
+
+            public CapturingTimer(TimerCallback callback, object? state)
+            {
+                _callback = callback;
+                _state = state;
+            }
+
+            public bool Disposed { get; private set; }
+
+            public void InvokeCallback() => _callback(_state);
+
+            public bool Change(TimeSpan dueTime, TimeSpan period) => !Disposed;
+
+            public void Dispose() => Disposed = true;
+
+            public System.Threading.Tasks.ValueTask DisposeAsync()
+            {
+                Disposed = true;
+                return default;
+            }
+        }
+
         #endregion
     }
 
