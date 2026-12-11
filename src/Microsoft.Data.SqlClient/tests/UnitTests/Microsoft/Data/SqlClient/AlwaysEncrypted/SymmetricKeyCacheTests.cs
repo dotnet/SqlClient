@@ -1,0 +1,206 @@
+// Licensed to the .NET Foundation under one or more agreements.
+// The .NET Foundation licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for more information.
+
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.Data.SqlClient.AlwaysEncrypted;
+using Moq;
+using Xunit;
+
+namespace Microsoft.Data.SqlClient.UnitTests.AlwaysEncrypted
+{
+    /// <summary>
+    /// Serializes tests that change the process-wide CEK cache TTL and trusted key paths.
+    /// </summary>
+    [CollectionDefinition(Name, DisableParallelization = true)]
+    public sealed class SymmetricKeyCacheTestCollection
+    {
+        public const string Name = "SymmetricKeyCacheTests";
+    }
+
+    /// <summary>
+    /// Verifies that cached CEKs do not bypass the current master key path trust policy.
+    /// </summary>
+    [Collection(SymmetricKeyCacheTestCollection.Name)]
+    public sealed class SymmetricKeyCacheTests : IDisposable
+    {
+        private const string ProviderName = "TEST_CACHE_PROVIDER";
+        private const string KeyPath = "test-key-path";
+        private static readonly TimeSpan s_waitTimeout = TimeSpan.FromSeconds(30);
+
+        private readonly SymmetricKeyCache _cache = SymmetricKeyCache.Instance;
+        private readonly Mock<SqlColumnEncryptionKeyStoreProvider> _provider = new();
+        private readonly SqlConnection _connection;
+        private readonly TimeSpan _originalTtl = SqlConnection.ColumnEncryptionKeyCacheTtl;
+
+        /// <summary>
+        /// Uses a unique server to isolate cached entries and policies without global provider registration.
+        /// </summary>
+        public SymmetricKeyCacheTests()
+        {
+            _connection = new SqlConnection($"Data Source=cek-cache-test-{Guid.NewGuid():N};Column Encryption Setting=Enabled");
+            _provider.Setup(provider => provider.DecryptColumnEncryptionKey(
+                KeyPath, "RSA_OAEP", It.IsAny<byte[]>())).Returns(new byte[32]);
+            _connection.RegisterColumnEncryptionKeyStoreProvidersOnConnection(
+                new Dictionary<string, SqlColumnEncryptionKeyStoreProvider>
+                {
+                    [ProviderName] = _provider.Object
+                });
+            SqlConnection.ColumnEncryptionKeyCacheTtl = TimeSpan.FromHours(2);
+            SqlConnection.ColumnEncryptionTrustedMasterKeyPaths[_connection.DataSource] = new[] { KeyPath };
+        }
+
+        /// <summary>Trust policies that reject a previously authorized master key path.</summary>
+        public static TheoryData<IList<string>?> RejectingTrustPolicies => new()
+        {
+            null,
+            Array.Empty<string>(),
+            new[] { "other-key-path" }
+        };
+
+        /// <summary>
+        /// A cache hit must validate the supplied path, not just match the encrypted key and provider.
+        /// </summary>
+        [Fact]
+        public void GetKey_CachedKeyWithUntrustedPath_ThrowsArgumentException()
+        {
+            // Arrange
+            SqlEncryptionKeyInfo keyInfo = NewKeyInfo();
+            SymmetricKey cachedKey = _cache.GetKey(keyInfo, _connection, command: null);
+            SqlEncryptionKeyInfo untrustedKeyInfo = NewKeyInfo();
+            untrustedKeyInfo.encryptedKey = keyInfo.encryptedKey;
+            untrustedKeyInfo.keyPath = "untrusted-key-path";
+
+            // Act
+            Action lookup = () => _cache.GetKey(untrustedKeyInfo, _connection, command: null);
+
+            // Assert
+            ArgumentException exception = Assert.Throws<ArgumentException>(lookup);
+            Assert.Contains("not a trusted key path", exception.Message);
+            Assert.Same(cachedKey, _cache.GetKey(keyInfo, _connection, command: null));
+            _provider.Verify(provider => provider.DecryptColumnEncryptionKey(
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<byte[]>()), Times.Once);
+        }
+
+        /// <summary>
+        /// A cached key loses authorization when its path is removed from the server's trust policy.
+        /// </summary>
+        /// <param name="trustedPaths">Replacement policy that no longer authorizes the cached key.</param>
+        [Theory]
+        [MemberData(nameof(RejectingTrustPolicies))]
+        public void GetKey_CachedKeyWithRevokedTrust_ThrowsArgumentException(IList<string>? trustedPaths)
+        {
+            // Arrange
+            SqlEncryptionKeyInfo keyInfo = NewKeyInfo();
+            _cache.GetKey(keyInfo, _connection, command: null);
+            SqlConnection.ColumnEncryptionTrustedMasterKeyPaths[_connection.DataSource] = trustedPaths;
+
+            // Act
+            Action lookup = () => _cache.GetKey(keyInfo, _connection, command: null);
+
+            // Assert
+            ArgumentException exception = Assert.Throws<ArgumentException>(lookup);
+            Assert.Contains("not a trusted key path", exception.Message);
+            _provider.Verify(provider => provider.DecryptColumnEncryptionKey(
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<byte[]>()), Times.Once);
+        }
+
+        /// <summary>
+        /// A caller blocked on the global cache semaphore must recheck trust before using a newly cached key.
+        /// </summary>
+        [Fact]
+        public async Task GetKey_TrustRevokedWhileWaiting_ThrowsArgumentException()
+        {
+            // Arrange
+            SqlEncryptionKeyInfo keyInfo = NewKeyInfo();
+            using ManualResetEventSlim providerEntered = new();
+            using ManualResetEventSlim releaseProvider = new();
+            _provider.Setup(provider => provider.DecryptColumnEncryptionKey(
+                KeyPath, "RSA_OAEP", keyInfo.encryptedKey)).Returns(() =>
+                {
+                    providerEntered.Set();
+                    if (!releaseProvider.Wait(s_waitTimeout))
+                    {
+                        throw new TimeoutException("The test did not release the key provider.");
+                    }
+                    return new byte[32];
+                });
+
+            Exception? waiterException = null;
+            Thread waiter = new(() =>
+                waiterException = Record.Exception(() => _cache.GetKey(keyInfo, _connection, command: null)))
+            {
+                IsBackground = true
+            };
+            Task<SymmetricKey> owner = Task.Factory.StartNew(
+                () => _cache.GetKey(keyInfo, _connection, command: null),
+                CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+            bool waiterStarted = false;
+            try
+            {
+                Assert.True(providerEntered.Wait(s_waitTimeout), "The owner did not enter the key provider.");
+                waiter.Start();
+                waiterStarted = true;
+                // The provider holds the semaphore; the waiter has no other blocking work before GetKey returns.
+                Assert.True(SpinWait.SpinUntil(
+                    () => (waiter.ThreadState & ThreadState.WaitSleepJoin) != 0, s_waitTimeout),
+                    "The second lookup did not block on the cache semaphore.");
+
+                // Act
+                SqlConnection.ColumnEncryptionTrustedMasterKeyPaths[_connection.DataSource] = Array.Empty<string>();
+                releaseProvider.Set();
+                SymmetricKey cachedKey = await owner;
+                Assert.True(waiter.Join(s_waitTimeout), "The waiting lookup did not complete.");
+
+                // Assert
+                ArgumentException exception = Assert.IsType<ArgumentException>(waiterException);
+                Assert.Contains("not a trusted key path", exception.Message);
+                _provider.Verify(provider => provider.DecryptColumnEncryptionKey(
+                    It.IsAny<string>(), It.IsAny<string>(), It.IsAny<byte[]>()), Times.Once);
+
+                // Restoring trust must reuse the owner's cached key, without another decryption.
+                SqlConnection.ColumnEncryptionTrustedMasterKeyPaths[_connection.DataSource] = new[] { KeyPath };
+                Assert.Same(cachedKey, _cache.GetKey(keyInfo, _connection, command: null));
+                _provider.Verify(provider => provider.DecryptColumnEncryptionKey(
+                    It.IsAny<string>(), It.IsAny<string>(), It.IsAny<byte[]>()), Times.Once);
+            }
+            finally
+            {
+                // Cleanup
+                releaseProvider.Set();
+                try
+                {
+                    await owner;
+                }
+                finally
+                {
+                    if (waiterStarted)
+                    {
+                        Assert.True(waiter.Join(s_waitTimeout), "The waiting lookup did not stop during cleanup.");
+                    }
+                }
+            }
+        }
+
+        /// <summary>Creates unique encrypted key material to avoid singleton cache collisions.</summary>
+        /// <returns>Key metadata using the connection's test provider and trusted master key path.</returns>
+        private static SqlEncryptionKeyInfo NewKeyInfo() => new()
+        {
+            encryptedKey = Guid.NewGuid().ToByteArray(),
+            keyPath = KeyPath,
+            keyStoreName = ProviderName,
+            algorithmName = "RSA_OAEP"
+        };
+
+        /// <summary>Restores process-wide settings after each test, including failed assertions.</summary>
+        public void Dispose()
+        {
+            SqlConnection.ColumnEncryptionTrustedMasterKeyPaths.Remove(_connection.DataSource);
+            SqlConnection.ColumnEncryptionKeyCacheTtl = _originalTtl;
+            _connection.Dispose();
+        }
+    }
+}

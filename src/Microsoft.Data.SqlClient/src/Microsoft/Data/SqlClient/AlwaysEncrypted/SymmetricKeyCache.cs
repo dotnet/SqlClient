@@ -35,6 +35,8 @@ namespace Microsoft.Data.SqlClient.AlwaysEncrypted
         public SymmetricKey GetKey(SqlEncryptionKeyInfo keyInfo, SqlConnection connection, SqlCommand? command)
         {
             string serverName = connection.DataSource;
+            SqlSecurityUtility.ThrowIfKeyPathIsNotTrustedForServer(serverName, keyInfo.keyPath);
+
             Debug.Assert(serverName is not null, @"serverName should not be null.");
             int capacity = serverName!.Length + SqlSecurityUtility.GetBase64LengthFromByteLength(keyInfo.encryptedKey.Length) + keyInfo.keyStoreName.Length + 2 /* separators */;
             StringBuilder cacheLookupKeyBuilder = new(serverName, capacity);
@@ -59,6 +61,9 @@ namespace Microsoft.Data.SqlClient.AlwaysEncrypted
 
                 try
                 {
+                    // Trust may have changed while this caller waited for the key load gate.
+                    SqlSecurityUtility.ThrowIfKeyPathIsNotTrustedForServer(serverName, keyInfo.keyPath);
+
                     // Perform a second check to see if the key was added to the cache while waiting for the lock, to avoid redundant work.
                     if (!_cache.TryGetValue(cacheLookupKey, out encryptionKey)
                         || encryptionKey is null)
