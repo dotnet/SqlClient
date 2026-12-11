@@ -92,6 +92,11 @@ stages:
         - name: saPassword
           value: $[stageDependencies.secrets_stage.secrets_job.outputs['SaPassword.Value']]
 
+        # Colima forwards SQL Server on IPv4; localhost can resolve to ::1 first in proxy tests.
+        - ${{ if and(eq(config.value.operatingSystem, 'Mac'), eq(config.value.configSqlFor, 'local')) }}:
+          - name: SQLTarget
+            value: 127.0.0.1
+
       jobs:
       - ${{ each targetFramework in config.value.TargetFrameworks }}:
         - ${{ each platform in config.value.buildPlatforms }}:

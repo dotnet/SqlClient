@@ -90,6 +90,8 @@ Tests are divided into sets for parallelization:
 - `TestSet=3` — Third partition
 - `TestSet=AE` — Always Encrypted tests
 
+Local macOS test stages override `SQLTarget` to `127.0.0.1` because Colima forwards the SQL Server port on IPv4; proxy tests must not select IPv6 localhost (`::1`).
+
 ### Test Filters
 Tests use category-based filtering. The default filter excludes both `failing` and `flaky` tests:
 ```

@@ -135,3 +135,15 @@ Describe 'PowerShell module restore orchestration' {
         $manifest.modules.PSObject.Properties.Name | Should -Not -Contain 'OpenSSL'
     }
 }
+
+Describe 'Local macOS SQL Server configuration' {
+    It 'overrides the shared SQL target only for local macOS test stages' {
+        $template = Get-Content (Join-Path $repoRoot `
+            'eng/pipelines/common/templates/stages/ci-run-tests-stage.yml') -Raw
+        $template | Should -Match (
+            '(?m)^        - \$\{\{ if and\(eq\(config.value.operatingSystem, ''Mac''\), ' +
+            'eq\(config.value.configSqlFor, ''local''\)\) \}\}:\r?\n' +
+            '          - name: SQLTarget\r?\n' +
+            '            value: 127\.0\.0\.1\r?$')
+    }
+}
