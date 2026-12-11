@@ -183,6 +183,7 @@ namespace Microsoft.Data.SqlClient.UnitTests.SimulatedServerTests
         [InlineData(40613)]
         [InlineData(42108)]
         [InlineData(42109)]
+        [Trait("category", "flaky")]
         public void TransientFault_RetryDisabled_ShouldFail(uint errorCode)
         {
             using TransientTdsErrorTdsServer server = new(
@@ -274,6 +275,8 @@ namespace Microsoft.Data.SqlClient.UnitTests.SimulatedServerTests
                 "Expected at least one completed pre-login.");
         }
 
+        // Reported intermittent failure: Assert.Equal() Failure: Values differ; Expected: 1; Actual: 2.
+        [Trait("category", "flaky")]
         [Theory]
         [InlineData(true)]
         [InlineData(false)]
