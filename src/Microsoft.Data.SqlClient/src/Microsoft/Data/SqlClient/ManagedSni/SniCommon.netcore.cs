@@ -201,11 +201,11 @@ namespace Microsoft.Data.SqlClient.ManagedSni
                     policyErrors.HasFlag(SslPolicyErrors.RemoteCertificateChainErrors))
                 {
                     validationErrors |= SqlServerCertificateValidationErrors.ChainError;
-                    SqlClientEventSource.Log.TrySNITraceEvent(nameof(SniCommon), EventType.ERR, "Connection Id {0}, targetServerName {0}, SslPolicyError {1}, SSL Policy certificate chain has errors.", args0: connectionId, args1: targetServerName, args2: policyErrors);
+                    SqlClientEventSource.Log.TrySNITraceEvent(nameof(SniCommon), EventType.ERR, "Connection Id {0}, targetServerName {1}, SslPolicyError {2}, SSL Policy certificate chain has errors.", args0: connectionId, args1: targetServerName, args2: policyErrors);
 
                     // get the chain status from the certificate
                     X509Certificate2 cert2 = serverCert as X509Certificate2;
-                    X509Chain rebuiltChain = new();
+                    using X509Chain rebuiltChain = new();
                     rebuiltChain.ChainPolicy.RevocationMode = X509RevocationMode.Offline;
                     StringBuilder chainStatusInformation = new();
                     bool chainIsValid = rebuiltChain.Build(cert2);
