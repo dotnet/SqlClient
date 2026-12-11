@@ -29,6 +29,7 @@ Add `-Output Detailed` to see per-test results.
 
 | File | Covers |
 | ---- | ------ |
+| `Quarantine-Filters.Tests.ps1` | Legacy Windows/Unix quarantine runners retain platform exclusions. |
 | `Build-Orchestration.Tests.ps1` | Explicit root/standalone PowerShell restore, release pipeline wiring, dynamic credential-provider parameter discovery, and Windows/Linux Kerberos configuration. |
 | `Install-DockerCli.macos.Tests.ps1` | `Install-DockerCli.macos.ps1` — Homebrew bottle selection for the macOS docker CLI. |
 
