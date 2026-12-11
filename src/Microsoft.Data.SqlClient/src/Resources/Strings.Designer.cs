@@ -1807,15 +1807,6 @@ namespace System {
         }
         
         /// <summary>
-        ///   Looks up a localized string similar to There are no records in the SqlDataRecord enumeration. To send a table-valued parameter with no rows, use a null reference for the value instead..
-        /// </summary>
-        internal static string IEnumerableOfSqlDataRecordHasNoRows {
-            get {
-                return ResourceManager.GetString("IEnumerableOfSqlDataRecordHasNoRows", resourceCulture);
-            }
-        }
-        
-        /// <summary>
         ///   Looks up a localized string similar to The validation of an attestation token failed due to an error while decoding the enclave public key obtained from SQL Server. Contact Customer Support Services..
         /// </summary>
         internal static string InvalidArgumentToBase64UrlDecoder {
