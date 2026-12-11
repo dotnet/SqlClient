@@ -7,6 +7,14 @@
       <remarks>
         Microsoft SQL Server includes a popular command-prompt utility named **bcp** for moving data from one table to another, whether on a single server or between servers. The <see cref="T:Microsoft.Data.SqlClient.SqlBulkCopy" /> class lets you write managed code solutions that provide similar functionality. There are other ways to load data into a SQL Server table (INSERT statements, for example), but <see cref="T:Microsoft.Data.SqlClient.SqlBulkCopy" /> offers a significant performance advantage over them. The <see cref="T:Microsoft.Data.SqlClient.SqlBulkCopy" /> class can be used to write data only to SQL Server tables. However, the data source is not limited to SQL Server; any data source can be used, as long as the data can be loaded to a <see cref="T:System.Data.DataTable" /> instance or read with a <see cref="T:System.Data.IDataReader" /> instance. <see cref="T:Microsoft.Data.SqlClient.SqlBulkCopy" /> will fail when bulk loading a <see cref="T:System.Data.DataTable" /> column of type <see cref="T:System.Data.SqlTypes.SqlDateTime" /> into a SQL Server column whose type is one of the date/time types added in SQL Server 2008.
         <para>
+          Source and destination text columns can use different collations, including when the
+          source is a <see cref="T:Microsoft.Data.SqlClient.SqlDataReader" />. Text is decoded
+          using the source column's encoding and encoded using the destination column's encoding;
+          matching locale IDs are not required. Characters not representable in a destination
+          <c>char</c> or <c>varchar</c> code page can be replaced or mapped to best-fit characters.
+          Use a Unicode destination when exact preservation is required.
+        </para>
+        <para>
           Destination metadata discovery is controlled by the AppContext switch
           <c>Switch.Microsoft.Data.SqlClient.UseBulkCopyCatalogMetadataDiscovery</c>.
           When unset, mappings by destination name use <c>SET FMTONLY ON; SELECT *</c> first
@@ -79,6 +87,10 @@ The following console application demonstrates how to load data using the <xref:
 This code is provided to demonstrate the syntax for using **SqlBulkCopy** only. If the source and destination tables are in the same SQL Server instance, it is easier and faster to use a Transact-SQL `INSERT … SELECT` statement to copy the data.
 
 [!code-csharp[BulkCopy.Single#1](~/../sqlclient/doc/samples/SqlBulkCopy_Single.cs#1)]
+
+The following example copies text between columns with different collations:
+
+[!code-csharp[BulkCopy.CrossCollation](~/../sqlclient/doc/samples/SqlBulkCopy_CrossCollation.cs#CrossCollation)]
 
 ]]></format>
       </example>

@@ -1096,19 +1096,8 @@ EXEC {CatalogName}..{TableCollationsStoredProc} N'{SchemaName}.{TableName}';
                         SqlString collation_name = (SqlString)rowvalue;
                         if (!collation_name.IsNull)
                         {
+                            // Reader text is re-encoded for the destination; source LCIDs need not match.
                             updateBulkCommandText.Append(" COLLATE " + collation_name.Value);
-                            // Compare collations only if the collation value was set on the metadata
-                            if (_sqlDataReaderRowSource != null && metadata.collation != null)
-                            {
-                                // On SqlDataReader we can verify the sourcecolumn collation!
-                                int sourceColumnId = localColumn._internalSourceColumnOrdinal;
-                                int destinationLcid = metadata.collation.LCID;
-                                int sourceLcid = _sqlDataReaderRowSource.GetLocaleId(sourceColumnId);
-                                if (sourceLcid != destinationLcid)
-                                {
-                                    throw SQL.BulkLoadLcidMismatch(sourceLcid, _sqlDataReaderRowSource.GetName(sourceColumnId), destinationLcid, metadata.column);
-                                }
-                            }
                         }
                     }
 
