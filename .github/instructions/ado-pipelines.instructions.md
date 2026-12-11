@@ -113,6 +113,12 @@ Quarantined tests (`[Trait("Category", "flaky")]`) run in **separate pipeline st
 - Code coverage is **not collected** for flaky test runs
 - Results appear in pipeline output for visibility
 
+`[PlatformSpecific]` adds `category=failing` on unsupported platforms rather than
+skipping tests automatically. Quarantine filters must use
+`category=flaky&category!=failing`; selecting `flaky` alone also selects tests
+that have both traits. Explicit `Filter` or `--filter` expressions replace the
+default exclusions rather than extending them.
+
 The quarantine steps are configured in:
 - `eng/pipelines/common/templates/steps/build-and-run-tests-netcore-step.yml`
 - `eng/pipelines/common/templates/steps/build-and-run-tests-netfx-step.yml`

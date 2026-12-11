@@ -34,6 +34,7 @@ Add `-Output Detailed` to see per-test results.
 | `Pipeline-Quarantine.Tests.ps1` | Quarantine filters exclude failing tests, including tests marked both flaky and failing. |
 | `Build-Orchestration.Tests.ps1` | Explicit module restore, tool exit propagation, and release-branch pipeline wiring. |
 | `Install-DockerCli.macos.Tests.ps1` | `Install-DockerCli.macos.ps1` — Homebrew bottle selection for the macOS docker CLI. |
+| `Quarantine-Filters.Tests.ps1` | Quarantine filters retain platform exclusions in every test runner template. |
 
 `tar`, `Invoke-RestMethod` and `Invoke-WebRequest` are mocked, and module restore
 uses a stub `dotnet` command, so the tests never install modules or access the network.
