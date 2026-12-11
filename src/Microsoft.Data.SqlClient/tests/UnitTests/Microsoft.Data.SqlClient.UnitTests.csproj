@@ -142,10 +142,10 @@
   </ItemGroup>
 
   <Target Name="CopySsrpThreadPoolProbe" AfterTargets="Build"
-          Condition="'$(TargetFramework)' == 'net10.0'">
+          Condition="'$(TargetFrameworkIdentifier)' == '.NETCoreApp'">
     <MSBuild Projects="Utilities/SsrpThreadPoolProbe/SsrpThreadPoolProbe.csproj"
              Targets="GetTargetPath"
-             Properties="Configuration=$(Configuration);TargetFramework=net10.0">
+             Properties="Configuration=$(Configuration);TargetFramework=netstandard2.0">
       <Output TaskParameter="TargetOutputs" ItemName="_SsrpThreadPoolProbe" />
     </MSBuild>
     <Copy SourceFiles="@(_SsrpThreadPoolProbe)" DestinationFolder="$(OutDir)"

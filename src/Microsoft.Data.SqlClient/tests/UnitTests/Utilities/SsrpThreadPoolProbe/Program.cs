@@ -4,6 +4,7 @@
 
 using System;
 using System.Diagnostics.Tracing;
+using System.Linq;
 using System.Net;
 using System.Net.Sockets;
 using System.Reflection;
@@ -123,7 +124,7 @@ namespace Microsoft.Data.SqlClient.UnitTests.Utilities
                 throw new InvalidOperationException("The SSRP transport failed.", transportError);
             }
 
-            if (response is null || !response.AsSpan().SequenceEqual(expected))
+            if (response is null || !response.SequenceEqual(expected))
             {
                 throw new InvalidOperationException(
                     "SSRP missed the response while its completion worker was occupied.");
