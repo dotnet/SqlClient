@@ -134,15 +134,7 @@ public class WamBrokerErrorTests
         ActiveDirectoryAuthenticationProvider provider, SqlAuthenticationMethod method, MsalClientException cause)
     {
         string authority = $"https://login.microsoftonline.com/{Guid.NewGuid()}";
-        string redirectUri = RuntimeInformation.IsOSPlatform(OSPlatform.Windows)
-            ? provider.UseWamBroker
-                ? $"ms-appx-web://microsoft.aad.brokerplugin/{provider.ApplicationClientId}"
-#if NETFRAMEWORK
-                : "https://login.microsoftonline.com/common/oauth2/nativeclient"
-#else
-                : "http://localhost"
-#endif
-            : "http://localhost";
+        string redirectUri = provider.GetRedirectUri(method);
 
         var key = new ActiveDirectoryAuthenticationProvider.PublicClientAppKey(
             authority, redirectUri, provider.ApplicationClientId
