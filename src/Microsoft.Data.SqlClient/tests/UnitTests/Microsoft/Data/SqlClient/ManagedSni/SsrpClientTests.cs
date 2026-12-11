@@ -7,6 +7,8 @@
 #nullable enable
 
 using System;
+using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Reflection;
@@ -14,6 +16,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Data.SqlClient.ManagedSni;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace Microsoft.Data.SqlClient.UnitTests.ManagedSni
 {
@@ -25,6 +28,13 @@ namespace Microsoft.Data.SqlClient.UnitTests.ManagedSni
     [Collection(SimulatedServerTestCollection.Name)]
     public sealed class SsrpClientTests
     {
+        private readonly ITestOutputHelper _output;
+
+        public SsrpClientTests(ITestOutputHelper output)
+        {
+            _output = output;
+        }
+
         /// <summary>
         /// Parallel requests must return the peer's response when their caller occupies the
         /// only worker of an exclusive scheduler, for both single- and multiple-address queries.
@@ -85,6 +95,14 @@ namespace Microsoft.Data.SqlClient.UnitTests.ManagedSni
         public async Task SendUDPRequest_LoopbackPeer_ReturnsResponse(int addressCount)
         {
             // Arrange
+            ConcurrentQueue<string> diagnostics = new();
+            Stopwatch clock = Stopwatch.StartNew();
+            void Record(string message) => diagnostics.Enqueue(
+                $"{clock.Elapsed.TotalMilliseconds:F3}ms thread={Environment.CurrentManagedThreadId} " +
+                message);
+            using SsrpTraceListener trace = new(Record);
+            Record($"runtime={Environment.Version} os={Environment.OSVersion} " +
+                $"addresses={addressCount} processorCount={Environment.ProcessorCount}");
             using UdpClient server = new(new IPEndPoint(IPAddress.Loopback, 0));
             server.Client.ReceiveTimeout = 10000;
             int port = ((IPEndPoint)server.Client.LocalEndPoint!).Port;
@@ -99,9 +117,12 @@ namespace Microsoft.Data.SqlClient.UnitTests.ManagedSni
             Task reply = Task.Factory.StartNew(() =>
             {
                 IPEndPoint peer = new(IPAddress.Any, 0);
+                Record($"responder-ready local={server.Client.LocalEndPoint}");
                 responderReady.SetResult();
-                server.Receive(ref peer);
-                server.Send(responsePacket, responsePacket.Length, peer);
+                byte[] receivedPacket = server.Receive(ref peer);
+                Record($"responder-received peer={peer} bytes={receivedPacket.Length}");
+                int sentBytes = server.Send(responsePacket, responsePacket.Length, peer);
+                Record($"responder-sent peer={peer} bytes={sentBytes}");
             }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
 
             try
@@ -111,7 +132,14 @@ namespace Microsoft.Data.SqlClient.UnitTests.ManagedSni
 
                 // Act
                 Task<(byte[]? ResponsePacket, Exception? Error)> request = Task.Factory.StartNew(
-                    () => SendParallelRequest(addresses, port, requestPacket),
+                    () =>
+                    {
+                        Record("caller-start");
+                        var result = SendParallelRequest(addresses, port, requestPacket);
+                        Record($"caller-complete bytes={result.ResponsePacket?.Length ?? 0} " +
+                            $"error={result.Error}");
+                        return result;
+                    },
                     CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
                 (byte[]? response, Exception? error) = await request.WaitAsync(
                     TimeSpan.FromSeconds(10));
@@ -124,6 +152,10 @@ namespace Microsoft.Data.SqlClient.UnitTests.ManagedSni
             {
                 // Cleanup
                 await reply;
+                foreach (string entry in diagnostics)
+                {
+                    _output.WriteLine(entry);
+                }
             }
         }
 

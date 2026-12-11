@@ -352,6 +352,7 @@ namespace Microsoft.Data.SqlClient.ManagedSni
             const int receiveTimeOutMs = 1000;
 
             SsrpResult result = new();
+            Stopwatch diagnosticClock = Stopwatch.StartNew();
 
             try
             {
@@ -359,12 +360,33 @@ namespace Microsoft.Data.SqlClient.ManagedSni
                 {
                     Task<int> sendTask = client.SendAsync(requestPacket, requestPacket.Length, endPoint);
                     Task<UdpReceiveResult> receiveTask = null;
+                    SqlClientEventSource.Log.TrySNITraceEvent(nameof(SsrpClient), EventType.INFO,
+                        $"DIAGNOSTIC send started local={client.Client.LocalEndPoint} " +
+                        $"remote={endPoint} status={sendTask.Status} ms={diagnosticClock.ElapsedMilliseconds}");
 
                     SqlClientEventSource.Log.TrySNITraceEvent(nameof(SsrpClient), EventType.INFO, "Waiting for UDP Client to fetch Port info.");
-                    if (sendTask.Wait(sendTimeOutMs) && (receiveTask = client.ReceiveAsync()).Wait(receiveTimeOutMs))
+                    bool sent = sendTask.Wait(sendTimeOutMs);
+                    SqlClientEventSource.Log.TrySNITraceEvent(nameof(SsrpClient), EventType.INFO,
+                        $"DIAGNOSTIC send waited local={client.Client.LocalEndPoint} " +
+                        $"sent={sent} status={sendTask.Status} ms={diagnosticClock.ElapsedMilliseconds}");
+                    if (sent)
                     {
-                        SqlClientEventSource.Log.TrySNITraceEvent(nameof(SsrpClient), EventType.INFO, "Received Port info from UDP Client.");
-                        result.ResponsePacket = receiveTask.Result.Buffer;
+                        receiveTask = client.ReceiveAsync();
+                        SqlClientEventSource.Log.TrySNITraceEvent(nameof(SsrpClient), EventType.INFO,
+                            $"DIAGNOSTIC receive started local={client.Client.LocalEndPoint} " +
+                            $"status={receiveTask.Status} ms={diagnosticClock.ElapsedMilliseconds}");
+                        bool received = receiveTask.Wait(receiveTimeOutMs);
+                        ThreadPool.GetAvailableThreads(out int workers, out int io);
+                        SqlClientEventSource.Log.TrySNITraceEvent(nameof(SsrpClient), EventType.INFO,
+                            $"DIAGNOSTIC receive waited local={client.Client.LocalEndPoint} " +
+                            $"received={received} status={receiveTask.Status} " +
+                            $"available={client.Client.Available} workers={workers} io={io} " +
+                            $"ms={diagnosticClock.ElapsedMilliseconds}");
+                        if (received)
+                        {
+                            SqlClientEventSource.Log.TrySNITraceEvent(nameof(SsrpClient), EventType.INFO, "Received Port info from UDP Client.");
+                            result.ResponsePacket = receiveTask.Result.Buffer;
+                        }
                     }
                 }
             }
