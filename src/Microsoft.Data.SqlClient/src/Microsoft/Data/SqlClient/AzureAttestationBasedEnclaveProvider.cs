@@ -172,6 +172,7 @@ namespace Microsoft.Data.SqlClient
                 try
                 {
                     int offset = 0;
+                    EnclaveHelpers.ValidateBufferRange(attestationInfo, offset, 4 * sizeof(uint));
 
                     // Total size of the attestation info buffer
                     TotalSize = BitConverter.ToUInt32(attestationInfo, offset);
@@ -189,6 +190,15 @@ namespace Microsoft.Data.SqlClient
                     int enclaveType = BitConverter.ToInt32(attestationInfo, offset);
                     EnclaveType = (EnclaveType)enclaveType;
                     offset += sizeof(uint);
+
+                    if (identitySize < 0 || attestationTokenSize < 0)
+                    {
+                        throw new ArgumentException(Strings.Data_InvalidOffsetLength);
+                    }
+
+                    // Reserve the session size, session id and both Diffie-Hellman length fields.
+                    EnclaveHelpers.ValidateBufferRange(attestationInfo, offset,
+                        (long)identitySize + attestationTokenSize + sizeof(uint) + sizeof(long) + 2 * sizeof(int));
 
                     // Get the enclave public key
                     byte[] identityBuffer = EnclaveHelpers.TakeBytesAndAdvance(attestationInfo, ref offset, identitySize);

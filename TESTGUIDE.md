@@ -44,3 +44,16 @@ dotnet test src/Microsoft.Data.SqlClient/tests/UnitTests/Microsoft.Data.SqlClien
 skipping tests. Explicit `Filter` or `--filter` expressions replace the default exclusions.
 Use `category=flaky&category!=failing` for quarantine runs: selecting only `flaky` also selects
 tests with both traits. The legacy Windows and Unix pipeline steps preserve this exclusion.
+
+# Legacy Value Length Regression
+
+`SqlDataReaderTests` covers legacy `image`, `text`, and `ntext` materialization with null, empty,
+packet-boundary, and large multipacket values, including asynchronous reads, sequential streaming,
+and cleanup after a pre-cancelled read. Malformed negative legacy value lengths are rejected as
+corrupted TDS data in both synchronous and asynchronous reader paths, while zero-length values
+remain valid. `TdsParserStateObjectTests` checks the same rejection in the non-PLP string helper.
+These tests use a simulated server and need no SQL Server:
+
+```powershell
+dotnet test src\Microsoft.Data.SqlClient\tests\UnitTests\Microsoft.Data.SqlClient.UnitTests.csproj --framework net8.0 --filter "FullyQualifiedName~UnitTests.SqlDataReaderTests|FullyQualifiedName~UnitTests.TdsParserStateObjectTests" --blame-hang-timeout 10m
+```
