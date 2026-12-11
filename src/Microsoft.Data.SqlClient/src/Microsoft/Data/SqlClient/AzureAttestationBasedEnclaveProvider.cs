@@ -358,14 +358,14 @@ namespace Microsoft.Data.SqlClient
 
                 string exceptionMessage = ThrowIfNotRetryable(status, error);
 
-                // The cached signing keys may be stale. Wait, then download them again and
-                // re-validate the token, once. The synchronous path blocks the calling thread here.
-                Thread.Sleep(_signingKeyRetryDelay);
-
                 if (forceRefreshSigningKeys)
                 {
                     throw SQL.AttestationFailed(string.Format(Strings.AttestationTokenSignatureValidationFailed, exceptionMessage));
                 }
+
+                // The cached signing keys may be stale. Wait, then download them again and
+                // re-validate the token, once. The synchronous path blocks the calling thread here.
+                Thread.Sleep(_signingKeyRetryDelay);
 
                 forceRefreshSigningKeys = true;
             }
@@ -400,14 +400,14 @@ namespace Microsoft.Data.SqlClient
 
                 string exceptionMessage = ThrowIfNotRetryable(result.Item1, result.Item2);
 
-                // The cached signing keys may be stale. Wait, then download them again and
-                // re-validate the token, once. The asynchronous path must not block a thread.
-                await Task.Delay(_signingKeyRetryDelay, cancellationToken).ConfigureAwait(false);
-
                 if (forceRefreshSigningKeys)
                 {
                     throw SQL.AttestationFailed(string.Format(Strings.AttestationTokenSignatureValidationFailed, exceptionMessage));
                 }
+
+                // The cached signing keys may be stale. Wait, then download them again and
+                // re-validate the token, once. The asynchronous path must not block a thread.
+                await Task.Delay(_signingKeyRetryDelay, cancellationToken).ConfigureAwait(false);
 
                 forceRefreshSigningKeys = true;
             }
