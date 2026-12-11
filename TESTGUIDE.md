@@ -76,10 +76,12 @@ response assertions, using a dedicated caller and responder. Production timeouts
 Await responder readiness before requesting, and observe its completion during cleanup even if
 an assertion fails. Readiness alone does not guarantee completion within a socket deadline.
 The receive-completion regression runs in a child process with its sole ThreadPool worker occupied.
-Its peer waits for the SNI receive-phase trace before replying, so a response cannot bypass the
-asynchronous-completion interleaving by arriving early. The synchronous SSRP transport keeps the
-one-second socket deadlines without depending on another completion worker. The child releases its
-worker during cleanup; the test runner's ThreadPool settings are never changed.
+Its peer identifies the caller from the SNI receive-phase trace, then waits for that OS thread to
+block before replying. The trace alone precedes the receive call and cannot prevent an early reply.
+The transport must still be active when the blocked caller is observed. The synchronous SSRP
+transport keeps the one-second socket deadlines without depending on another completion worker.
+The child releases its worker during cleanup; the test runner's ThreadPool settings are never
+changed.
 Transport initialization and socket closure share a lock so shutdown cannot invalidate a
 `TcpClient` while its worker acquires the stream or initializes the parser. The worker-drain
 wait stays outside that lock, allowing a stopped worker to finish its cleanup.

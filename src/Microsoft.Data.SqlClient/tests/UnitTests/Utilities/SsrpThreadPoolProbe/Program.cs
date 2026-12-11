@@ -3,7 +3,9 @@
 // See the LICENSE file in the project root for more information.
 
 using System;
+using System.Diagnostics;
 using System.Diagnostics.Tracing;
+using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Sockets;
@@ -36,9 +38,15 @@ namespace Microsoft.Data.SqlClient.UnitTests.Utilities
             // Arrange
             using ManualResetEventSlim workerStarted = new();
             using ManualResetEventSlim releaseWorker = new();
-            using ManualResetEventSlim receiveStarted = new();
-            using ReceiveListener listener = new(receiveStarted);
+            using ReceiveListener listener = new();
             Assembly driver = Assembly.LoadFrom(driverPath);
+            Console.WriteLine("Driver under test: " + driver.Location);
+            if (!string.Equals(driver.Location, Path.GetFullPath(driverPath),
+                StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException("The requested driver binary was not loaded.");
+            }
+
             Type type = driver.GetType("Microsoft.Data.SqlClient.ManagedSni.SsrpClient", true)!;
             MethodInfo method = type.GetMethod("SendUDPRequest",
                 BindingFlags.Static | BindingFlags.NonPublic, null,
@@ -68,18 +76,24 @@ namespace Microsoft.Data.SqlClient.UnitTests.Utilities
             IPEndPoint endPoint = (IPEndPoint)server.Client.LocalEndPoint!;
             byte[] expected = [5, 1, 0, 66];
             Exception? responderError = null;
+            int transportFinished = 0;
             Thread responder = new(() =>
             {
                 try
                 {
                     IPEndPoint peer = new(IPAddress.Any, 0);
                     server.Receive(ref peer);
-                    if (!receiveStarted.Wait(TimeSpan.FromSeconds(10)))
+                    using Process process = Process.GetCurrentProcess();
+                    if (!SpinWait.SpinUntil(() =>
+                        Volatile.Read(ref transportFinished) != 0 ||
+                        IsWaiting(process, listener.CallerThreadId), TimeSpan.FromSeconds(10)) ||
+                        Volatile.Read(ref transportFinished) != 0)
                     {
-                        throw new TimeoutException("The transport did not enter its receive phase.");
+                        throw new TimeoutException(
+                            "The transport finished before its receive wait could be observed.");
                     }
 
-                    // Send only after receive starts, not into a pre-filled client buffer.
+                    // The trace alone precedes ReceiveAsync; wait for its caller to block too.
                     server.Send(expected, expected.Length, peer);
                     Console.WriteLine("Peer sent four bytes with the completion worker occupied.");
                 }
@@ -101,6 +115,7 @@ namespace Microsoft.Data.SqlClient.UnitTests.Utilities
             finally
             {
                 // Cleanup
+                Volatile.Write(ref transportFinished, 1);
                 releaseWorker.Set();
                 if (!responder.Join(TimeSpan.FromSeconds(15)))
                 {
@@ -131,24 +146,41 @@ namespace Microsoft.Data.SqlClient.UnitTests.Utilities
             }
         }
 
-        private sealed class ReceiveListener : EventListener
+        private static bool IsWaiting(Process process, long threadId)
         {
-            private readonly ManualResetEventSlim? _receiveStarted;
-
-            internal ReceiveListener(ManualResetEventSlim receiveStarted)
+            if (threadId == 0)
             {
-                _receiveStarted = receiveStarted;
-                foreach (EventSource source in EventSource.GetSources())
+                return false;
+            }
+
+            process.Refresh();
+            foreach (ProcessThread thread in process.Threads)
+            {
+                if (thread.Id == threadId)
                 {
-                    EnableSsrp(source);
+                    return thread.ThreadState == System.Diagnostics.ThreadState.Wait;
                 }
             }
 
+            throw new InvalidOperationException("The transport's OS thread was not found.");
+        }
+
+        private sealed class ReceiveListener : EventListener
+        {
+            private static readonly PropertyInfo s_osThreadIdProperty =
+                typeof(EventWrittenEventArgs).GetProperty("OSThreadId")
+                ?? throw new MissingMemberException(typeof(EventWrittenEventArgs).FullName,
+                    "OSThreadId");
+
+            private long _callerThreadId;
+
+            internal long CallerThreadId => Interlocked.Read(ref _callerThreadId);
+
             protected override void OnEventSourceCreated(EventSource eventSource)
             {
-                if (_receiveStarted is not null)
+                if (eventSource.Name == "Microsoft.Data.SqlClient.EventSource")
                 {
-                    EnableSsrp(eventSource);
+                    EnableEvents(eventSource, EventLevel.Informational, (EventKeywords)2048);
                 }
             }
 
@@ -160,15 +192,8 @@ namespace Microsoft.Data.SqlClient.UnitTests.Utilities
                     message.EndsWith("Waiting for UDP Client to fetch Port info.",
                         StringComparison.Ordinal))
                 {
-                    _receiveStarted?.Set();
-                }
-            }
-
-            private void EnableSsrp(EventSource source)
-            {
-                if (source.Name == "Microsoft.Data.SqlClient.EventSource")
-                {
-                    EnableEvents(source, EventLevel.Informational, (EventKeywords)2048);
+                    Interlocked.Exchange(ref _callerThreadId,
+                        (long)s_osThreadIdProperty.GetValue(eventData)!);
                 }
             }
         }
