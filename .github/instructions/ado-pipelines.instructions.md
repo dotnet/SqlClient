@@ -99,6 +99,26 @@ Flaky test quarantine:
 - Main test runs are not blocked by flaky failures
 - No code coverage collected for flaky runs
 - Configured in `common/templates/steps/build-and-run-tests-netcore-step.yml`, `build-and-run-tests-netfx-step.yml`, and `run-all-tests-step.yml`
+- Unified PR jobs also run quarantine steps, with separate TRX output and no coverage.
+
+### Consistent test failure gate
+
+The unified PR pipeline and both CI reference modes end with the shared
+`common/templates/stages/test-failure-gate-stage.yml` stage. It reads all published test
+results for the current build through `scripts/Test-FailureGate.ps1` using the job token.
+The build-service identity must have permission to read test runs and results.
+
+A case with at least one failure and no passes fails the gate, including quarantined cases
+and cases executed only once. Results are combined across the entire matrix and all published
+job attempts; any pass for the same case prevents this gate from failing it. Assemblies,
+fully qualified names, and theory inputs remain distinct. Skipped, aborted, and inconclusive
+results do not count as passes or failed executions.
+
+Individual quarantine steps remain nonblocking; regular-test failures remain blocking.
+The final gate runs even after failed/skipped dependencies, but not after cancellation.
+Missing or inaccessible results, incomplete runs, and truncated result retrieval fail explicitly.
+Specialized stress, performance, Kerberos, managed-instance, and OneBranch pipelines do not
+use this gate.
 
 ### Platform-specific exclusions depend on runner filters
 

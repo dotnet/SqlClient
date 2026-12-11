@@ -113,10 +113,17 @@ are not reported as skipped.
 ### Flaky Test Quarantine Zone
 Tests that intermittently fail are quarantined with `[Trait("category", "flaky")]`. Quarantined tests:
 - Are **excluded** from regular test runs by the default filter: `category!=failing&category!=flaky`
-- Run in **separate quarantine pipeline steps** to track their status without blocking CI
+- Run in **separate nonblocking quarantine steps** in PR and CI pipelines
 - Use `category=flaky&category!=failing` so platform-ineligible cases stay excluded
 - Do **not** collect code coverage
 - Should be investigated and fixed, then un-quarantined by removing the trait
+
+The unified PR pipeline and both CI reference modes have a final build-wide gate. A test case
+with at least one failure and zero passes fails that gate even when quarantined. All matrix
+legs and published retry attempts count; theory inputs remain separate. Skipped, aborted, and
+inconclusive results do not count as passes or failures. One observed failure is sufficient.
+Missing or unreadable results fail the gate explicitly; quarantine is not a blanket exemption
+from consistent-failure detection.
 
 **When to quarantine a test:**
 - The test fails intermittently in CI but passes most of the time

@@ -44,6 +44,8 @@ Add `-Output Detailed` to see per-test results.
 | `Pipeline-Arguments.Tests.ps1` | PR build/pack/test argument quoting and the repository's CI variable naming convention. |
 | `Pipeline-Platforms.Tests.ps1` | Windows/Linux-only PR validation, macOS job/dependency exclusion, unchanged CI macOS defaults, and platform-ineligible test exclusion in quarantine filters. |
 | `Pipeline-XmlDocs.Tests.ps1` | Parallel PR XML documentation validation and parameterized, retry-safe pack artifact routing. |
+| `Test-FailureGate.Tests.ps1` | Build-wide case aggregation, complete API pagination, missing/incomplete results, and actionable failure reporting. |
+| `Pipeline-FailureGate.Tests.ps1` | Final PR/CI gate dependencies, token routing, PR quarantine filters, result publication, and cleanup ordering. |
 | `Build-Orchestration.Tests.ps1` | Explicit root/standalone PowerShell module restore, MSBuild test filters, dependency-pack ordering/version forwarding, local restore freshness, and generated argument quoting. |
 
 The localization and Docker helper tests mock `git`, `tar`, `Invoke-RestMethod`,
@@ -70,6 +72,16 @@ $configuration.Run.Path = @(
 $configuration.TestDrive.Enabled = $false
 $configuration.Run.Exit = $true
 Invoke-Pester -Configuration $configuration
+```
+
+Run the failure-gate suites with Pester; REST requests are mocked and require no Azure DevOps
+token or network access:
+
+```powershell
+Invoke-Pester -Path @(
+    './eng/pipelines/scripts/tests/Test-FailureGate.Tests.ps1'
+    './eng/pipelines/scripts/tests/Pipeline-FailureGate.Tests.ps1'
+) -Output Detailed
 ```
 
 The shared XML documentation validator and its invocation tests live in
