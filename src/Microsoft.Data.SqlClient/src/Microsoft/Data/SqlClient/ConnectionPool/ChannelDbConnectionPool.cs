@@ -2120,13 +2120,14 @@ namespace Microsoft.Data.SqlClient.ConnectionPool
         private async Task RunWarmupLoopAsync()
         {
             int warmedUp = 0;
+            bool stoppedEarly = true;
+            CancellationToken token = default;
 
             SqlClientEventSource.Log.TryPoolerTraceEvent(
                 "ChannelDbConnectionPool.RunWarmupLoopAsync | INFO | {0}, Warmup loop starting. Count={1}, MinPoolSize={2}", Id, Count, MinPoolSize);
 
             try
             {
-                CancellationToken token;
                 try
                 {
                     token = _warmupCts.Token;
@@ -2149,7 +2150,7 @@ namespace Microsoft.Data.SqlClient.ConnectionPool
                     return;
                 }
 
-                // Single pass: re-reads Count each iteration, so any below-minimum drop that happens
+                stoppedEarly = false;
                 // while the loop is running is picked up here without a separate request flag.
                 //
                 // The loop keeps creating while the pool is running, shutdown has not cancelled
@@ -2179,6 +2180,7 @@ namespace Microsoft.Data.SqlClient.ConnectionPool
                         using PoolPruningGuard.Lease lease = _pruningGuard.TryEnter();
                         if (!lease.IsActive)
                         {
+                            stoppedEarly = true;
                             break;
                         }
 
@@ -2193,6 +2195,7 @@ namespace Microsoft.Data.SqlClient.ConnectionPool
                     catch (OperationCanceledException)
                     {
                         // Shutdown/cancellation unwound the in-flight create. Stop warming up.
+                        stoppedEarly = true;
                         break;
                     }
                     catch (Exception ex) when (ADP.IsCatchableExceptionType(ex))
@@ -2205,6 +2208,7 @@ namespace Microsoft.Data.SqlClient.ConnectionPool
                         // and the next below-minimum trigger re-requests warmup (Story 3).
                         SqlClientEventSource.Log.TryPoolerTraceEvent(
                             "ChannelDbConnectionPool.RunWarmupLoopAsync | INFO | {0}, Warmup connection creation failed, stopping pass: {1}", Id, ex);
+                        stoppedEarly = true;
                         break;
                     }
 
@@ -2218,6 +2222,7 @@ namespace Microsoft.Data.SqlClient.ConnectionPool
                         // creations fill the pool toward MinPoolSize, and any later drop below the
                         // minimum re-triggers warmup through RemoveConnection - so warmup does not need
                         // to compete for a permit here.
+                        stoppedEarly = true;
                         break;
                     }
 
@@ -2230,9 +2235,9 @@ namespace Microsoft.Data.SqlClient.ConnectionPool
                     {
                         // Channel completed (pool shutting down). Destroy instead of pooling.
                         RemoveConnection(connection);
+                        stoppedEarly = true;
                         break;
                     }
-
                     warmedUp++;
 
                     // OpenNewInternalConnection is synchronous and blocks the loop's thread for
@@ -2252,6 +2257,7 @@ namespace Microsoft.Data.SqlClient.ConnectionPool
                 // pool. A non-catchable exception (e.g. OutOfMemoryException) is left to propagate
                 // rather than absorbed into a pool that keeps running in a potentially corrupted
                 // state; the finally below still releases the single-loop guard on that path.
+                stoppedEarly = true;
                 SqlClientEventSource.Log.TryPoolerTraceEvent(
                     "ChannelDbConnectionPool.RunWarmupLoopAsync | INFO | {0}, Warmup loop failed, absorbing. Warmed up {1} connections: {2}", Id, warmedUp, ex);
             }
@@ -2261,6 +2267,17 @@ namespace Microsoft.Data.SqlClient.ConnectionPool
                 // below-minimum trigger can start a new loop. Interlocked.Exchange mirrors the
                 // Interlocked.CompareExchange acquire in RequestWarmup.
                 Interlocked.Exchange(ref _warmupLoopRunning, 0);
+
+                // Re-check after clearing the guard so a Clear/RemoveConnection that called
+                // RequestWarmup() between loop exit and clearing _warmupLoopRunning is not lost.
+                if (!stoppedEarly
+                    && IsRunning
+                    && !token.IsCancellationRequested
+                    && !ErrorOccurred
+                    && _connectionSlots.ReservationCount < MinPoolSize)
+                {
+                    RequestWarmup();
+                }
             }
         }
         #endregion
