@@ -4,6 +4,8 @@
 
 using System;
 using System.Data;
+using System.Net;
+using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
@@ -15,6 +17,22 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         // Shrink the packet size - this should make timeouts more likely
         private static readonly string tcp_connStr = (new SqlConnectionStringBuilder(DataTestUtility.TCPConnectionString) { PacketSize = 512 }).ConnectionString;
         private static readonly string np_connStr = (new SqlConnectionStringBuilder(DataTestUtility.NPConnectionString) { PacketSize = 512 }).ConnectionString;
+
+        /// <summary>
+        /// Proxy targets supplied as IPv4 literals must not be reverse-resolved to another address.
+        /// </summary>
+        [Theory]
+        [InlineData("127.0.0.1")]
+        [InlineData("192.0.2.1")]
+        public static void ProxyPreservesLiteralAddress(string address)
+        {
+            using (ProxyServer proxy = ProxyServer.CreateAndStartProxy($"Server=tcp:{address},15433", out _))
+            {
+                Assert.Equal(AddressFamily.InterNetwork, proxy.RemoteEndpoint.AddressFamily);
+                Assert.Equal(IPAddress.Parse(address), proxy.RemoteEndpoint.Address);
+                Assert.Equal(15433, proxy.RemoteEndpoint.Port);
+            }
+        }
 
         // Synapse: Remove dependency on Northwind database + WAITFOR not supported + ';' not supported
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup), nameof(DataTestUtility.IsNotAzureSynapse))]

@@ -311,7 +311,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         }
 
         /// <summary>
-        /// Creates a proxy server from the server in the given connection string using the default construction parameters and starts the proxy
+        /// Creates and starts a proxy for the given connection string, preserving literal IP addresses without DNS resolution.
         /// </summary>
         /// <param name="connectionString">Connection string to the server to proxy</param>
         /// <param name="newConnectionString">Connection string to the proxy server (using the same parameters as <paramref name="connectionString"/>)</param>
@@ -323,12 +323,15 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             DataSourceBuilder dataSourceBuilder = new DataSourceBuilder(connStringbuilder.DataSource);
 
             // Setup proxy
-            Task<System.Net.IPHostEntry> ipEntryTask = Dns.GetHostEntryAsync(dataSourceBuilder.ServerName);
-            ipEntryTask.Wait();
-            System.Net.IPHostEntry serverIpEntry = ipEntryTask.Result;
+            if (!IPAddress.TryParse(dataSourceBuilder.ServerName, out IPAddress serverAddress))
+            {
+                Task<System.Net.IPHostEntry> ipEntryTask = Dns.GetHostEntryAsync(dataSourceBuilder.ServerName);
+                ipEntryTask.Wait();
+                serverAddress = ipEntryTask.Result.AddressList[0];
+            }
 
             ProxyServer proxy = new ProxyServer();
-            proxy.RemoteEndpoint = new IPEndPoint(serverIpEntry.AddressList[0], dataSourceBuilder.Port ?? 1433);
+            proxy.RemoteEndpoint = new IPEndPoint(serverAddress, dataSourceBuilder.Port ?? 1433);
             proxy.Start();
 
             // Switch connection over
