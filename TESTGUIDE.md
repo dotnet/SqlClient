@@ -28,6 +28,23 @@ SQL Server may run remotely; verifying the big-endian decoder path requires runn
 client on a real big-endian runtime (for example, s390x). Passing on x64 verifies only the
 little-endian path.
 
+## Managed networking scheduler regressions
+
+`SsrpClientTests` verifies parallel SQL Browser requests on a single-worker scheduler,
+including response and silent-peer timeout cases. `SniHandleTests` verifies synchronous-wait
+and asynchronous TLS authentication cancellation without capturing the caller's scheduler.
+Both use the nonparallel `SimulatedServerTestCollection` to avoid unrelated blocking work
+competing for socket completion workers.
+
+```console
+dotnet test src/Microsoft.Data.SqlClient/tests/UnitTests/Microsoft.Data.SqlClient.UnitTests.csproj --framework net8.0 --filter "(FullyQualifiedName~SsrpClientTests|FullyQualifiedName~SniHandleTests)&category!=failing" --blame-hang-timeout 1m
+```
+
+`[PlatformSpecific]` adds `category=failing` on unsupported platforms instead of automatically
+skipping tests. Explicit `Filter` or `--filter` expressions replace the default exclusions.
+Use `category=flaky&category!=failing` for quarantine runs: selecting only `flaky` also selects
+tests with both traits. The legacy Windows and Unix pipeline steps preserve this exclusion.
+
 # Legacy Value Length Regression
 
 `SqlDataReaderTests` covers legacy `image`, `text`, and `ntext` materialization with null, empty,
