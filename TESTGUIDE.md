@@ -193,18 +193,27 @@ big-endian runtime (for example, s390x). Passing on x64 verifies only the little
 | `flaky`       | Intermittently failing tests.                                                       |
 | `interactive` | Tests that require user interaction or external setup not suitable for normal runs. |
 
+`[PlatformSpecific]` adds `category=failing` on unsupported platforms rather than
+automatically skipping tests. A flaky test may have both traits. Explicit filters
+replace the default exclusions, so retain `category!=failing` in regular and
+quarantine runs unless deliberately investigating an excluded test.
+
+The scheduler-sensitive `SsrpClientTests` use the nonparallel
+`SimulatedServerTestCollection` so unrelated blocking tests do not compete for
+socket completion workers during the transport's one-second receive timeout.
+
 Examples:
 
 Run a single test by fully-qualified name:
 
 ```bash
-dotnet build -t:TestSqlClientUnit -p:TestFilters=FullyQualifiedName=Namespace.ClassName.MethodName
+dotnet build -t:TestSqlClientUnit '-p:TestFilters=category!=failing&FullyQualifiedName=Namespace.ClassName.MethodName'
 ```
 
 Run only flaky tests while investigating quarantine failures:
 
 ```bash
-dotnet build -t:TestSqlClientManual -p:TestFilters=category=flaky
+dotnet build -t:TestSqlClientManual '-p:TestFilters=category=flaky&category!=failing'
 ```
 
 Disable the default filter:
