@@ -39,6 +39,13 @@ See the [release notes](release-notes/6.1/6.1.9.md) for current dependencies and
 
 ### Fixed
 
+- Fixed `SqlConnection.Open`/`OpenAsync` throwing `IndexOutOfRangeException` for malformed
+  PRELOGIN option offsets or lengths. Invalid headers, option sizes, and total response sizes
+  now produce the existing corrupted-stream parsing error. Nonconforming server or proxy
+  responses that previously escaped these checks are rejected.
+  ([#4902](https://github.com/dotnet/SqlClient/pull/4902),
+  [#4979](https://github.com/dotnet/SqlClient/pull/4979))
+
 - Fixed malformed legacy non-PLP `image`, `text`, and `ntext` lengths above `int.MaxValue`
   wrapping to negative values. These lengths now produce a corrupted-TDS parsing error
   before value-buffer allocation. Valid values retain exact-size, single-buffer
