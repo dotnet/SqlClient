@@ -5,6 +5,7 @@
 using System;
 using System.Data.SqlTypes;
 using System.Text;
+using Microsoft.Data.SqlTypes;
 using Xunit;
 
 namespace Microsoft.Data.SqlClient.UnitTests;
@@ -27,8 +28,7 @@ public sealed class SqlBufferTest
     {
         // Arrange
         const string Json = "[\"\u754C\"]";
-        byte[] expected = Encoding.UTF8.GetBytes(Json);
-        _target.SetToJson(expected);
+        _target.SetToJson(Encoding.UTF8.GetBytes(Json));
 
         // Act
         byte[] bytes = _target.GetJsonBytes();
@@ -38,7 +38,7 @@ public sealed class SqlBufferTest
 
         // Assert
         Assert.Equal(Json, text);
-        Assert.Equal(expected, afterTextRead);
+        Assert.Equal(Encoding.UTF8.GetBytes(Json), afterTextRead);
     }
 
     /// <summary>SQL NULL is not returned as an empty JSON document or byte array.</summary>
@@ -53,6 +53,35 @@ public sealed class SqlBufferTest
 
         // Assert
         Assert.Throws<SqlNullValueException>(read);
+    }
+
+    /// <summary>SqlJson decodes the stored UTF-8 bytes without requiring a prior text read.</summary>
+    [Fact]
+    public void SqlJson_Utf8Bytes_ReturnsOriginalJson()
+    {
+        // Arrange
+        const string Json = "[\"\u754C\"]";
+        _target.SetToJson(Encoding.UTF8.GetBytes(Json));
+
+        // Act
+        string value = _target.SqlJson.Value;
+
+        // Assert
+        Assert.Equal(Json, value);
+    }
+
+    /// <summary>A SQL NULL JSON field remains null when read as SqlJson.</summary>
+    [Fact]
+    public void SqlJson_SqlNull_ReturnsSqlJsonNull()
+    {
+        // Arrange
+        _target.SetToNullOfType(SqlBuffer.StorageType.Json);
+
+        // Act
+        SqlJson value = _target.SqlJson;
+
+        // Assert
+        Assert.True(value.IsNull);
     }
 
     /// <summary>
