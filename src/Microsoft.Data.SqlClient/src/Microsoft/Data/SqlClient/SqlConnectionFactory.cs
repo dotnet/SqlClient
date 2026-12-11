@@ -421,6 +421,18 @@ namespace Microsoft.Data.SqlClient
                     {
                         Task<DbConnectionInternal> newTask;
                         CancellationTokenSource cancellationTokenSource = new CancellationTokenSource();
+                        // Set up the timeout (if needed) before scheduling the continuation so it cannot
+                        // race with TryGetConnectionCompletedContinuation disposing the CancellationTokenSource,
+                        // and compute in 64-bit arithmetic so ConnectionTimeout > 2_147_483 does not overflow int.
+                        if (owningConnection.ConnectionTimeout > 0)
+                        {
+                            long connectionTimeoutMilliseconds = (long)owningConnection.ConnectionTimeout * 1000;
+                            if (connectionTimeoutMilliseconds <= int.MaxValue)
+                            {
+                                cancellationTokenSource.CancelAfter((int)connectionTimeoutMilliseconds);
+                            }
+                        }
+
                         lock (s_pendingOpenNonPooled)
                         {
                             // look for an available task slot (completed or empty)
@@ -463,13 +475,6 @@ namespace Microsoft.Data.SqlClient
 
                             // Place this new task in the slot so any future work will be queued behind it
                             s_pendingOpenNonPooled[idx] = newTask;
-                        }
-
-                        // Set up the timeout (if needed)
-                        if (owningConnection.ConnectionTimeout > 0)
-                        {
-                            int connectionTimeoutMilliseconds = owningConnection.ConnectionTimeout * 1000;
-                            cancellationTokenSource.CancelAfter(connectionTimeoutMilliseconds);
                         }
 
                         // once the task is done, propagate the final results to the original caller
