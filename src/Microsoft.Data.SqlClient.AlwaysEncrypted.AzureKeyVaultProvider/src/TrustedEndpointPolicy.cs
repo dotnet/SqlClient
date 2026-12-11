@@ -2,11 +2,13 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
+#nullable enable
+
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Linq;
 using System.Net;
+using System.Text;
 using Microsoft.Data.SqlClient.Internal;
 
 namespace Microsoft.Data.SqlClient.AlwaysEncrypted.AzureKeyVaultProvider
@@ -17,6 +19,14 @@ namespace Microsoft.Data.SqlClient.AlwaysEncrypted.AzureKeyVaultProvider
     /// </summary>
     internal sealed class TrustedEndpointPolicy
     {
+        /// <summary>Specifies which hosts a normalized rule can match.</summary>
+        private enum MatchType
+        {
+            ExactOnly,
+            SubdomainsOnly,
+            ExactAndSubdomains
+        }
+
         /// <summary>Maps Unicode DNS labels to ASCII using standard hostname syntax.</summary>
         private static readonly IdnMapping s_idn = new() { UseStd3AsciiRules = true };
 
@@ -27,11 +37,10 @@ namespace Microsoft.Data.SqlClient.AlwaysEncrypted.AzureKeyVaultProvider
             new(Constants.AzureKeyVaultPublicDomainNames);
 
         /// <summary>
-        /// Normalized rules, populated only during construction. A null exact host excludes the
-        /// apex; a null suffix disables subdomain matching. DNS suffixes include the leading dot
-        /// so matches must start at a label boundary.
+        /// Normalized hosts and their match types, in configuration order. Populated only during
+        /// construction; DNS hosts are stored without a leading or trailing dot.
         /// </summary>
-        private readonly List<(string ExactHost, string DnsSuffix)> _rules = new();
+        private readonly List<(string Host, MatchType Type)> _rules = new();
 
         /// <summary>Builds a snapshot of the usable host rules in configuration order.</summary>
         /// <param name="entries">Host entries already checked for null or whitespace.</param>
@@ -41,17 +50,19 @@ namespace Microsoft.Data.SqlClient.AlwaysEncrypted.AzureKeyVaultProvider
             foreach (string entry in entries)
             {
                 bool subdomainsOnly = entry[0] == '.';
-                string host = NormalizeHost(entry, subdomainsOnly ? 1 : 0, out bool ip);
-                if (host == null || (subdomainsOnly && ip))
+                if (NormalizeHost(entry, subdomainsOnly ? 1 : 0) is { } host
+                    && !(subdomainsOnly && host.IsIpAddress))
+                {
+                    MatchType type = host.IsIpAddress ? MatchType.ExactOnly
+                        : subdomainsOnly ? MatchType.SubdomainsOnly : MatchType.ExactAndSubdomains;
+                    _rules.Add((host.Host, type));
+                }
+                else
                 {
                     // Report the position rather than logging potentially sensitive configuration.
                     SqlClientEventSource.Log.TryTraceEvent(
                         "Ignoring unusable trusted endpoint at index {0}; expected a host, " +
                         "not a URL or host:port.", index);
-                }
-                else
-                {
-                    _rules.Add((subdomainsOnly ? null : host, ip ? null : "." + host));
                 }
                 index++;
             }
@@ -62,14 +73,13 @@ namespace Microsoft.Data.SqlClient.AlwaysEncrypted.AzureKeyVaultProvider
         /// <returns>True if the host is trusted and any Azure HTTPS requirement is met.</returns>
         internal bool Allows(Uri uri)
         {
-            string host = NormalizeHost(uri.HostNameType == UriHostNameType.IPv6
-                ? uri.DnsSafeHost : uri.Host, 0, out bool ip);
-            if (host == null || !Matches(host, ip))
+            string uriHost = uri.HostNameType == UriHostNameType.IPv6 ? uri.DnsSafeHost : uri.Host;
+            if (NormalizeHost(uriHost, 0) is not { } host || !Matches(host))
             {
                 return false;
             }
             // A custom allowlist replaces the defaults but cannot waive HTTPS for an Azure host.
-            if (uri.Scheme != Uri.UriSchemeHttps && s_azureDomains.Matches(host, ip))
+            if (uri.Scheme != Uri.UriSchemeHttps && s_azureDomains.Matches(host))
             {
                 SqlClientEventSource.Log.TryTraceEvent("Built-in Azure key domains require HTTPS.");
                 return false;
@@ -79,20 +89,42 @@ namespace Microsoft.Data.SqlClient.AlwaysEncrypted.AzureKeyVaultProvider
 
         /// <summary>Describes the effective allowlist for key path validation errors.</summary>
         /// <returns>Usable host entries, in configuration order, separated by commas.</returns>
-        public override string ToString() =>
-            string.Join(", ", _rules.Select(rule => rule.ExactHost ?? rule.DnsSuffix));
+        public override string ToString()
+        {
+            var builder = new StringBuilder();
+            foreach (var rule in _rules)
+            {
+                if (builder.Length > 0)
+                {
+                    builder.Append(", ");
+                }
+                if (rule.Type == MatchType.SubdomainsOnly)
+                {
+                    builder.Append('.');
+                }
+                builder.Append(rule.Host);
+            }
+            return builder.ToString();
+        }
 
         /// <summary>Matches DNS names on label boundaries and IP addresses exactly.</summary>
-        /// <param name="host">The normalized host, without a terminal DNS root dot.</param>
-        /// <param name="ip">Whether the host is an IP address rather than a DNS name.</param>
+        /// <param name="candidate">The normalized DNS name or IP address to look up.</param>
         /// <returns>True if any configured rule includes the host.</returns>
-        private bool Matches(string host, bool ip)
+        private bool Matches((string Host, bool IsIpAddress) candidate)
         {
             foreach (var rule in _rules)
             {
-                if (host.Equals(rule.ExactHost, StringComparison.OrdinalIgnoreCase)
-                    || (!ip && rule.DnsSuffix != null
-                        && host.EndsWith(rule.DnsSuffix, StringComparison.OrdinalIgnoreCase)))
+                if (rule.Type != MatchType.SubdomainsOnly
+                    && candidate.Host.Equals(rule.Host, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+
+                // Require a full DNS label before the suffix, not just more characters.
+                int boundary = candidate.Host.Length - rule.Host.Length - 1;
+                if (rule.Type != MatchType.ExactOnly && !candidate.IsIpAddress
+                    && boundary > 0 && candidate.Host[boundary] == '.'
+                    && candidate.Host.EndsWith(rule.Host, StringComparison.OrdinalIgnoreCase))
                 {
                     return true;
                 }
@@ -103,11 +135,9 @@ namespace Microsoft.Data.SqlClient.AlwaysEncrypted.AzureKeyVaultProvider
         /// <summary>Produces a common host representation for configuration and key URIs.</summary>
         /// <param name="host">A configured entry or the host from a parsed URI.</param>
         /// <param name="offset">One to skip a leading-dot subdomain marker; zero otherwise.</param>
-        /// <param name="ip">On success, whether the result represents an IP address.</param>
-        /// <returns>An ASCII DNS name, a canonical IP address, or null if unusable.</returns>
-        private static string NormalizeHost(string host, int offset, out bool ip)
+        /// <returns>The host and its IP classification, or null if the host is unusable.</returns>
+        private static (string Host, bool IsIpAddress)? NormalizeHost(string host, int offset)
         {
-            ip = false;
             if (host.IndexOf(':') >= 0)
             {
                 // Only an entire IPv6 address is a host rule: no suffix, port, or zone identifier.
@@ -118,8 +148,7 @@ namespace Microsoft.Data.SqlClient.AlwaysEncrypted.AzureKeyVaultProvider
                 {
                     return null;
                 }
-                ip = true;
-                return address.ToString();
+                return (address.ToString(), true);
             }
 
             try
@@ -146,9 +175,12 @@ namespace Microsoft.Data.SqlClient.AlwaysEncrypted.AzureKeyVaultProvider
                 {
                     return null;
                 }
-                ip = IPAddress.TryParse(ascii, out IPAddress address);
-                // Don't silently turn legacy DNS entries such as "1" into an IPv4 address.
-                return ip && ascii != address.ToString() ? null : ascii;
+                if (IPAddress.TryParse(ascii, out IPAddress address))
+                {
+                    // Don't silently turn legacy DNS entries such as "1" into an IPv4 address.
+                    return ascii == address.ToString() ? (ascii, true) : null;
+                }
+                return (ascii, false);
             }
             catch (ArgumentException)
             {

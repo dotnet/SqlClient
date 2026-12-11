@@ -1,3 +1,5 @@
+#nullable enable
+
 // <Snippet_TrustedEndpoints>
 using Azure.Core;
 using Microsoft.Data.SqlClient.AlwaysEncrypted.AzureKeyVaultProvider;

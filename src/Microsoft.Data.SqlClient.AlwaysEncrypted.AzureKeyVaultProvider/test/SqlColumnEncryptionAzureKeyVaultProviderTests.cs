@@ -2,6 +2,8 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
+#nullable enable
+
 using System;
 using Azure.Identity;
 
@@ -25,7 +27,7 @@ namespace Microsoft.Data.SqlClient.AlwaysEncrypted.AzureKeyVaultProvider.Test
             var provider = new SqlColumnEncryptionAzureKeyVaultProvider(s_credential);
 
             // Act
-            Exception error = Record.Exception(() => provider.ValidateNonEmptyAKVPath(url, false));
+            Exception? error = Record.Exception(() => provider.ValidateNonEmptyAKVPath(url, false));
 
             // Assert
             Assert.Null(error);
@@ -66,7 +68,7 @@ namespace Microsoft.Data.SqlClient.AlwaysEncrypted.AzureKeyVaultProvider.Test
             var provider = new SqlColumnEncryptionAzureKeyVaultProvider(s_credential, entry);
 
             // Act
-            Exception error = Record.Exception(() => provider.ValidateNonEmptyAKVPath(url, false));
+            Exception? error = Record.Exception(() => provider.ValidateNonEmptyAKVPath(url, false));
 
             // Assert
             Assert.Null(error);
@@ -115,12 +117,30 @@ namespace Microsoft.Data.SqlClient.AlwaysEncrypted.AzureKeyVaultProvider.Test
 
             // Act
             Action untrusted = () => provider.ValidateNonEmptyAKVPath(url, false);
-            Exception siblingError = Record.Exception(() =>
+            Exception? siblingError = Record.Exception(() =>
                 provider.ValidateNonEmptyAKVPath("https://usable.example/keys/k", false));
 
             // Assert
             Assert.Throws<ArgumentException>("masterKeyPath", untrusted);
             Assert.Null(siblingError);
+        }
+
+        /// <summary>Trust errors list only usable rules in their configured notation.</summary>
+        [Fact]
+        public void ValidateNonEmptyAKVPath_UntrustedHost_ReportsEffectiveRulesInOrder()
+        {
+            // Arrange
+            string[] entries = { "keys.example", ".private.example", "unused/path", "::1" };
+            var provider = new SqlColumnEncryptionAzureKeyVaultProvider(s_credential, entries);
+
+            // Act
+            Action validate = () =>
+                provider.ValidateNonEmptyAKVPath("https://other.example/keys/k", false);
+
+            // Assert
+            ArgumentException error = Assert.Throws<ArgumentException>("masterKeyPath", validate);
+            Assert.Contains("keys.example, .private.example, ::1.", error.Message);
+            Assert.DoesNotContain("unused/path", error.Message);
         }
 
         /// <summary>Neither caller-owned nor publicly exposed arrays can alter an active policy.</summary>
@@ -134,7 +154,7 @@ namespace Microsoft.Data.SqlClient.AlwaysEncrypted.AzureKeyVaultProvider.Test
             // Act
             entries[0] = "input.example";
             provider.TrustedEndPoints[0] = "field.example";
-            Exception originalError = Record.Exception(() =>
+            Exception? originalError = Record.Exception(() =>
                 provider.ValidateNonEmptyAKVPath("https://original.example/keys/k", false));
 
             // Assert

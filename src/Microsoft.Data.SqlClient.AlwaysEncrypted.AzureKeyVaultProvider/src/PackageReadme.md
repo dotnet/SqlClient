@@ -80,7 +80,8 @@ for private vaults as well. A custom entry cannot waive the HTTPS requirement fo
 
 When migrating, replace wildcards, URLs, host:port strings, and entries with surrounding spaces
 with the intended host rule. Such entries grant no trust; SqlClient tracing identifies their array
-indices. If you need to restrict the scheme or port of a private endpoint, enforce that separately
+indices. Do not include secrets in endpoint entries: accepted hostnames can appear in exception
+messages. If you need to restrict the scheme or port of a private endpoint, enforce that separately
 rather than stripping it from a URL and assuming the same restriction still applies.
 
 The constructor snapshots its input. Editing that array or the public `TrustedEndPoints` field does
