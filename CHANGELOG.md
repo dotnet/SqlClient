@@ -61,6 +61,14 @@ See the [core release notes](release-notes/7.1/7.1.3.md) for platform and depend
 
 ### Fixed
 
+- Fixed cached Always Encrypted column encryption keys bypassing
+  `SqlConnection.ColumnEncryptionTrustedMasterKeyPaths` validation. Key loads now check the
+  configured trust policy before cache reuse and recheck it after waiting for another key load.
+  A cached key no longer authorizes an untrusted master-key path or overrides a subsequent
+  trust-policy change. No public API is added.
+  ([#5160](https://github.com/dotnet/SqlClient/pull/5160),
+  [#5211](https://github.com/dotnet/SqlClient/pull/5211))
+
 - Fixed `SqlTransaction.Dispose()` throwing `NullReferenceException` or
   `InvalidOperationException` when it races the close of a connection broken by a network
   failure or an unacknowledged command timeout. Transaction cleanup no longer masks the
