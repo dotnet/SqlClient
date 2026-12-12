@@ -162,10 +162,12 @@ namespace Microsoft.Data.SqlClient.UnitTests.Utilities
                 return false;
             }
 
+            // ProcessThread.Id truncates macOS's 64-bit OS thread ID to an int.
+            int processThreadId = unchecked((int)threadId);
             process.Refresh();
             foreach (ProcessThread thread in process.Threads)
             {
-                if (thread.Id == threadId)
+                if (thread.Id == processThreadId)
                 {
                     // .NET maps Darwin's TH_STATE_WAITING to Standby, not Wait.
                     return thread.ThreadState == (RuntimeInformation.IsOSPlatform(OSPlatform.OSX)
@@ -174,7 +176,9 @@ namespace Microsoft.Data.SqlClient.UnitTests.Utilities
                 }
             }
 
-            throw new InvalidOperationException("The transport's OS thread was not found.");
+            throw new InvalidOperationException(
+                $"The transport's OS thread {threadId} (ProcessThread.Id {processThreadId}) " +
+                "was not found.");
         }
 
         private sealed class ReceiveListener : EventListener
