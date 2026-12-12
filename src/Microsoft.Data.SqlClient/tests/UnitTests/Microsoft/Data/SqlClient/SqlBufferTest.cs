@@ -145,4 +145,93 @@ public sealed class SqlBufferTest
 
         Assert.Equal(expected, _target.SqlValue);
     }
+
+    /// <summary>
+    /// Verifies that a buffer set to null of type SqlGuid reports SqlGuid.Null through SqlValue.
+    /// The null is stored without a boxed value, so SqlValue must produce SqlGuid.Null itself;
+    /// returning the empty slot would hand callers of GetSqlValue a null reference.
+    /// </summary>
+    [Fact]
+    public void SqlValue_SetToNullOfTypeSqlGuid_ReturnsSqlGuidNull()
+    {
+        // Arrange
+        _target.SetToNullOfType(SqlBuffer.StorageType.SqlGuid);
+
+        // Act
+        object result = _target.SqlValue;
+
+        // Assert
+        Assert.Equal(SqlGuid.Null, result);
+    }
+
+    /// <summary>
+    /// Verifies that a buffer assigned SqlGuid.Null reports SqlGuid.Null through SqlValue, so both
+    /// ways of storing a null SqlGuid give GetSqlValue the same result.
+    /// </summary>
+    [Fact]
+    public void SqlValue_SqlGuidNullAssigned_ReturnsSqlGuidNull()
+    {
+        // Arrange
+        _target.SqlGuid = SqlGuid.Null;
+
+        // Act
+        object result = _target.SqlValue;
+
+        // Assert
+        Assert.Equal(SqlGuid.Null, result);
+    }
+
+    /// <summary>
+    /// Verifies that a buffer set to null of type Guid or SqlGuid reports DBNull.Value through
+    /// Value, the CLR null that GetValue returns for a NULL uniqueidentifier.
+    /// </summary>
+    [Theory]
+    [InlineData(SqlBuffer.StorageType.Guid)]
+    [InlineData(SqlBuffer.StorageType.SqlGuid)]
+    internal void Value_SetToNullOfType_ReturnsDBNull(SqlBuffer.StorageType storageType)
+    {
+        // Arrange
+        _target.SetToNullOfType(storageType);
+
+        // Act
+        object result = _target.Value;
+
+        // Assert
+        Assert.Same(DBNull.Value, result);
+    }
+
+    /// <summary>
+    /// Verifies that a buffer assigned SqlGuid.Null reports DBNull.Value through Value, matching a
+    /// buffer set to null of type SqlGuid.
+    /// </summary>
+    [Fact]
+    public void Value_SqlGuidNullAssigned_ReturnsDBNull()
+    {
+        // Arrange
+        _target.SqlGuid = SqlGuid.Null;
+
+        // Act
+        object result = _target.Value;
+
+        // Assert
+        Assert.Same(DBNull.Value, result);
+    }
+
+    /// <summary>
+    /// Verifies that a non-null SqlGuid is reported through Value as the CLR Guid it holds, the
+    /// type GetValue returns for a uniqueidentifier.
+    /// </summary>
+    [Fact]
+    public void Value_SqlGuidAssigned_ReturnsGuid()
+    {
+        // Arrange
+        Guid expected = Guid.NewGuid();
+        _target.SqlGuid = new SqlGuid(expected);
+
+        // Act
+        object result = _target.Value;
+
+        // Assert
+        Assert.Equal(expected, result);
+    }
 }
