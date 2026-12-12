@@ -115,6 +115,10 @@ fully qualified names, and theory inputs remain distinct. Skipped, aborted, and 
 results do not count as passes or failed executions.
 
 Individual quarantine steps remain nonblocking; regular-test failures remain blocking.
+PR and CI quarantine results are published separately with missing output and upload failures
+treated as blocking errors. CI requires output for each enabled suite and architecture, so
+another suite's TRX cannot hide a testhost startup failure. Quarantine publication uses the
+same setup-success guard as execution.
 The final gate runs even after failed/skipped dependencies, but not after cancellation.
 Missing or inaccessible results, incomplete runs, and truncated result retrieval fail explicitly.
 Specialized stress, performance, Kerberos, managed-instance, and OneBranch pipelines do not

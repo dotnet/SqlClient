@@ -29,6 +29,11 @@ parameters:
       - Mac
       - Windows
 
+  # CI callers require separate quarantine results for every enabled architecture.
+  - name: quarantineArchitectures
+    type: object
+    default: []
+
 steps:
 - task: PublishTestResults@2
   displayName: 'Publish Test Results'
@@ -37,6 +42,9 @@ steps:
     mergeTestResults: true
     buildPlatform: '${{parameters.platform }}'
     buildConfiguration: '${{parameters.buildConfiguration }}'
+    ${{ if ne(length(parameters.quarantineArchitectures), 0) }}:
+      failTaskOnMissingResultsFile: true
+      failTaskOnFailureToPublishResults: true
     ${{ if eq(parameters.operatingSystem, 'Windows') }}:
       testResultsFiles: 'TestResults/*.trx'
       testRunTitle: 'Windows Tests'
@@ -46,6 +54,22 @@ steps:
         TestResults/**/*.coverage
       testRunTitle: 'Unix Tests'
   condition: succeededOrFailed()
+
+- ${{ each architecture in parameters.quarantineArchitectures }}:
+  - ${{ each suite in split('Unit,Functional,Manual', ',') }}:
+    - task: PublishTestResults@2
+      displayName: 'Publish Flaky ${{ suite }} Test Results ${{ architecture }}'
+      inputs:
+        testResultsFormat: VSTest
+        mergeTestResults: true
+        buildPlatform: '${{ parameters.platform }}'
+        buildConfiguration: '${{ parameters.buildConfiguration }}'
+        testResultsFiles: TestResults/flaky/${{ architecture }}/${{ suite }}/*.trx
+        testRunTitle: '${{ parameters.operatingSystem }} Flaky ${{ suite }} ${{ architecture }}'
+        failTaskOnMissingResultsFile: true
+        failTaskOnFailureToPublishResults: true
+        failTaskOnFailedTests: false
+      condition: and(eq(variables['setupSucceeded'], 'true'), succeededOrFailed())
 
 - powershell: |
    cd TestResults

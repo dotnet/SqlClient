@@ -46,6 +46,7 @@ steps:
     inputs:
       buildConfiguration: ${{ parameters.buildConfiguration }}
       failTaskOnMissingResultsFile: true
+      failTaskOnFailureToPublishResults: true
       mergeTestResults: true
       testResultsFiles: ${{ parameters.testResultsPath }}/*.trx
       testResultsFormat: VSTest
@@ -58,6 +59,7 @@ steps:
     inputs:
       buildConfiguration: ${{ parameters.buildConfiguration }}
       failTaskOnMissingResultsFile: true
+      failTaskOnFailureToPublishResults: true
       mergeTestResults: true
       testResultsFiles: ${{ parameters.testResultsPath }}/flaky/*.trx
       testResultsFormat: VSTest

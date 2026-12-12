@@ -164,6 +164,7 @@ Describe 'PR test result completeness' {
         ))
         foreach ($publisher in $publishers) {
             $publisher | Should -Match 'failTaskOnMissingResultsFile: true'
+            $publisher | Should -Match 'failTaskOnFailureToPublishResults: true'
             $publisher | Should -Not -Match 'continueOnError: true'
         }
     }
@@ -177,6 +178,94 @@ Describe 'PR test result completeness' {
         $publishers[1] | Should -Match (
             'testRunTitle: "\$\{\{ parameters.platformDisplayName \}\}_' +
             '\$\{\{ parameters.testDisplayName \}\}_flaky"'
+        )
+    }
+}
+
+Describe 'CI quarantine output for <Suite>' -ForEach @(
+    @{ Suite = 'Unit' }
+    @{ Suite = 'Functional' }
+    @{ Suite = 'Manual' }
+) {
+    It 'requires distinct output for each attempted suite and architecture' {
+        # Arrange
+        $runs = Get-Content (
+            Join-Path $pipelineRoot 'common\templates\steps\run-all-tests-step.yml'
+        ) -Raw
+        $tasks = @([regex]::Matches(
+            $runs, '(?ms)^  - task: DotNetCoreCLI@2\r?\n.*?(?=^  - task:|^- \$\{\{ else|\z)'
+        ) | ForEach-Object { $_.Value } | Where-Object {
+            $_ -match "displayName: 'Run Flaky $Suite Tests"
+        })
+
+        # Act / Assert
+        $tasks.Count | Should -Be 2
+        foreach ($task in $tasks) {
+            $task | Should -Match ([regex]::Escape(
+                "-p:TestResultsFolderPath=TestResults/flaky/" +
+                "`${{ parameters.msbuildArchitecture }}/$Suite"
+            ))
+            $task | Should -Not -Match '-p:TestResultsFolderPath=TestResults\s'
+            $task | Should -Match 'continueOnError: true'
+            $task | Should -Match '-p:TestCodeCoverage=false'
+            $task | Should -Match ([regex]::Escape(
+                "condition: and(eq(variables['setupSucceeded'], 'true'), succeededOrFailed())"
+            ))
+        }
+    }
+}
+
+Describe 'CI test result completeness' {
+    BeforeAll {
+        $publish = Get-Content (
+            Join-Path $pipelineRoot 'common\templates\steps\publish-test-results-step.yml'
+        ) -Raw
+        $job = Get-Content (
+            Join-Path $pipelineRoot 'common\templates\jobs\ci-run-tests-job.yml'
+        ) -Raw
+    }
+
+    It 'requires each quarantine suite separately without blocking on its failed tests' {
+        # Act
+        $quarantine = $publish.Substring(
+            $publish.IndexOf('- ${{ each architecture in parameters.quarantineArchitectures }}:')
+        )
+
+        # Assert
+        $quarantine | Should -Match ([regex]::Escape(
+            "each suite in split('Unit,Functional,Manual', ',')"
+        ))
+        $quarantine | Should -Match ([regex]::Escape(
+            'testResultsFiles: TestResults/flaky/${{ architecture }}/${{ suite }}/*.trx'
+        ))
+        $quarantine | Should -Match 'failTaskOnMissingResultsFile: true'
+        $quarantine | Should -Match 'failTaskOnFailureToPublishResults: true'
+        $quarantine | Should -Match 'failTaskOnFailedTests: false'
+        $quarantine | Should -Not -Match 'continueOnError: true'
+        $quarantine | Should -Match ([regex]::Escape(
+            "condition: and(eq(variables['setupSucceeded'], 'true'), succeededOrFailed())"
+        ))
+    }
+
+    It 'requires regular CI publication and opts in only enabled test architectures' {
+        # Act
+        $regular = $publish.Substring(0, $publish.IndexOf('- powershell:'))
+
+        # Assert
+        $regular | Should -Match (
+            'if ne\(length\(parameters.quarantineArchitectures\), 0\) \}\}:\r?\n' +
+            '      failTaskOnMissingResultsFile: true\r?\n' +
+            '      failTaskOnFailureToPublishResults: true'
+        )
+        $publish | Should -Match (
+            'name: quarantineArchitectures\r?\n    type: object\r?\n    default: \[\]'
+        )
+        $job | Should -Match (
+            'quarantineArchitectures:\r?\n' +
+            '        - \$\{\{ if eq\(parameters.enableX64Test, true\) \}\}:\r?\n' +
+            '          - x64\r?\n' +
+            '        - \$\{\{ if and\(eq\(parameters.enableX86Test, true\), ' +
+            'eq\(parameters.operatingSystem, ''Windows''\)\) \}\}:\r?\n          - x86'
         )
     }
 }
