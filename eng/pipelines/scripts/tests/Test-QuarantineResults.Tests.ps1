@@ -70,6 +70,57 @@ Describe 'Quarantine result publication eligibility' {
         { & $scriptPath -ResultsPath (Join-Path $resultsPath 'missing') } | Should -Throw
     }
 
+    It 'publishes ordinary xUnit error diagnostics backed by failed case records' {
+        # Arrange
+        Write-TestReport -Path $trx -Outcome 'Failed' -Total 1 `
+            -Results '<UnitTestResult testName="Tests.Case" outcome="Failed" />' `
+            -RunInfos (
+                '<RunInfos><RunInfo outcome="Error"><Text>' +
+                '[xUnit.net 00:00:01.00]     Tests.Case [FAIL]' +
+                '</Text></RunInfo></RunInfos>'
+            )
+
+        # Act
+        & $scriptPath -ResultsPath $resultsPath
+
+        # Assert
+        Should -Invoke Write-Host -ParameterFilter {
+            $Object -eq '##vso[task.setvariable variable=quarantineHasResults]true'
+        } -Times 1 -Exactly
+    }
+
+    It 'rejects an xUnit failure diagnostic without a matching failed case' -ForEach @(
+        @{ TestName = 'Tests.Case'; Outcome = 'Passed' }
+        @{ TestName = 'Tests.OtherCase'; Outcome = 'Failed' }
+    ) {
+        # Arrange
+        Write-TestReport -Path $trx -Outcome 'Failed' -Total 1 `
+            -Results "<UnitTestResult testName=`"$TestName`" outcome=`"$Outcome`" />" `
+            -RunInfos (
+                '<RunInfos><RunInfo outcome="Error"><Text>' +
+                '[xUnit.net 00:00:01.00]     Tests.Case [FAIL]' +
+                '</Text></RunInfo></RunInfos>'
+            )
+
+        # Act / Assert
+        { & $scriptPath -ResultsPath $resultsPath } | Should -Throw '*incomplete or errored*'
+    }
+
+    It 'rejects a host error alongside an ordinary xUnit failure diagnostic' {
+        # Arrange
+        Write-TestReport -Path $trx -Outcome 'Failed' -Total 1 `
+            -Results '<UnitTestResult testName="Tests.Case" outcome="Failed" />' `
+            -RunInfos (
+                '<RunInfos><RunInfo outcome="Error"><Text>' +
+                '[xUnit.net 00:00:01.00]     Tests.Case [FAIL]' +
+                '</Text></RunInfo><RunInfo outcome="Error"><Text>Host failed</Text>' +
+                '</RunInfo></RunInfos>'
+            )
+
+        # Act / Assert
+        { & $scriptPath -ResultsPath $resultsPath } | Should -Throw '*incomplete or errored*'
+    }
+
     It 'rejects missing TRX files instead of treating them as zero matching tests' {
         # Act / Assert
         { & $scriptPath -ResultsPath $resultsPath } | Should -Throw '*No quarantine TRX*'

@@ -124,6 +124,8 @@ artifacts, but not uploaded as test runs because Azure DevOps rejects empty runs
 malformed, or unsuccessful empty reports remain blocking.
 Run summaries and testhost errors are checked even when a report contains test results, so
 partial output from an aborted host cannot be accepted as a completed quarantine run.
+xUnit `[FAIL]` run diagnostics are treated as ordinary test failures only when their exact
+case name matches a failed result in that same TRX; unmatched run errors remain blocking.
 The final gate runs even after failed/skipped dependencies, but not after cancellation.
 Missing or inaccessible results, incomplete runs, and truncated result retrieval fail explicitly.
 Specialized stress, performance, Kerberos, managed-instance, and OneBranch pipelines do not

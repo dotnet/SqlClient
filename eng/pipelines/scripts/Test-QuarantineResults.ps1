@@ -35,9 +35,23 @@ foreach ($file in $files) {
     $namespaces = [System.Xml.XmlNamespaceManager]::new($document.NameTable)
     $namespaces.AddNamespace('t', 'http://microsoft.com/schemas/VisualStudio/TeamTest/2010')
     $summary = $document.SelectSingleNode('/t:TestRun/t:ResultSummary', $namespaces)
-    $runErrors = $document.SelectNodes(
-        '//t:RunInfo[@outcome="Error" or @outcome="Failed" or @outcome="Aborted"]',
-        $namespaces
+    $failedTestNames = @(
+        $document.SelectNodes('/t:TestRun/t:Results/t:UnitTestResult[@outcome="Failed"]', $namespaces) |
+            ForEach-Object { $_.GetAttribute('testName') }
+    )
+
+    # xUnit logs [FAIL] messages as run errors as well as recording failed cases.
+    $runErrors = @(
+        $document.SelectNodes(
+            '//t:RunInfo[@outcome="Error" or @outcome="Failed" or @outcome="Aborted"]',
+            $namespaces
+        ) | Where-Object {
+            $failure = [regex]::Match(
+                $_.InnerText.Trim(), '^\[xUnit\.net [^\]]+\]\s+(?<testName>.+) \[FAIL\]$'
+            )
+            $_.GetAttribute('outcome') -ne 'Error' -or -not $failure.Success -or
+                $failedTestNames -cnotcontains $failure.Groups['testName'].Value
+        }
     )
     if ($null -eq $summary -or
         $summary.GetAttribute('outcome') -notin @('Completed', 'Passed', 'Failed') -or
