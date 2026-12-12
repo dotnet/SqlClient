@@ -29,6 +29,11 @@ parameters:
       - Mac
       - Windows
 
+  # CI callers require separate quarantine results for every enabled architecture.
+  - name: quarantineArchitectures
+    type: object
+    default: []
+
 steps:
 - task: PublishTestResults@2
   displayName: 'Publish Test Results'
@@ -37,15 +42,41 @@ steps:
     mergeTestResults: true
     buildPlatform: '${{parameters.platform }}'
     buildConfiguration: '${{parameters.buildConfiguration }}'
+    ${{ if ne(length(parameters.quarantineArchitectures), 0) }}:
+      failTaskOnMissingResultsFile: true
+      failTaskOnFailureToPublishResults: true
     ${{ if eq(parameters.operatingSystem, 'Windows') }}:
       testResultsFiles: 'TestResults/*.trx'
       testRunTitle: 'Windows Tests'
     ${{ else }}:
-      testResultsFiles: |
-        TestResults/*.trx
-        TestResults/**/*.coverage
+      testResultsFiles: 'TestResults/*.trx'
       testRunTitle: 'Unix Tests'
   condition: succeededOrFailed()
+
+- ${{ each architecture in parameters.quarantineArchitectures }}:
+  - ${{ each suite in split('Unit,Functional,Manual', ',') }}:
+    - task: PowerShell@2
+      displayName: 'Check Quarantine ${{ suite }} Test Results ${{ architecture }}'
+      inputs:
+        targetType: filePath
+        filePath: $(Build.SourcesDirectory)/eng/pipelines/scripts/Test-QuarantineResults.ps1
+        arguments: -ResultsPath "TestResults/flaky/${{ architecture }}/${{ suite }}"
+        pwsh: true
+      condition: and(eq(variables['setupSucceeded'], 'true'), succeededOrFailed())
+
+    - task: PublishTestResults@2
+      displayName: 'Publish Flaky ${{ suite }} Test Results ${{ architecture }}'
+      inputs:
+        testResultsFormat: VSTest
+        mergeTestResults: true
+        buildPlatform: '${{ parameters.platform }}'
+        buildConfiguration: '${{ parameters.buildConfiguration }}'
+        testResultsFiles: TestResults/flaky/${{ architecture }}/${{ suite }}/*.trx
+        testRunTitle: '${{ parameters.operatingSystem }} Flaky ${{ suite }} ${{ architecture }}'
+        failTaskOnMissingResultsFile: true
+        failTaskOnFailureToPublishResults: true
+        failTaskOnFailedTests: false
+      condition: and(eq(variables['setupSucceeded'], 'true'), succeededOrFailed(), eq(variables['quarantineHasResults'], 'true'))
 
 - powershell: |
    cd TestResults

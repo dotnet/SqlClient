@@ -1,0 +1,43 @@
+#################################################################################
+# Licensed to the .NET Foundation under one or more agreements.                 #
+# The .NET Foundation licenses this file to you under the MIT license.          #
+# See the LICENSE file in the project root for more information.                #
+#################################################################################
+
+parameters:
+  - name: dependsOn
+    type: object
+
+  - name: poolName
+    type: string
+
+  - name: poolImage
+    type: string
+
+stages:
+  - stage: test_failure_gate
+    displayName: Check for consistently failing tests
+    dependsOn: ${{ parameters.dependsOn }}
+    condition: not(canceled())
+
+    jobs:
+      - job: test_failure_gate
+        displayName: Aggregate test results across the build
+        pool:
+          name: ${{ parameters.poolName }}
+          demands:
+            - imageOverride -equals ${{ parameters.poolImage }}
+
+        steps:
+          - task: PowerShell@2
+            displayName: Fail tests with failures and no passes
+            inputs:
+              targetType: filePath
+              filePath: $(Build.SourcesDirectory)/eng/pipelines/scripts/Test-FailureGate.ps1
+              pwsh: true
+              arguments: >-
+                -CollectionUri "$(System.CollectionUri)"
+                -Project "$(System.TeamProjectId)"
+                -BuildId $(Build.BuildId)
+            env:
+              SYSTEM_ACCESSTOKEN: $(System.AccessToken)
