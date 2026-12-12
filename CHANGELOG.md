@@ -207,6 +207,15 @@ See the [core release notes](release-notes/8.1/8.1.0-preview1.md) for platform a
 
 ### Fixed
 
+- Fixed corrupted or overlong `nvarchar(max)` values, `ArgumentException`, and hangs during
+  asynchronous reads when a PLP chunk ends in a TDS packet whose one-byte packet ID wraps to
+  zero. This affects packet multiplexing with both
+  `Switch.Microsoft.Data.SqlClient.UseCompatibilityAsyncBehaviour` and
+  `Switch.Microsoft.Data.SqlClient.UseCompatibilityProcessSni` set to `false`.
+  Synchronous reads are unchanged.
+  ([#4925](https://github.com/dotnet/SqlClient/issues/4925),
+  [#4973](https://github.com/dotnet/SqlClient/pull/4973))
+
 - Fixed unread TDS data buffered after PRELOGIN being retained across the TLS upgrade.
   Unread bytes, remaining packet payload, partial headers, and multiplexer partial packets
   now produce a corrupted-TDS parsing error before TLS starts. This applies to full-session
