@@ -77,8 +77,9 @@ Await responder readiness before requesting, and observe its completion during c
 an assertion fails. Readiness alone does not guarantee completion within a socket deadline.
 The receive-completion regression runs in a child process with its sole ThreadPool worker occupied.
 Its peer identifies the caller from the SNI receive-phase trace, then waits for that OS thread to
-block before replying, matching libproc's truncated pthread handle on macOS rather than the
-EventSource OS thread ID. The trace alone precedes the receive call and cannot prevent an early reply.
+block before replying. On macOS it captures the caller's borrowed Mach thread port and queries
+`THREAD_BASIC_INFO` directly, avoiding translation between pthread, libproc, and EventSource IDs.
+The trace alone precedes the receive call and cannot prevent an early reply.
 The transport must still be active when the blocked caller is observed. The synchronous SSRP
 transport keeps the one-second socket deadlines without depending on another completion worker.
 The child releases and drains its worker during cleanup; the runner's ThreadPool settings are never

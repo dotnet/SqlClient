@@ -162,17 +162,32 @@ namespace Microsoft.Data.SqlClient.UnitTests.Utilities
                 return false;
             }
 
-            // ProcessThread.Id truncates the macOS pthread handle to an int.
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+            {
+                // THREAD_BASIC_INFO contains ten integers; run_state is the seventh.
+                const uint ThreadBasicInfo = 3;
+                const int ThreadBasicInfoCount = 10;
+                const int ThreadWaiting = 3;
+                int[] info = new int[ThreadBasicInfoCount];
+                uint count = ThreadBasicInfoCount;
+                int error = GetMachThreadInfo(checked((uint)threadId), ThreadBasicInfo,
+                    info, ref count);
+                if (error != 0 || count != ThreadBasicInfoCount)
+                {
+                    throw new InvalidOperationException(
+                        $"Could not query Mach thread {threadId}: error {error}, count {count}.");
+                }
+
+                return info[6] == ThreadWaiting;
+            }
+
             int processThreadId = unchecked((int)threadId);
             process.Refresh();
             foreach (ProcessThread thread in process.Threads)
             {
                 if (thread.Id == processThreadId)
                 {
-                    // .NET maps Darwin's TH_STATE_WAITING to Standby, not Wait.
-                    return thread.ThreadState == (RuntimeInformation.IsOSPlatform(OSPlatform.OSX)
-                        ? System.Diagnostics.ThreadState.Standby
-                        : System.Diagnostics.ThreadState.Wait);
+                    return thread.ThreadState == System.Diagnostics.ThreadState.Wait;
                 }
             }
 
@@ -180,6 +195,33 @@ namespace Microsoft.Data.SqlClient.UnitTests.Utilities
                 $"The transport's OS thread {threadId} (ProcessThread.Id {processThreadId}) " +
                 "was not found.");
         }
+
+        /// <summary>
+        /// Gets the calling macOS thread's pthread handle.
+        /// </summary>
+        /// <returns>The current pthread handle.</returns>
+        [DllImport("/usr/lib/libSystem.B.dylib", EntryPoint = "pthread_self")]
+        private static extern IntPtr GetCurrentPthread();
+
+        /// <summary>
+        /// Gets a borrowed Mach port identifying a live pthread in this process.
+        /// </summary>
+        /// <param name="thread">The pthread handle.</param>
+        /// <returns>The existing thread port; the caller must not deallocate it.</returns>
+        [DllImport("/usr/lib/libSystem.B.dylib", EntryPoint = "pthread_mach_thread_np")]
+        private static extern uint GetPthreadMachThread(IntPtr thread);
+
+        /// <summary>
+        /// Queries a Mach thread's state without translating libproc or EventSource identifiers.
+        /// </summary>
+        /// <param name="thread">The borrowed port for the live caller thread.</param>
+        /// <param name="flavor">The native thread information flavor.</param>
+        /// <param name="info">The output buffer of 32-bit native integers.</param>
+        /// <param name="count">The buffer capacity, then returned length, in integers.</param>
+        /// <returns>Zero on success, otherwise a Mach error code.</returns>
+        [DllImport("/usr/lib/libSystem.B.dylib", EntryPoint = "thread_info")]
+        private static extern int GetMachThreadInfo(uint thread, uint flavor,
+            [Out] int[] info, ref uint count);
 
         private sealed class ReceiveListener : EventListener
         {
@@ -191,13 +233,6 @@ namespace Microsoft.Data.SqlClient.UnitTests.Utilities
             private long _callerThreadId;
 
             internal long CallerThreadId => Interlocked.Read(ref _callerThreadId);
-
-            /// <summary>
-            /// Gets the calling macOS thread's handle used by libproc enumeration.
-            /// </summary>
-            /// <returns>The pthread handle, not the unique OS thread ID.</returns>
-            [DllImport("/usr/lib/libSystem.B.dylib", EntryPoint = "pthread_self")]
-            private static extern IntPtr GetCurrentPthread();
 
             protected override void OnEventSourceCreated(EventSource eventSource)
             {
@@ -215,9 +250,9 @@ namespace Microsoft.Data.SqlClient.UnitTests.Utilities
                     message.EndsWith("Waiting for UDP Client to fetch Port info.",
                         StringComparison.Ordinal))
                 {
-                    // macOS Process.Threads uses pthread handles, not EventSource's unique OS IDs.
+                    // Mach ports avoid macOS libproc/EventSource identifier translation.
                     long callerThreadId = RuntimeInformation.IsOSPlatform(OSPlatform.OSX)
-                        ? GetCurrentPthread().ToInt64()
+                        ? GetPthreadMachThread(GetCurrentPthread())
                         : (long)s_osThreadIdProperty.GetValue(eventData)!;
                     Interlocked.Exchange(ref _callerThreadId, callerThreadId);
                 }
