@@ -155,7 +155,7 @@ namespace Microsoft.Data.SqlClient.ManagedSni
             return requestPacket;
         }
 
-        private class SsrpResult
+        internal class SsrpResult
         {
             public byte[] ResponsePacket;
             public Exception Error;
@@ -290,6 +290,14 @@ namespace Microsoft.Data.SqlClient.ManagedSni
         /// <param name="allIPsInParallel">query all resolved IP addresses in parallel</param>
         /// <returns>response packet from UDP server</returns>
         private static SsrpResult SendUDPRequest(IPAddress[] ipAddresses, int port, byte[] requestPacket, bool allIPsInParallel)
+            => SendUDPRequest(ipAddresses, port, requestPacket, allIPsInParallel, SendUDPRequest);
+
+        internal static SsrpResult SendUDPRequest(
+            IPAddress[] ipAddresses,
+            int port,
+            byte[] requestPacket,
+            bool allIPsInParallel,
+            Func<IPEndPoint, byte[], SsrpResult> sendRequest)
         {
             if (ipAddresses.Length == 0)
             {
@@ -305,7 +313,7 @@ namespace Microsoft.Data.SqlClient.ManagedSni
                     IPEndPoint endPoint = new IPEndPoint(ipAddresses[i], port);
                     // The caller blocks below, so request workers must not inherit its scheduler.
                     tasks.Add(Task.Factory.StartNew<SsrpResult>(
-                        () => SendUDPRequest(endPoint, requestPacket),
+                        () => sendRequest(endPoint, requestPacket),
                         cts.Token, TaskCreationOptions.None, TaskScheduler.Default));
                 }
 
@@ -334,7 +342,7 @@ namespace Microsoft.Data.SqlClient.ManagedSni
             {
                 // If not parallel, use the first IP address provided
                 IPEndPoint endPoint = new IPEndPoint(ipAddresses[0], port);
-                return SendUDPRequest(endPoint, requestPacket);
+                return sendRequest(endPoint, requestPacket);
             }
         }
 
