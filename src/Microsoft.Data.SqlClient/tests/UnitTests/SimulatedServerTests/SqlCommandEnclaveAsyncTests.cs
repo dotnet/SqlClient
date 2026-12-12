@@ -6,6 +6,7 @@
 
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Data;
 using System.Reflection;
 using System.Security.Cryptography;
@@ -15,6 +16,7 @@ using Microsoft.Data.Common;
 using Microsoft.Data.ProviderBase;
 using Microsoft.Data.SqlClient.Connection;
 using Microsoft.Data.SqlClient.Parser;
+using Microsoft.Data.SqlClient.UnitTests.Utilities;
 using Microsoft.SqlServer.TDS;
 using Microsoft.SqlServer.TDS.Done;
 using Microsoft.SqlServer.TDS.EndPoint;
@@ -155,6 +157,296 @@ namespace Microsoft.Data.SqlClient.UnitTests.SimulatedServerTests
             Assert.Equal(0, GetAsyncCount((SqlConnectionInternal)fixture.Connection.InnerConnection));
             Assert.Equal(1, fixture.Provider.AsyncCalls);
             Assert.Equal(0, fixture.Provider.SyncCalls);
+        }
+
+        /// <summary>
+        /// Completed preparation with pending enclave keys must still use the asynchronous reader
+        /// continuation, so package keys load through the asynchronous provider API instead of
+        /// the caller's thread.
+        /// </summary>
+        [Fact]
+        public async Task ExecuteReaderAsync_PendingEnclaveKeys_LoadsKeysAsync()
+        {
+            // Arrange
+            // A warm session completes preparation inline and seeds a package key that the
+            // provider holds pending; its synchronous API throws.
+            using Fixture fixture = new Fixture();
+            using SqlCommand command = fixture.CreateCommand();
+            using CancellationTokenSource cancellation = new CancellationTokenSource();
+            command.SetBatchRPCMode(true, 1);
+            command.AddBatchCommand(new SqlBatchCommand("SELECT 1",
+                columnEncryptionSetting: SqlCommandColumnEncryptionSetting.Enabled));
+            command.SetBatchRPCModeReadyToExecute();
+            PendingKeyStoreProvider keyProvider = new PendingKeyStoreProvider();
+            fixture.Connection.RegisterColumnEncryptionKeyStoreProvidersOnConnection(
+                new Dictionary<string, SqlColumnEncryptionKeyStoreProvider>
+                {
+                    ["PENDING_PACKAGE_KEY"] = keyProvider
+                });
+            SqlTceCipherInfoEntry entry = new SqlTceCipherInfoEntry(0);
+            entry.Add(Guid.NewGuid().ToByteArray(), 42, 7, 1, 3,
+                "pending-package-key", "PENDING_PACKAGE_KEY", "RSA_OAEP");
+            fixture.Provider.CacheHit = true;
+            fixture.Provider.SyncCacheHit = true;
+            fixture.Provider.OnCacheHit = () =>
+            {
+                command.keysToBeSentToEnclave =
+                    new ConcurrentDictionary<int, SqlTceCipherInfoEntry>();
+                Assert.True(command.keysToBeSentToEnclave.TryAdd(0, entry));
+            };
+            SqlConnectionInternal inner = (SqlConnectionInternal)fixture.Connection.InnerConnection;
+
+            try
+            {
+                // Act
+                Task<SqlDataReader> operation = command.ExecuteReaderAsync(cancellation.Token);
+                await await Task.WhenAny(keyProvider.Entered.Task, operation);
+
+                // Assert
+                // The key load reached the asynchronous API and holds the execution pending.
+                Assert.False(operation.IsCompleted);
+                Assert.Equal(cancellation.Token, keyProvider.Token);
+
+                // Canceling the pending key load releases the execution.
+                cancellation.Cancel();
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => operation);
+            }
+            finally
+            {
+                // Cleanup
+                keyProvider.Completion.TrySetResult(new byte[32]);
+            }
+
+            Assert.False((bool)GetField(command, "_enclaveAttestationInProgress"));
+            Assert.Equal(0, GetAsyncCount(inner));
+        }
+
+        /// <summary>
+        /// Changing the connection while package keys load must be rejected, and the command must
+        /// complete and accept a connection once the key load is released.
+        /// </summary>
+        [Fact]
+        public async Task Execute_PendingPackageKey_ConnectionSetterThrows()
+        {
+            // Arrange
+            // The released execution sends its batch as an RPC.
+            using TdsServer server = StartRpcServer();
+            using Fixture fixture = new Fixture(server);
+            using SqlCommand command = fixture.CreateCommand();
+            PendingKeyStoreProvider keyProvider = new PendingKeyStoreProvider();
+            Task execution = StartPendingPackageExecution(fixture, command, keyProvider);
+            try
+            {
+                await Bounded(Task.WhenAny(keyProvider.Entered.Task, execution).Unwrap());
+
+                // Act
+                Exception error = Record.Exception(() => command.Connection = null);
+
+                // Assert
+                // The guard holds while the key store call is pending.
+                Assert.IsType<InvalidOperationException>(error);
+                Assert.Same(fixture.Connection, command.Connection);
+                Assert.True((bool)GetField(command, "_enclaveAttestationInProgress"));
+
+                // Releasing the key lets the original execution finish and clears the guard.
+                keyProvider.Completion.SetResult(new byte[32]);
+                await Bounded(execution);
+                Assert.False((bool)GetField(command, "_enclaveAttestationInProgress"));
+            }
+            finally
+            {
+                // Cleanup
+                keyProvider.Completion.TrySetResult(new byte[32]);
+            }
+
+            // The completed execution released its reservation, and the command can be rebound
+            // once the guard is released.
+            Assert.Equal(
+                0, GetAsyncCount((SqlConnectionInternal)fixture.Connection.InnerConnection));
+            command.Connection = fixture.Connection;
+            Assert.Same(fixture.Connection, command.Connection);
+        }
+
+        /// <summary>
+        /// An overlapping execution of the same command while package keys load must be rejected,
+        /// and the original execution must still complete.
+        /// </summary>
+        [Fact]
+        public async Task Execute_PendingPackageKey_SecondExecutionThrows()
+        {
+            // Arrange
+            // The released execution sends its batch as an RPC.
+            using TdsServer server = StartRpcServer();
+            using Fixture fixture = new Fixture(server);
+            using SqlCommand command = fixture.CreateCommand();
+            PendingKeyStoreProvider keyProvider = new PendingKeyStoreProvider();
+            Task execution = StartPendingPackageExecution(fixture, command, keyProvider);
+            try
+            {
+                await Bounded(Task.WhenAny(keyProvider.Entered.Task, execution).Unwrap());
+
+                // Act
+                Task<SqlDataReader> second = command.ExecuteReaderAsync();
+
+                // Assert
+                // The overlapping execution fails without disturbing the pending one. Bound the
+                // wait so an unguarded second execution blocked on the key fails instead of hanging.
+                Assert.Same(
+                    second, await Task.WhenAny(second, Task.Delay(TimeSpan.FromSeconds(30))));
+                await Assert.ThrowsAsync<InvalidOperationException>(() => second);
+                Assert.False(execution.IsCompleted);
+
+                // Releasing the key lets the original execution finish.
+                keyProvider.Completion.SetResult(new byte[32]);
+                await Bounded(execution);
+                Assert.False((bool)GetField(command, "_enclaveAttestationInProgress"));
+            }
+            finally
+            {
+                // Cleanup
+                keyProvider.Completion.TrySetResult(new byte[32]);
+            }
+
+            // The completed execution released its reservation, and the rejected one took none.
+            Assert.Equal(
+                0, GetAsyncCount((SqlConnectionInternal)fixture.Connection.InnerConnection));
+        }
+
+        /// <summary>
+        /// Switching the connection's database while package keys load must stop the execution,
+        /// because the keys and metadata were prepared for the original database.
+        /// </summary>
+        [Fact]
+        public async Task Execute_PendingPackageKey_DatabaseChangeThrows()
+        {
+            // Arrange
+            // The server answers USE batches so ChangeDatabase moves the client.
+            TdsServerArguments arguments = new TdsServerArguments();
+            using TdsServer server =
+                new TdsServer(new UseDatabaseQueryEngine(arguments), arguments);
+            server.Start();
+            using Fixture fixture = new Fixture(server);
+            using SqlCommand command = fixture.CreateCommand();
+            PendingKeyStoreProvider keyProvider = new PendingKeyStoreProvider();
+            Task execution = StartPendingPackageExecution(fixture, command, keyProvider);
+            try
+            {
+                await Bounded(Task.WhenAny(keyProvider.Entered.Task, execution).Unwrap());
+                fixture.Connection.ChangeDatabase("OtherDatabase");
+                Assert.Equal("OtherDatabase", fixture.Connection.Database);
+
+                // Act
+                keyProvider.Completion.SetResult(new byte[32]);
+
+                // Assert
+                InvalidOperationException error =
+                    await Assert.ThrowsAsync<InvalidOperationException>(() => execution);
+                Assert.Equal(
+                    SQL.CannotModifyPropertyAsyncOperationInProgress(
+                        nameof(SqlConnection.Database)).Message,
+                    error.Message);
+                Assert.False((bool)GetField(command, "_enclaveAttestationInProgress"));
+                Assert.Equal(
+                    0, GetAsyncCount((SqlConnectionInternal)fixture.Connection.InnerConnection));
+            }
+            finally
+            {
+                // Cleanup
+                keyProvider.Completion.TrySetResult(new byte[32]);
+            }
+        }
+
+        /// <summary>
+        /// A transaction begun on the connection while package keys load must stop execution of
+        /// a command that is not bound to it, and leave the command reusable.
+        /// </summary>
+        [Fact]
+        public async Task Execute_PendingPackageKey_BeginTransactionThrows()
+        {
+            // Arrange
+            using Fixture fixture = new Fixture();
+            using SqlCommand command = fixture.CreateCommand();
+            PendingKeyStoreProvider keyProvider = new PendingKeyStoreProvider();
+            Task execution = StartPendingPackageExecution(fixture, command, keyProvider);
+            SqlConnectionInternal inner = (SqlConnectionInternal)fixture.Connection.InnerConnection;
+            try
+            {
+                await Bounded(Task.WhenAny(keyProvider.Entered.Task, execution).Unwrap());
+
+                // The simulated server has no transaction manager, so record the API
+                // transaction directly on the idle session.
+                SqlTransaction transaction = new SqlTransaction(
+                    inner, fixture.Connection, IsolationLevel.ReadCommitted, null);
+                inner.Parser.CurrentTransaction = transaction.InternalTransaction;
+
+                // Act
+                keyProvider.Completion.SetResult(new byte[32]);
+
+                // Assert
+                InvalidOperationException error =
+                    await Assert.ThrowsAsync<InvalidOperationException>(() => execution);
+                Assert.Equal(
+                    ADP.TransactionRequired(nameof(SqlCommand.BeginExecuteReader)).Message,
+                    error.Message);
+                Assert.False((bool)GetField(command, "_enclaveAttestationInProgress"));
+                Assert.Equal(0, GetAsyncCount(inner));
+
+                // The command accepts the transaction once the failed execution released it.
+                command.Transaction = transaction;
+                Assert.Same(transaction, command.Transaction);
+            }
+            finally
+            {
+                // Cleanup
+                // Detach the recorded transaction so closing the connection sends no rollback.
+                keyProvider.Completion.TrySetResult(new byte[32]);
+                inner.Parser.CurrentTransaction = null;
+            }
+        }
+
+        /// <summary>
+        /// Starts asynchronous execution of a parameterless enclave batch whose warm session needs
+        /// a package key that the given provider holds pending, and returns the execution task.
+        /// </summary>
+        private static Task<SqlDataReader> StartPendingPackageExecution(
+            Fixture fixture, SqlCommand command, PendingKeyStoreProvider keyProvider)
+        {
+            command.SetBatchRPCMode(true, 1);
+            command.AddBatchCommand(new SqlBatchCommand("SELECT 1",
+                columnEncryptionSetting: SqlCommandColumnEncryptionSetting.Enabled));
+            command.SetBatchRPCModeReadyToExecute();
+            fixture.Connection.RegisterColumnEncryptionKeyStoreProvidersOnConnection(
+                new Dictionary<string, SqlColumnEncryptionKeyStoreProvider>
+                {
+                    ["PENDING_PACKAGE_KEY"] = keyProvider
+                });
+            SqlTceCipherInfoEntry entry = new SqlTceCipherInfoEntry(0);
+            entry.Add(Guid.NewGuid().ToByteArray(), 42, 7, 1, 3,
+                "pending-package-key", "PENDING_PACKAGE_KEY", "RSA_OAEP");
+            fixture.Provider.CacheHit = true;
+            fixture.Provider.SyncCacheHit = true;
+            fixture.Provider.OnCacheHit = () =>
+            {
+                command.keysToBeSentToEnclave = new ConcurrentDictionary<int, SqlTceCipherInfoEntry>();
+                Assert.True(command.keysToBeSentToEnclave.TryAdd(0, entry));
+            };
+            return command.ExecuteReaderAsync();
+        }
+
+        /// <summary>Starts a server that answers RPC batches with an empty result.</summary>
+        private static TdsServer StartRpcServer()
+        {
+            TdsServerArguments arguments = new TdsServerArguments();
+            TdsServer server = new TdsServer(new RpcQueryEngine(arguments), arguments);
+            server.Start();
+            return server;
+        }
+
+        /// <summary>Waits for a task, failing instead of hanging if it does not complete.</summary>
+        private static async Task Bounded(Task task)
+        {
+            Assert.Same(task, await Task.WhenAny(task, Task.Delay(TimeSpan.FromSeconds(30))));
+            await task;
         }
 
         /// <summary>Independent fixtures must not share mutated options even when their server endpoint matches.</summary>
@@ -1041,6 +1333,26 @@ namespace Microsoft.Data.SqlClient.UnitTests.SimulatedServerTests
             _ => command.ExecuteXmlReaderAsync(token)
         };
 
+        /// <summary>Answers RPC requests with an empty result.</summary>
+        private sealed class RpcQueryEngine : QueryEngine
+        {
+            internal RpcQueryEngine(TdsServerArguments arguments)
+                : base(arguments)
+            {
+            }
+
+            /// <summary>Returns DONE for any RPC request.</summary>
+            /// <param name="session">The connected test session.</param>
+            /// <param name="request">The RPC request.</param>
+            /// <returns>An empty response.</returns>
+            public override TDSMessageCollection ExecuteRPC(ITDSServerSession session, TDSMessage request)
+            {
+                TDSMessage response = new TDSMessage(TDSMessageType.Response);
+                response.Add(new TDSDoneToken(TDSDoneTokenStatusType.Final));
+                return new TDSMessageCollection { response };
+            }
+        }
+
         /// <summary>Withholds query responses so reservation assertions cannot race reader completion.</summary>
         private sealed class GatedQueryEngine : QueryEngine
         {
@@ -1208,6 +1520,35 @@ namespace Microsoft.Data.SqlClient.UnitTests.SimulatedServerTests
             }
         }
 
+        /// <summary>Suspends enclave-package key loading without blocking the command caller.</summary>
+        private sealed class PendingKeyStoreProvider : SqlColumnEncryptionKeyStoreProvider
+        {
+            internal readonly TaskCompletionSource<bool> Entered =
+                new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            internal readonly TaskCompletionSource<byte[]> Completion =
+                new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+            internal CancellationToken Token;
+
+            /// <summary>
+            /// Signals that package generation reached asynchronous key loading, and cancels the
+            /// pending load when the caller's token is canceled.
+            /// </summary>
+            public override Task<byte[]> DecryptColumnEncryptionKeyAsync(
+                string path, string algorithm, byte[] key, CancellationToken cancellationToken = default)
+            {
+                Token = cancellationToken;
+                cancellationToken.Register(() => Completion.TrySetCanceled(cancellationToken));
+                Entered.SetResult(true);
+                return Completion.Task;
+            }
+
+            public override byte[] DecryptColumnEncryptionKey(string path, string algorithm, byte[] key) =>
+                throw new InvalidOperationException("Package key loading must use the asynchronous provider API.");
+
+            public override byte[] EncryptColumnEncryptionKey(string path, string algorithm, byte[] key) =>
+                throw new NotSupportedException();
+        }
+
         /// <summary>
         /// Suspends one provider operation until explicitly faulted or canceled by its caller.
         /// </summary>
@@ -1219,6 +1560,7 @@ namespace Microsoft.Data.SqlClient.UnitTests.SimulatedServerTests
             internal bool CacheHit;
             internal Action OnCacheHit;
             internal Action OnSyncLookup;
+            internal bool SyncCacheHit;
             internal readonly SqlEnclaveSession Session = new SqlEnclaveSession(new byte[32], 42);
             internal readonly byte[] CustomData = { 2, 3 };
             internal CancellationToken Token;
@@ -1324,6 +1666,14 @@ namespace Microsoft.Data.SqlClient.UnitTests.SimulatedServerTests
             {
                 SyncCalls++;
                 OnSyncLookup?.Invoke();
+                if (SyncCacheHit)
+                {
+                    session = Session;
+                    counter = 42;
+                    customData = CustomData;
+                    customDataLength = CustomData.Length;
+                    return;
+                }
                 throw Error;
             }
 
