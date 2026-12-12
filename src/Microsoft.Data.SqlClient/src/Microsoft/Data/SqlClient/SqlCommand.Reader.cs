@@ -7,6 +7,7 @@ using System.Data;
 using System.Data.Common;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Data.Common;
@@ -539,10 +540,12 @@ namespace Microsoft.Data.SqlClient
             rpc.systemParamOptions[0] = TdsEnums.RPC_PARAM_BYREF;
 
             // @batch_params
+            _preparedBoundedAnsiParameters?.Clear();
             string paramList = BuildParamList(
                 _stateObj.Parser,
                 _parameters,
-                includeReturnValue: false);
+                includeReturnValue: false,
+                preparing: true);
             sqlParam = rpc.systemParams[1];
             // @TODO: This pattern is used quite a bit - it could be factored out
             sqlParam.SqlDbType = (paramList.Length << 1) <= TdsEnums.TYPE_SIZE_LIMIT
@@ -564,6 +567,29 @@ namespace Microsoft.Data.SqlClient
 
             SetUpRPCParameters(rpc, inSchema: false, _parameters);
             return rpc;
+        }
+
+        private bool RequiresAnsiWriteReprepare(TdsParser parser)
+        {
+            if (_execType != EXECTYPE.PREPARED || _preparedBoundedAnsiParameters == null)
+            {
+                return false;
+            }
+
+            foreach ((int index, int byteCapacity) in _preparedBoundedAnsiParameters)
+            {
+                SqlParameter parameter = _parameters[index];
+                parameter.Validate(index, isCommandProc: false);
+                Encoding encoding = SqlParameter.GetAnsiPromotionEncoding(
+                    parameter.InternalMetaType, parser._defaultEncoding);
+                if (encoding != null && (parameter.CoercedValueIsDataFeed ||
+                    parameter.GetAnsiByteCountForWrite(encoding, parameter.GetActualSize()) > byteCapacity))
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         /// <summary>
@@ -1472,13 +1498,12 @@ namespace Microsoft.Data.SqlClient
                 else if (CommandType is CommandType.Text)
                 {
                     // @TODO: Execute as RPC (or text with parameters)
-                    if (IsDirty)
+                    if (IsDirty || RequiresAnsiWriteReprepare(_stateObj.Parser))
                     {
                         // Can have cached metadata if dirty because of parameters
                         Debug.Assert(_cachedMetaData == null || !_dirty, "dirty query should not have cached metadata!");
 
-                        // Someone changed the command text or the parameter schema so we must
-                        // unprepare the command
+                        // The command text or an effective parameter declaration has changed.
                         // remember that IsDirty includes test for IsPrepared! @TODO: Very confusing!
                         if (_execType is EXECTYPE.PREPARED)
                         {

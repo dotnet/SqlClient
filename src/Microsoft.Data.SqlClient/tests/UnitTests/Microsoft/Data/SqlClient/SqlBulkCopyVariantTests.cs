@@ -6,8 +6,10 @@ using System;
 using System.Collections.Generic;
 using System.Data.SqlTypes;
 using System.Reflection;
+using System.Text;
 using Microsoft.Data.SqlClient.Parser;
 using Microsoft.Data.SqlClient.Parser.Tokens;
+using Microsoft.Data.SqlClient.Tests.Common;
 using Xunit;
 
 namespace Microsoft.Data.SqlClient.UnitTests
@@ -15,6 +17,7 @@ namespace Microsoft.Data.SqlClient.UnitTests
     /// <summary>
     /// Guards the type identity and wire representation of bulk-copy variant values.
     /// </summary>
+    [Collection(AppContextSwitchTestCollection.Name)]
     public class SqlBulkCopyVariantTests : IDisposable
     {
         private readonly TdsParser _parser = new TdsParser(false, false);
@@ -23,6 +26,32 @@ namespace Microsoft.Data.SqlClient.UnitTests
         /// Releases the parser state after each wire-format test.
         /// </summary>
         public void Dispose() => _parser._physicalStateObj.Dispose();
+
+        /// <summary>Verifies both variant lengths include both bytes of the CP932 best fit.</summary>
+        [Fact]
+        public void WriteSqlVariantDataRowValue_Cp932BestFit_DeclaresFullPayload()
+        {
+            // Arrange
+            using LocalAppContextSwitchesHelper switches = new();
+            switches.UseSqlServerCodePageConversion = true;
+            _parser._defaultEncoding = Encoding.GetEncoding(932);
+            typeof(TdsParser).GetField("_defaultCollation", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .SetValue(_parser, new SqlCollation(1041, 0));
+            TdsParserStateObject state = _parser._physicalStateObj;
+            state.SetPacketSize(8192);
+            int start = state._outBytesUsed;
+            string value = new string('a', 4000) + "\u3099";
+
+            // Act
+            _parser.WriteSqlVariantDataRowValue(value, state);
+
+            // Assert
+            Assert.Equal(TdsEnums.SQLBIGVARCHAR, state._outBuff[start + 4]);
+            Assert.Equal(4002, BitConverter.ToUInt16(state._outBuff, start + 11));
+            Assert.Equal(state._outBytesUsed - start - 4, BitConverter.ToInt32(state._outBuff, start));
+            Assert.Equal(0x81, state._outBuff[state._outBytesUsed - 2]);
+            Assert.Equal(0x4A, state._outBuff[state._outBytesUsed - 1]);
+        }
 
         /// <summary>
         /// Money must retain its type through validation and use the signed, scaled money payload.
