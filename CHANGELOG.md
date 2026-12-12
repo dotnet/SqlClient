@@ -6,6 +6,273 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 
 > **Note:** Releases are sorted in reverse chronological order (newest first).
 
+## [Preview Release 8.1.0-preview1]
+
+See the [core release notes](release-notes/8.1/8.1.0-preview1.md) for platform and dependency details.
+
+### Added
+
+#### Negotiated connection encryption information
+
+*What Changed:*
+
+- Added `SqlConnection.EncryptionInfo`, `SqlException.EncryptionInfo`,
+  `SqlConnectionEncryptionInfo`, `SqlConnectionEncryptionMode`, and
+  `SqlServerCertificateValidationErrors`. Snapshots now report the negotiated encryption
+  mode and the TLS protocol when available.
+  ([#2353](https://github.com/dotnet/SqlClient/issues/2353),
+  [#4830](https://github.com/dotnet/SqlClient/pull/4830),
+  [#5043](https://github.com/dotnet/SqlClient/pull/5043),
+  [#4831](https://github.com/dotnet/SqlClient/pull/4831))
+- Managed SNI now also records the presented leaf certificate, effective certificate-validation
+  verdict, original callback chain-status flags, and negotiated cipher suite during the TLS
+  handshake. Observed values are available on successful opens and on certificate-validation
+  failures through the existing snapshots. (net10.0, managed SNI only)
+  ([#4835](https://github.com/dotnet/SqlClient/pull/4835))
+- Native SNI on Windows can also record the presented leaf certificate, validation verdict,
+  chain status, server-selected TLS protocol, and cipher suite when the loaded native library
+  provides compatible certificate-information exports. This includes .NET Framework.
+  Missing exports leave the affected details unavailable without preventing connections.
+  ([#4836](https://github.com/dotnet/SqlClient/pull/4836))
+
+*Who Benefits:*
+
+- Tools such as SQL Server Management Studio can display observed encryption details for
+  open connections and diagnose failed opens without parsing localized exception messages.
+
+*Impact:*
+
+- `NegotiatedEncryptionMode` distinguishes `None`, `LoginOnly`, `Full`, and `Strict`;
+  `NegotiatedEncryptionProtocol` reports the TLS version when the transport supplies it.
+  An open connection exposes its physical connection's immutable snapshot, including pooled
+  reuse and MARS. Before a successful open and after close/disposal, the snapshot is empty.
+- A `SqlException` raised during opening carries values observed for the final physical
+  attempt, or the published snapshot if pooled-checkout reset/enlistment fails. Retry, redirect,
+  and failover attempts do not leak earlier values. The selected mode can be available even
+  when the TLS handshake fails; a protocol not observed before failure remains `null`.
+  Exceptions from later commands and deserialized exceptions retain empty snapshots.
+- When captured, `NegotiatedCipherSuite` and `NegotiatedCipherSuiteId` report the observed
+  TLS cipher suite. `ValidationErrors` reports `None` when validation passes or flags such as
+  `ChainError`, `HostNameMismatch`, and `PinnedCertificateMismatch` when evaluated.
+  `ChainStatus` combines the original TLS callback's chain flags, without additional validation.
+  Certificate-validation failures retain the protocol and cipher suite observed before failure.
+- `GetServerCertificate()` returns a new caller-owned leaf certificate with no private key.
+  Capture also occurs when `TrustServerCertificate` bypasses validation, but validation errors
+  and chain status remain `null` in that case. With `ServerCertificate` pinning, chain status is
+  unavailable because the chain is not consulted; an unreadable pin leaves the verdict unavailable.
+- A `null` certificate means unavailable, not necessarily absent: its encoding may be unreadable,
+  undecodable, or larger than 64 KiB. Oversized certificates are not retained or truncated.
+  Validation errors and chain status may still be available when the certificate is not.
+- **Native SNI dependency:** the managed interop requires compatible
+  `SNIGetCertValidationInfoWrapper` and `SNIGetServerCertificateWrapper` exports.
+  Do not infer export availability from the managed package version or the native dependency
+  floor alone. Missing or unusable native reports leave the corresponding fields `null`;
+  an unavailable certificate does not prevent other reported fields from being retained.
+  Unavailable values do not establish security or success. These diagnostics do not replace
+  certificate validation or authorize bypassing it; capture does not change trust decisions,
+  exception messages, or tracing.
+- `NegotiatedCipherSuiteId` is available on both runtime targets; the strongly typed
+  `NegotiatedCipherSuite` property is net10.0 only. TLS validation policy is unchanged.
+
+### Changed
+
+#### Restored default failover-partner alternation after login errors
+
+*What Changed:*
+
+- `Switch.Microsoft.Data.SqlClient.UseLegacyFailoverAlternationOnLoginSqlErrors` now defaults
+  to `true`, restoring partner alternation after login-phase SQL errors when the parser is
+  not closed. This restores behavior changed in 7.1.
+  ([#5029](https://github.com/dotnet/SqlClient/issues/5029),
+  [#5138](https://github.com/dotnet/SqlClient/pull/5138))
+
+*Who Benefits:*
+
+- Applications using `Failover Partner` for database mirroring can reach the new primary
+  after a role change instead of stopping on a login error from the other partner.
+  This also addresses the reported listenerless Basic Availability Group scenario.
+
+*Impact:*
+
+- The restored default applies to `Open` and `OpenAsync`. Explicitly set the switch to `false`
+  before using SqlClient to retain the 7.1 login-error guard; its value is cached on first use.
+  Existing terminal authentication-error and timeout stop conditions remain unchanged.
+
+#### Configured certificate validation also applies to login-only TLS
+
+*What Changed:*
+
+- With `Encrypt=Optional`, `ServerCertificate` is now checked during login-only TLS when
+  `TrustServerCertificate=false`, before the login packet is sent. A configured certificate
+  also requires TLS: an unencrypted connection fails with the existing encryption-not-supported
+  error rather than silently ignoring the certificate.
+  ([#5164](https://github.com/dotnet/SqlClient/pull/5164))
+
+*Who Benefits:*
+
+- Applications relying on an explicitly configured server certificate receive the same
+  validation in login-only and full-session TLS.
+
+*Impact:*
+
+- **Intentional compatibility change:** affected `Open`/`OpenAsync` calls now fail for a
+  mismatched, unreadable, or invalid certificate file, or when no TLS can be negotiated.
+  Correct the certificate configuration rather than depending on it being ignored.
+  Matching certificates, connections without `ServerCertificate`, and existing Mandatory,
+  Strict, access-token, and `TrustServerCertificate=true` behavior are unchanged.
+
+#### Pre-login diagnostics without TLS
+
+*What Changed:*
+
+- The existing EventSource Trace keyword now records whether a no-TLS PRELOGIN response
+  omitted the encryption option or explicitly reported encryption as unsupported.
+  ([#5166](https://github.com/dotnet/SqlClient/pull/5166))
+
+*Who Benefits:*
+
+- Applications diagnosing unencrypted connections can distinguish the server's PRELOGIN
+  response without capturing endpoint, connection-string, or certificate data in this trace.
+
+*Impact:*
+
+- Enable the existing tracing facility; no new switch is required. Negotiation, acceptance,
+  validation, exception behavior, default tracing settings, and public APIs are unchanged.
+
+#### Asynchronous key-store calls during parameter discovery and query-metadata cache hits
+
+*What Changed:*
+
+- Always Encrypted parameter discovery now awaits the provider's existing
+  `DecryptColumnEncryptionKeyAsync` and `VerifyColumnMasterKeyMetadataAsync` methods
+  during asynchronous command execution, passing the caller's cancellation token.
+  This applies to `ExecuteReaderAsync`, `ExecuteNonQueryAsync`, `ExecuteXmlReaderAsync`,
+  and the shared reader path used by `ExecuteScalarAsync`. Synchronous commands continue
+  to call synchronous provider methods.
+  ([#3672](https://github.com/dotnet/SqlClient/issues/3672),
+  [#5077](https://github.com/dotnet/SqlClient/pull/5077),
+  [#5079](https://github.com/dotnet/SqlClient/pull/5079),
+  [#5080](https://github.com/dotnet/SqlClient/pull/5080))
+- The global column-encryption-key cache now shares a per-key load gate between synchronous
+  and asynchronous callers. Concurrent misses for the same key reuse a successful cached
+  decryption; different keys can load independently. A zero cache TTL bypasses the load gate.
+- Asynchronous commands reusing cached query metadata now also await key-store calls with
+  the caller's cancellation token. Stale key metadata evicts the probed cache entry and falls
+  back to parameter discovery; cancellation leaves otherwise-valid metadata cached.
+  ([#5081](https://github.com/dotnet/SqlClient/pull/5081))
+
+*Who Benefits:*
+
+- Applications using asynchronous key-store providers, including Azure Key Vault, can await
+  key-service I/O during parameter discovery instead of blocking on synchronous provider calls.
+- Workloads loading different encryption keys no longer serialize all global-cache misses.
+
+*Impact:*
+
+- **Provider compatibility:** custom `SqlColumnEncryptionKeyStoreProvider` implementations
+  must be thread-safe. Removing the global cache lock allows `DecryptColumnEncryptionKey`
+  calls for different keys, and uncached loads, to run concurrently even for synchronous commands.
+- Providers that do not override the async methods retain the base class's synchronous fallback;
+  an async command alone does not make those provider calls nonblocking.
+- Parameter discovery still loads keys sequentially within a command. Key-store cancellation
+  propagates without being wrapped as a key-decryption or signature-verification failure.
+  The command remains busy while provider I/O is pending.
+- During cached-key loading, changing the command's connection or transaction and starting
+  another execution are rejected. The driver revalidates the connection/database context and
+  transaction binding before fallback parameter discovery and execution. Cancellation or
+  failure releases the setup guard.
+- Result-set key loading, bulk-copy key loading, enclave-package generation, cryptography,
+  and serialization can still run synchronously.
+  No new public API or end-to-end async guarantee is introduced.
+  See [asynchronous Always Encrypted operations](doc/always-encrypted-async.md).
+
+#### Localized authentication diagnostics
+
+- Authentication configuration and provider-registration messages now include translations
+  for the nine diagnostics previously present only in English in the 13 Abstractions satellite
+  resource sets. Existing translations are also refreshed. Authentication contracts and
+  exception types are unchanged; exact localized message text can change.
+  See the Abstractions companion notes.
+  ([#5120](https://github.com/dotnet/SqlClient/pull/5120),
+  [#5190](https://github.com/dotnet/SqlClient/pull/5190))
+
+#### Updated .NET dependencies
+
+- Updated .NET package dependency minimums from `10.0.15` to `10.0.16`,
+  including `System.Text.Json` for net462 and netstandard2.0 to address
+  [CVE-2026-128145](https://github.com/advisories/GHSA-jhxf-6qff-p2jg).
+  The companion packages also update their applicable dependency minimums; target frameworks
+  and public APIs are unchanged.
+  ([#5230](https://github.com/dotnet/SqlClient/pull/5230))
+
+### Fixed
+
+- Fixed corrupted or overlong `nvarchar(max)` values, `ArgumentException`, and hangs during
+  asynchronous reads when a PLP chunk ends in a TDS packet whose one-byte packet ID wraps to
+  zero. This affects packet multiplexing with both
+  `Switch.Microsoft.Data.SqlClient.UseCompatibilityAsyncBehaviour` and
+  `Switch.Microsoft.Data.SqlClient.UseCompatibilityProcessSni` set to `false`.
+  Synchronous reads are unchanged.
+  ([#4925](https://github.com/dotnet/SqlClient/issues/4925),
+  [#4973](https://github.com/dotnet/SqlClient/pull/4973))
+
+- Fixed unread TDS data buffered after PRELOGIN being retained across the TLS upgrade.
+  Unread bytes, remaining packet payload, partial headers, and multiplexer partial packets
+  now produce a corrupted-TDS parsing error before TLS starts. This applies to full-session
+  and login-only TLS with both managed and native SNI, including .NET Framework.
+  Strict mode is unchanged because it establishes TLS before PRELOGIN.
+  ([#5167](https://github.com/dotnet/SqlClient/pull/5167))
+
+- Fixed a failed streamed table-valued parameter (TVP) leaving a pooled connection with an
+  unfinished RPC when the one-byte TDS packet number wraps. Synchronous and asynchronous
+  execution now send attention after a row-source failure even while the 257th, 513th, or
+  later wrapped packet is being filled. Cancellation during packet writing also uses the
+  packet count rather than the wrapped packet number, allowing the existing attention
+  cleanup to resynchronize the connection.
+  ([#4921](https://github.com/dotnet/SqlClient/issues/4921),
+  [#4993](https://github.com/dotnet/SqlClient/pull/4993))
+
+- Fixed cached Always Encrypted column encryption keys bypassing
+  `SqlConnection.ColumnEncryptionTrustedMasterKeyPaths` validation. Synchronous and
+  asynchronous key loads now check the configured trust policy before cache reuse and
+  recheck it after waiting for another load of the same key. A cached key no longer
+  authorizes an untrusted master-key path or overrides a subsequent trust-policy change.
+  No public API is added.
+  ([#5160](https://github.com/dotnet/SqlClient/pull/5160))
+
+- Fixed out-of-range table references in browse-mode result metadata surfacing as
+  `IndexOutOfRangeException`. COLINFO table numbers exceeding the preceding TABNAME entries
+  now produce the existing corrupted-stream parsing error (`InvalidOperationException`).
+  Responses without TABNAME, valid metadata, and connection cleanup are unchanged.
+  ([#5161](https://github.com/dotnet/SqlClient/pull/5161))
+- Fixed malformed Always Encrypted enclave-attestation responses allocating or copying
+  components before their lengths were validated. HGS, Azure, and None attestation now
+  reject truncated components and negative, oversized, or inconsistent lengths before
+  allocating or copying the corresponding component buffers.
+  HGS report-package sizes must be self-consistent. Valid responses retain the existing
+  cryptographic verification and session caching; malformed responses fail through the
+  existing attestation-error paths.
+  ([#5162](https://github.com/dotnet/SqlClient/pull/5162))
+- Fixed malformed legacy non-PLP `image`, `text`, and `ntext` lengths above `int.MaxValue`
+  wrapping to negative values. These lengths now produce a corrupted-TDS parsing error
+  before value-buffer allocation. Valid values retain exact-size, single-buffer
+  materialization; sequential streaming and PLP handling are unchanged. This does not
+  introduce incremental buffer growth or a smaller materialization limit.
+  ([#5163](https://github.com/dotnet/SqlClient/pull/5163))
+- Fixed asynchronous reader execution allowing `SqlCommand.Connection` or `Transaction` to
+  change, or the same command to execute again, while parameter streaming or setup/write is
+  still pending. These operations now reject conflicting use until the read stage takes over;
+  failure and cancellation release the setup/write guard.
+  ([#5092](https://github.com/dotnet/SqlClient/issues/5092),
+  [#5115](https://github.com/dotnet/SqlClient/pull/5115))
+
+### Companion packages
+
+- Released Microsoft.Data.SqlClient.AlwaysEncrypted.AzureKeyVaultProvider 8.1.0-preview1 with an updated .NET dependency. See [release notes](release-notes/add-ons/AzureKeyVaultProvider/8.1/8.1.0-preview1.md).
+- Released Microsoft.Data.SqlClient.Extensions.Abstractions 8.1.0-preview1 with translated authentication diagnostics and an updated .NET dependency. See [release notes](release-notes/Extensions/Abstractions/8.1/8.1.0-preview1.md).
+- Released Microsoft.Data.SqlClient.Extensions.Azure 8.1.0-preview1 with updated .NET dependencies. See [release notes](release-notes/Extensions/Azure/8.1/8.1.0-preview1.md).
+- Released Microsoft.Data.SqlClient.Internal.Logging 8.1.0-preview1. See [release notes](release-notes/Internal/Logging/8.1/8.1.0-preview1.md).
+
 ## [Stable Release 8.0.0] - 2026-11-26
 
 The driver and four companion packages align at `8.0.0`, with `AssemblyVersion 8.0.0.0`.
