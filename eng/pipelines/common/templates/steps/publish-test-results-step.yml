@@ -57,6 +57,15 @@ steps:
 
 - ${{ each architecture in parameters.quarantineArchitectures }}:
   - ${{ each suite in split('Unit,Functional,Manual', ',') }}:
+    - task: PowerShell@2
+      displayName: 'Check Quarantine ${{ suite }} Test Results ${{ architecture }}'
+      inputs:
+        targetType: filePath
+        filePath: $(Build.SourcesDirectory)/eng/pipelines/scripts/Test-QuarantineResults.ps1
+        arguments: -ResultsPath "TestResults/flaky/${{ architecture }}/${{ suite }}"
+        pwsh: true
+      condition: and(eq(variables['setupSucceeded'], 'true'), succeededOrFailed())
+
     - task: PublishTestResults@2
       displayName: 'Publish Flaky ${{ suite }} Test Results ${{ architecture }}'
       inputs:
@@ -69,7 +78,7 @@ steps:
         failTaskOnMissingResultsFile: true
         failTaskOnFailureToPublishResults: true
         failTaskOnFailedTests: false
-      condition: and(eq(variables['setupSucceeded'], 'true'), succeededOrFailed())
+      condition: and(eq(variables['setupSucceeded'], 'true'), succeededOrFailed(), eq(variables['quarantineHasResults'], 'true'))
 
 - powershell: |
    cd TestResults

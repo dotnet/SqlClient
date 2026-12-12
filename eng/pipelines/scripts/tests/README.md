@@ -45,6 +45,7 @@ Add `-Output Detailed` to see per-test results.
 | `Pipeline-Platforms.Tests.ps1` | Windows/Linux-only PR validation, macOS job/dependency exclusion, unchanged CI macOS defaults, and platform-ineligible test exclusion in quarantine filters. |
 | `Pipeline-XmlDocs.Tests.ps1` | Parallel PR XML documentation validation and parameterized, retry-safe pack artifact routing. |
 | `Test-FailureGate.Tests.ps1` | Build-wide case aggregation, complete API pagination, missing/incomplete results, and actionable failure reporting. |
+| `Test-QuarantineResults.Tests.ps1` | Successful zero-test quarantine reports, failed test publication, and missing, malformed, or unsuccessful empty reports. |
 | `Pipeline-FailureGate.Tests.ps1` | Final PR/CI gate dependencies, token routing, PR quarantine filters, result publication, and cleanup ordering. |
 | `Build-Orchestration.Tests.ps1` | Explicit root/standalone PowerShell module restore, MSBuild test filters, dependency-pack ordering/version forwarding, local restore freshness, and generated argument quoting. |
 
@@ -80,6 +81,7 @@ token or network access:
 ```powershell
 Invoke-Pester -Path @(
     './eng/pipelines/scripts/tests/Test-FailureGate.Tests.ps1'
+    './eng/pipelines/scripts/tests/Test-QuarantineResults.Tests.ps1'
     './eng/pipelines/scripts/tests/Pipeline-FailureGate.Tests.ps1'
 ) -Output Detailed
 ```

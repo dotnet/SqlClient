@@ -119,6 +119,9 @@ PR and CI quarantine results are published separately with missing output and up
 treated as blocking errors. CI requires output for each enabled suite and architecture, so
 another suite's TRX cannot hide a testhost startup failure. Quarantine publication uses the
 same setup-success guard as execution.
+Successful zero-test quarantine TRX files are validated before publication and retained as
+artifacts, but not uploaded as test runs because Azure DevOps rejects empty runs. Missing,
+malformed, or unsuccessful empty reports remain blocking.
 The final gate runs even after failed/skipped dependencies, but not after cancellation.
 Missing or inaccessible results, incomplete runs, and truncated result retrieval fail explicitly.
 Specialized stress, performance, Kerberos, managed-instance, and OneBranch pipelines do not

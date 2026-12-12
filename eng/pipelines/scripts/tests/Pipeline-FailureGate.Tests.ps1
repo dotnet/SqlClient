@@ -173,12 +173,19 @@ Describe 'PR test result completeness' {
         # Act / Assert
         $publishers.Count | Should -Be 2
         $publishers[1] | Should -Match ([regex]::Escape(
-            "condition: and(succeededOrFailed(), eq(variables['testSetupSucceeded'], 'true'))"
+            "condition: and(succeededOrFailed(), eq(variables['testSetupSucceeded'], 'true'), " +
+            "eq(variables['quarantineHasResults'], 'true'))"
         ))
         $publishers[1] | Should -Match (
             'testRunTitle: "\$\{\{ parameters.platformDisplayName \}\}_' +
             '\$\{\{ parameters.testDisplayName \}\}_flaky"'
         )
+        $publish | Should -Match 'filePath: .*scripts/Test-QuarantineResults.ps1'
+        $publish | Should -Match ([regex]::Escape(
+            'arguments: -ResultsPath "${{ parameters.testResultsPath }}/flaky"'
+        ))
+        $publish.IndexOf("displayName: 'Check Quarantine") |
+            Should -BeLessThan $publish.IndexOf("displayName: 'Publish Flaky")
     }
 }
 
@@ -243,7 +250,12 @@ Describe 'CI test result completeness' {
         $quarantine | Should -Match 'failTaskOnFailedTests: false'
         $quarantine | Should -Not -Match 'continueOnError: true'
         $quarantine | Should -Match ([regex]::Escape(
-            "condition: and(eq(variables['setupSucceeded'], 'true'), succeededOrFailed())"
+            "condition: and(eq(variables['setupSucceeded'], 'true'), succeededOrFailed(), " +
+            "eq(variables['quarantineHasResults'], 'true'))"
+        ))
+        $quarantine | Should -Match 'filePath: .*scripts/Test-QuarantineResults.ps1'
+        $quarantine | Should -Match ([regex]::Escape(
+            'arguments: -ResultsPath "TestResults/flaky/${{ architecture }}/${{ suite }}"'
         ))
     }
 
