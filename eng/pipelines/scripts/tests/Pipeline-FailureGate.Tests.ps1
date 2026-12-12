@@ -259,6 +259,21 @@ Describe 'CI test result completeness' {
         ))
     }
 
+    It 'feeds only TRX files to VSTest on both platforms while retaining coverage artifacts' {
+        # Act
+        $regular = [regex]::Match(
+            $publish, '(?ms)^- task: PublishTestResults@2\r?\n.*?(?=^- |\z)'
+        ).Value
+        $patterns = [regex]::Matches($regular, '(?m)^      testResultsFiles: (.+)')
+
+        # Assert
+        $patterns.Count | Should -Be 2
+        foreach ($pattern in $patterns) {
+            $pattern.Groups[1].Value.Trim() | Should -Be "'TestResults/*.trx'"
+        }
+        $publish | Should -Match 'targetPath: TestResults'
+    }
+
     It 'requires regular CI publication and opts in only enabled test architectures' {
         # Act
         $regular = $publish.Substring(0, $publish.IndexOf('- powershell:'))

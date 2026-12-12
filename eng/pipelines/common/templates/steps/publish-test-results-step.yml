@@ -49,9 +49,7 @@ steps:
       testResultsFiles: 'TestResults/*.trx'
       testRunTitle: 'Windows Tests'
     ${{ else }}:
-      testResultsFiles: |
-        TestResults/*.trx
-        TestResults/**/*.coverage
+      testResultsFiles: 'TestResults/*.trx'
       testRunTitle: 'Unix Tests'
   condition: succeededOrFailed()
 
