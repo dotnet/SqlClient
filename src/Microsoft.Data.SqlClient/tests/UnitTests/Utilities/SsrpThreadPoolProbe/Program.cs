@@ -162,7 +162,7 @@ namespace Microsoft.Data.SqlClient.UnitTests.Utilities
                 return false;
             }
 
-            // ProcessThread.Id truncates macOS's 64-bit OS thread ID to an int.
+            // ProcessThread.Id truncates the macOS pthread handle to an int.
             int processThreadId = unchecked((int)threadId);
             process.Refresh();
             foreach (ProcessThread thread in process.Threads)
@@ -192,6 +192,9 @@ namespace Microsoft.Data.SqlClient.UnitTests.Utilities
 
             internal long CallerThreadId => Interlocked.Read(ref _callerThreadId);
 
+            [DllImport("/usr/lib/libSystem.B.dylib", EntryPoint = "pthread_self")]
+            private static extern IntPtr GetCurrentPthread();
+
             protected override void OnEventSourceCreated(EventSource eventSource)
             {
                 if (eventSource.Name == "Microsoft.Data.SqlClient.EventSource")
@@ -208,8 +211,11 @@ namespace Microsoft.Data.SqlClient.UnitTests.Utilities
                     message.EndsWith("Waiting for UDP Client to fetch Port info.",
                         StringComparison.Ordinal))
                 {
-                    Interlocked.Exchange(ref _callerThreadId,
-                        (long)s_osThreadIdProperty.GetValue(eventData)!);
+                    // macOS Process.Threads uses pthread handles, not EventSource's unique OS IDs.
+                    long callerThreadId = RuntimeInformation.IsOSPlatform(OSPlatform.OSX)
+                        ? GetCurrentPthread().ToInt64()
+                        : (long)s_osThreadIdProperty.GetValue(eventData)!;
+                    Interlocked.Exchange(ref _callerThreadId, callerThreadId);
                 }
             }
         }
