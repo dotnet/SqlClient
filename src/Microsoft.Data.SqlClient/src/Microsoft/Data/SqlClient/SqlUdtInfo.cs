@@ -3,7 +3,7 @@
 // See the LICENSE file in the project root for more information.
 
 using System;
-using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using Microsoft.Data.Common;
 using Microsoft.SqlServer.Server;
 
@@ -30,16 +30,33 @@ namespace Microsoft.Data.SqlClient
             return udtAttr;
         }
 
-        // Improve UDT serialization performance by caching the resulting UDT type information using type-safe dictionary.
-        // Use a per-thread cache, so we do not need to synchronize access to it
+        // Weak keys keep validation from rooting types in collectible load contexts.
+        // Keep the cache per-thread so lookup and insertion do not race.
         [ThreadStatic]
-        private static Dictionary<Type, SqlUdtInfo> s_types2UdtInfo;
+        private static ConditionalWeakTable<Type, SqlUdtInfo> s_types2UdtInfo;
+
+        /// <summary>
+        /// Finds the UDT attribute on a type or its base types, matching connection serialization.
+        /// </summary>
+        internal static SqlUdtInfo TryGetFromTypeOrBase(Type target)
+        {
+            for (Type type = target; type != null; type = type.BaseType)
+            {
+                SqlUdtInfo info = TryGetFromType(type);
+                if (info != null)
+                {
+                    return info;
+                }
+            }
+
+            return null;
+        }
 
         internal static SqlUdtInfo TryGetFromType(Type target)
         {
             if (s_types2UdtInfo == null)
             {
-                s_types2UdtInfo = new Dictionary<Type, SqlUdtInfo>();
+                s_types2UdtInfo = new ConditionalWeakTable<Type, SqlUdtInfo>();
             }
 
             if (!s_types2UdtInfo.TryGetValue(target, out SqlUdtInfo udtAttr))
