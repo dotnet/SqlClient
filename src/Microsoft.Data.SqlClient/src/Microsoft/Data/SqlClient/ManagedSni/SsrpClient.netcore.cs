@@ -357,42 +357,23 @@ namespace Microsoft.Data.SqlClient.ManagedSni
             {
                 using (UdpClient client = new UdpClient(endPoint.AddressFamily))
                 {
-                    Task<int> sendTask = client.SendAsync(requestPacket, requestPacket.Length, endPoint);
-                    Task<UdpReceiveResult> receiveTask = null;
+                    // This synchronous path must not block a worker needed by async I/O completion.
+                    client.Client.SendTimeout = sendTimeOutMs;
+                    client.Client.ReceiveTimeout = receiveTimeOutMs;
+                    client.Send(requestPacket, requestPacket.Length, endPoint);
 
                     SqlClientEventSource.Log.TrySNITraceEvent(nameof(SsrpClient), EventType.INFO, "Waiting for UDP Client to fetch Port info.");
-                    if (sendTask.Wait(sendTimeOutMs) && (receiveTask = client.ReceiveAsync()).Wait(receiveTimeOutMs))
-                    {
-                        SqlClientEventSource.Log.TrySNITraceEvent(nameof(SsrpClient), EventType.INFO, "Received Port info from UDP Client.");
-                        result.ResponsePacket = receiveTask.Result.Buffer;
-                    }
+                    IPEndPoint remoteEndPoint = null;
+                    result.ResponsePacket = client.Receive(ref remoteEndPoint);
+                    SqlClientEventSource.Log.TrySNITraceEvent(nameof(SsrpClient), EventType.INFO, "Received Port info from UDP Client.");
                 }
             }
-            catch (AggregateException ae)
+            catch (SocketException e) when (e.SocketErrorCode == SocketError.TimedOut)
             {
-                if (ae.InnerExceptions.Count > 0)
-                {
-                    // Log all errors
-                    foreach (Exception e in ae.InnerExceptions)
-                    {
-                        // Favor SocketException for returned error
-                        if (e is SocketException)
-                        {
-                            result.Error = e;
-                        }
-                        SqlClientEventSource.Log.TrySNITraceEvent(nameof(SsrpClient), EventType.INFO,
-                            "SendUDPRequest ({0}) resulted in exception: {1}", args0: endPoint.ToString(), args1: e.Message);
-                    }
-
-                    // Return first error if we didn't find a SocketException
-                    result.Error = result.Error == null ? ae.InnerExceptions[0] : result.Error;
-                }
-                else
-                {
-                    result.Error = ae;
-                    SqlClientEventSource.Log.TrySNITraceEvent(nameof(SsrpClient), EventType.INFO,
-                        "SendUDPRequest ({0}) resulted in exception: {1}", args0: endPoint.ToString(), args1: ae.Message);
-                }
+                // Preserve the empty, error-free result previously returned by Task.Wait timeout.
+                SqlClientEventSource.Log.TrySNITraceEvent(nameof(SsrpClient), EventType.INFO,
+                    "SendUDPRequest ({0}) timed out: {1}", args0: endPoint.ToString(),
+                    args1: e.Message);
             }
             catch (Exception e)
             {
