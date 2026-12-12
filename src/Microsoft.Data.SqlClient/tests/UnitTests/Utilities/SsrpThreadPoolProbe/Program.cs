@@ -192,6 +192,10 @@ namespace Microsoft.Data.SqlClient.UnitTests.Utilities
 
             internal long CallerThreadId => Interlocked.Read(ref _callerThreadId);
 
+            /// <summary>
+            /// Gets the calling macOS thread's handle used by libproc enumeration.
+            /// </summary>
+            /// <returns>The pthread handle, not the unique OS thread ID.</returns>
             [DllImport("/usr/lib/libSystem.B.dylib", EntryPoint = "pthread_self")]
             private static extern IntPtr GetCurrentPthread();
 
