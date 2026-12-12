@@ -122,6 +122,8 @@ same setup-success guard as execution.
 Successful zero-test quarantine TRX files are validated before publication and retained as
 artifacts, but not uploaded as test runs because Azure DevOps rejects empty runs. Missing,
 malformed, or unsuccessful empty reports remain blocking.
+Run summaries and testhost errors are checked even when a report contains test results, so
+partial output from an aborted host cannot be accepted as a completed quarantine run.
 The final gate runs even after failed/skipped dependencies, but not after cancellation.
 Missing or inaccessible results, incomplete runs, and truncated result retrieval fail explicitly.
 Specialized stress, performance, Kerberos, managed-instance, and OneBranch pipelines do not

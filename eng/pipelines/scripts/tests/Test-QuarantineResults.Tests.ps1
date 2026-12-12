@@ -83,6 +83,35 @@ Describe 'Quarantine result publication eligibility' {
         { & $scriptPath -ResultsPath $resultsPath } | Should -Throw
     }
 
+    It 'rejects partial results whose run outcome is <Outcome>' -ForEach @(
+        @{ Outcome = 'Aborted' }
+        @{ Outcome = 'Error' }
+    ) {
+        # Arrange
+        Write-TestReport -Path $trx -Outcome $Outcome -Total 1 `
+            -Results '<UnitTestResult outcome="Passed" />'
+
+        # Act / Assert
+        { & $scriptPath -ResultsPath $resultsPath } | Should -Throw '*incomplete or errored*'
+        Should -Invoke Write-Host -ParameterFilter {
+            $Object -eq '##vso[task.setvariable variable=quarantineHasResults]true'
+        } -Times 0
+    }
+
+    It 'rejects nonempty completed reports with a testhost error' {
+        # Arrange
+        Write-TestReport -Path $trx -Total 1 -Results '<UnitTestResult outcome="Passed" />' `
+            -RunInfos (
+                '<RunInfos><RunInfo outcome="Error"><Text>Host failed</Text></RunInfo></RunInfos>'
+            )
+
+        # Act / Assert
+        { & $scriptPath -ResultsPath $resultsPath } | Should -Throw '*incomplete or errored*'
+        Should -Invoke Write-Host -ParameterFilter {
+            $Object -eq '##vso[task.setvariable variable=quarantineHasResults]true'
+        } -Times 0
+    }
+
     It 'rejects an empty report whose outcome is <Outcome>' -ForEach @(
         @{ Outcome = 'Failed' }
         @{ Outcome = 'Aborted' }
@@ -92,7 +121,7 @@ Describe 'Quarantine result publication eligibility' {
         Write-TestReport -Path $trx -Outcome $Outcome
 
         # Act / Assert
-        { & $scriptPath -ResultsPath $resultsPath } | Should -Throw '*zero-test report*'
+        { & $scriptPath -ResultsPath $resultsPath } | Should -Throw '*Quarantine TRX*'
     }
 
     It 'rejects missing result records when the counter reports executed tests' {
@@ -110,6 +139,6 @@ Describe 'Quarantine result publication eligibility' {
         )
 
         # Act / Assert
-        { & $scriptPath -ResultsPath $resultsPath } | Should -Throw '*zero-test report*'
+        { & $scriptPath -ResultsPath $resultsPath } | Should -Throw '*incomplete or errored*'
     }
 }

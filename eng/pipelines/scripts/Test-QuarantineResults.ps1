@@ -34,22 +34,28 @@ foreach ($file in $files) {
 
     $namespaces = [System.Xml.XmlNamespaceManager]::new($document.NameTable)
     $namespaces.AddNamespace('t', 'http://microsoft.com/schemas/VisualStudio/TeamTest/2010')
+    $summary = $document.SelectSingleNode('/t:TestRun/t:ResultSummary', $namespaces)
+    $runErrors = $document.SelectNodes(
+        '//t:RunInfo[@outcome="Error" or @outcome="Failed" or @outcome="Aborted"]',
+        $namespaces
+    )
+    if ($null -eq $summary -or
+        $summary.GetAttribute('outcome') -notin @('Completed', 'Passed', 'Failed') -or
+        $runErrors.Count -gt 0) {
+        throw "Quarantine TRX '$($file.Name)' contains an incomplete or errored test run."
+    }
+
     $results = $document.SelectNodes('/t:TestRun/t:Results/*', $namespaces)
     if ($results.Count -gt 0) {
         $hasResults = $true
         continue
     }
 
-    $summary = $document.SelectSingleNode('/t:TestRun/t:ResultSummary', $namespaces)
     $counters = $document.SelectSingleNode('/t:TestRun/t:ResultSummary/t:Counters', $namespaces)
-    $runErrors = $document.SelectNodes(
-        '//t:RunInfo[@outcome="Error" or @outcome="Failed" or @outcome="Aborted"]',
-        $namespaces
-    )
-    if ($null -eq $summary -or $null -eq $counters -or
+    if ($null -eq $counters -or
         $summary.GetAttribute('outcome') -notin @('Completed', 'Passed') -or
         $counters.GetAttribute('total') -ne '0' -or
-        $counters.GetAttribute('executed') -ne '0' -or $runErrors.Count -gt 0) {
+        $counters.GetAttribute('executed') -ne '0') {
         throw "Quarantine TRX '$($file.Name)' is not a successful zero-test report."
     }
 
