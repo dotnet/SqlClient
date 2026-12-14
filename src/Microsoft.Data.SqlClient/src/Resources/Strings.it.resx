@@ -1407,6 +1407,9 @@
   <data name="SNI_ERROR_57" xml:space="preserve">
     <value>SQLUserInstance.dll non valido trovato nel percorso specificato nel Registro di sistema. Verificare che la funzionalità Local Database Runtime di SQL Server Express sia installata correttamente.</value>
   </data>
+  <data name="SNI_TDS8_ApplicationProtocolNotNegotiated" xml:space="preserve">
+    <value>The server did not negotiate the required TLS application protocol '{0}' (negotiated: '{1}'; both in hexadecimal). The connection was closed.</value>
+  </data>
   <data name="Snix_Connect" xml:space="preserve">
     <value>Si è verificato un errore di rete o specifico dell'istanza mentre si cercava di stabilire una connessione con SQL Server. Il server non è stato trovato o non è accessibile. Verificare che il nome dell'istanza sia corretto e che SQL Server sia configurato in modo da consentire connessioni remote.</value>
   </data>

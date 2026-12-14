@@ -1407,6 +1407,9 @@
   <data name="SNI_ERROR_57" xml:space="preserve">
     <value>V umístění určeném v registru byla nalezena neplatná knihovna SQLUserInstance.dll. Ověřte, zda je funkce Local Database Runtime produktu SQL Server Express řádně nainstalována.</value>
   </data>
+  <data name="SNI_TDS8_ApplicationProtocolNotNegotiated" xml:space="preserve">
+    <value>The server did not negotiate the required TLS application protocol '{0}' (negotiated: '{1}'; both in hexadecimal). The connection was closed.</value>
+  </data>
   <data name="Snix_Connect" xml:space="preserve">
     <value>Při vytváření připojení k systému SQL Server došlo k chybě související se sítí nebo s instancí. Server se nenašel nebo nebyl přístupný. Ověřte, zda je název instance správný a zda je SQL Server nakonfigurován tak, aby povoloval vzdálená připojení.</value>
   </data>
