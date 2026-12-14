@@ -353,10 +353,20 @@ FROM sys.dm_exec_sessions WHERE session_id = @@SPID;";
                 TransactionInterop.GetTransmitterPropagationToken(ambient);
                 SqlStatistics statistics = new();
                 // Open attaches the public statistics collector only after activation.
+                // Start its execution timer before collecting network statistics.
+                SqlStatistics.StartTimer(statistics);
                 inner.Parser.Statistics = statistics;
 
                 // Act
-                connection.Open();
+                try
+                {
+                    connection.Open();
+                }
+                finally
+                {
+                    inner.Parser.Statistics = null;
+                    SqlStatistics.StopTimer(statistics);
+                }
 
                 // Assert
                 Assert.Same(inner, connection.InnerConnection);
@@ -411,10 +421,19 @@ FROM sys.dm_exec_sessions WHERE session_id = @@SPID;";
                 Transaction ambient = Assert.IsAssignableFrom<Transaction>(Transaction.Current);
                 TransactionInterop.GetTransmitterPropagationToken(ambient);
                 SqlStatistics statistics = new();
+                SqlStatistics.StartTimer(statistics);
                 inner.Parser.Statistics = statistics;
 
                 // Act
-                await connection.OpenAsync();
+                try
+                {
+                    await connection.OpenAsync();
+                }
+                finally
+                {
+                    inner.Parser.Statistics = null;
+                    SqlStatistics.StopTimer(statistics);
+                }
 
                 // Assert
                 Assert.Same(inner, connection.InnerConnection);
