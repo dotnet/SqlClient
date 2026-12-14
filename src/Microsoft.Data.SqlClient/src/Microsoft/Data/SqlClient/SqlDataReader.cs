@@ -2846,6 +2846,10 @@ namespace Microsoft.Data.SqlClient
                     return (T)(object)new MemoryStream(value, writable: false);
                 }
             }
+            else if (typeof(T) == typeof(byte[]) && metaData.MetaType.SqlDbType == SqlDbTypeExtensions.Json)
+            {
+                return (T)(object)data.GetJsonBytes();
+            }
             else if (typeof(T) == typeof(JsonDocument))
             {
                 MetaType metaType = metaData.MetaType;
