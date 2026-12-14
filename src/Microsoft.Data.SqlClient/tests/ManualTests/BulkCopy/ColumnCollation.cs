@@ -2,6 +2,7 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
+using System;
 using System.Data;
 using System.Threading.Tasks;
 using Microsoft.Data.SqlClient.ManualTesting.Tests;
@@ -15,7 +16,7 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
     public class ColumnCollation
     {
         /// <summary>
-        /// Covers different locales sharing a code page, different legacy code pages, and
+        /// Covers different locales sharing a code page, Unicode destinations, and
         /// streamed ANSI-to-Unicode conversion across packet boundaries.
         /// </summary>
         public static TheoryData<string, string, string, string, string, bool> CrossCollationInputs =>
@@ -30,11 +31,11 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
                     "SQL_Latin1_General_CP1_CI_AS", "Caf\u00e9", true
                 },
                 {
-                    "varchar(100)", "Cyrillic_General_CI_AS", "varchar(100)",
+                    "varchar(100)", "Cyrillic_General_CI_AS", "nvarchar(100)",
                     "Japanese_CI_AS", "\u0416\u0430", false
                 },
                 {
-                    "varchar(100)", "Cyrillic_General_CI_AS", "varchar(100)",
+                    "varchar(100)", "Cyrillic_General_CI_AS", "nvarchar(100)",
                     "Japanese_CI_AS", "\u0416\u0430", true
                 },
                 {
@@ -136,6 +137,62 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
             Assert.True(await actual.ReadAsync());
             Assert.True(actual.IsDBNull(0));
             Assert.False(await actual.ReadAsync());
+        }
+
+        /// <summary>Rejects Japanese text before a Western code page can replace it.</summary>
+        [ConditionalTheory(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup))]
+        [InlineData("varchar(20)")]
+        [InlineData("nvarchar(20)")]
+        public void WriteToServer_IncompatibleLocales_WritesNoRows(string sourceType)
+        {
+            // Arrange
+            using SqlConnection source = DataTestUtility.CreateConnection();
+            using SqlConnection destination = DataTestUtility.CreateConnection();
+            source.Open();
+            destination.Open();
+            using Table target = new(destination, "CollationTarget",
+                "(Value varchar(20) COLLATE SQL_Latin1_General_CP1_CI_AS)");
+            using SqlCommand select = new(
+                $"SELECT CAST(N'\u6771\u4eac' COLLATE Japanese_CI_AS AS {sourceType}) AS Value", source);
+            using SqlDataReader reader = select.ExecuteReader();
+            using SqlBulkCopy copy = new(destination) { DestinationTableName = target.Name };
+
+            // Act
+            Exception error = Record.Exception(() => copy.WriteToServer(reader));
+
+            // Assert
+            Assert.Contains("locale id", Assert.IsType<InvalidOperationException>(error).Message);
+            using SqlCommand count = new($"SELECT COUNT(*) FROM {target.Name}", destination);
+            Assert.Equal(0, count.ExecuteScalar());
+        }
+
+        /// <summary>Streaming must not bypass the locale check for a legacy destination.</summary>
+        [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup))]
+        public async Task WriteToServerAsync_IncompatibleLocales_WritesNoRows()
+        {
+            // Arrange
+            using SqlConnection source = DataTestUtility.CreateConnection();
+            using SqlConnection destination = DataTestUtility.CreateConnection();
+            await source.OpenAsync();
+            await destination.OpenAsync();
+            using Table target = new(destination, "CollationTarget",
+                "(Value varchar(max) COLLATE SQL_Latin1_General_CP1_CI_AS)");
+            using SqlCommand select = new(
+                "SELECT CAST(N'\u6771\u4eac' COLLATE Japanese_CI_AS AS varchar(max)) AS Value", source);
+            using SqlDataReader reader = await select.ExecuteReaderAsync(CommandBehavior.SequentialAccess);
+            using SqlBulkCopy copy = new(destination)
+            {
+                DestinationTableName = target.Name,
+                EnableStreaming = true
+            };
+
+            // Act
+            Exception error = await Record.ExceptionAsync(() => copy.WriteToServerAsync(reader));
+
+            // Assert
+            Assert.Contains("locale id", Assert.IsType<InvalidOperationException>(error).Message);
+            using SqlCommand count = new($"SELECT COUNT(*) FROM {target.Name}", destination);
+            Assert.Equal(0, await count.ExecuteScalarAsync());
         }
 
         /// <summary>Populates the source with a Unicode parameter and a null row.</summary>

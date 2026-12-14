@@ -1096,8 +1096,19 @@ EXEC {CatalogName}..{TableCollationsStoredProc} N'{SchemaName}.{TableName}';
                         SqlString collation_name = (SqlString)rowvalue;
                         if (!collation_name.IsNull)
                         {
-                            // Reader text is re-encoded for the destination; source LCIDs need not match.
                             updateBulkCommandText.Append(" COLLATE " + collation_name.Value);
+                            if (_sqlDataReaderRowSource != null && metadata.collation != null)
+                            {
+                                int ordinal = localColumn._internalSourceColumnOrdinal;
+                                int sourceLcid = _sqlDataReaderRowSource.GetLocaleId(ordinal);
+                                if (sourceLcid != metadata.collation.LCID &&
+                                    !CanCopyAcrossLocales(_sqlDataReaderRowSource.MetaData[ordinal], metadata))
+                                {
+                                    throw SQL.BulkLoadLcidMismatch(sourceLcid,
+                                        _sqlDataReaderRowSource.GetName(ordinal),
+                                        metadata.collation.LCID, metadata.column);
+                                }
+                            }
                         }
                     }
 
@@ -1580,6 +1591,22 @@ EXEC {CatalogName}..{TableCollationsStoredProc} N'{SchemaName}.{TableName}';
                     Debug.Fail("ValueSourceType unspecified");
                     throw ADP.NotSupported();
             }
+        }
+
+        private static bool CanCopyAcrossLocales(
+            TdsColumnMetadata source, TdsColumnMetadata destination)
+        {
+            // Only relax the locale check for ordinary text. A Unicode source's collation
+            // code page does not limit the characters it can contain.
+            if (source.collation == null || source.CipherMetadata != null ||
+                destination.CipherMetadata != null || !source.MetaType.IsCharType)
+            {
+                return false;
+            }
+
+            return destination.MetaType.IsNCharType || destination.collation.IsUTF8 ||
+                (source.MetaType.IsAnsiType && !source.collation.IsUTF8 && source.CodePage > 0 &&
+                 source.CodePage == destination.CodePage);
         }
 
         /// <summary>

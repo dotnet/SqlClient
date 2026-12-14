@@ -39,7 +39,52 @@ public sealed class SqlBulkCopyTests
     public void AnalyzeTargetAndCreateUpdateBulkCommand_DifferentLocales_UsesDestinationCollation(
         SqlDbType type)
     {
-        // Arrange
+        // Act
+        string command = AnalyzeTextCopy(type, 1252, type, out TdsColumnMetadata destination);
+
+        // Assert
+        Assert.Contains("COLLATE SQL_Latin1_General_CP1_CI_AS", command);
+        Assert.Equal(1033, destination.collation.LCID);
+        Assert.Equal(1252, destination.Encoding.CodePage);
+        Assert.Equal(1252, destination.CodePage);
+    }
+
+    /// <summary>UTF-8 can represent text from a different source code page.</summary>
+    [Fact]
+    public void AnalyzeTargetAndCreateUpdateBulkCommand_Utf8Destination_AllowsDifferentLocale()
+    {
+        // Act
+        string command = AnalyzeTextCopy(SqlDbType.VarChar, 932, SqlDbType.VarChar, out _,
+            TdsEnums.UTF8_IN_TDSCOLLATION | 0x0409u, "Latin1_General_100_CI_AS_SC_UTF8");
+
+        // Assert
+        Assert.Contains("COLLATE Latin1_General_100_CI_AS_SC_UTF8", command);
+    }
+
+    /// <summary>Rejects narrowing conversions before a legacy code page can replace text.</summary>
+    [Theory]
+    [InlineData(SqlDbType.VarChar, 932, SqlDbType.VarChar)]
+    [InlineData(SqlDbType.VarChar, 65001, SqlDbType.Char)]
+    [InlineData(SqlDbType.NVarChar, 1252, SqlDbType.Text)]
+    [InlineData(SqlDbType.NChar, 1252, SqlDbType.VarChar)]
+    public void AnalyzeTargetAndCreateUpdateBulkCommand_UnsafeLocaleChange_Throws(
+        SqlDbType sourceType, int codePage, SqlDbType destinationType)
+    {
+        // Act
+        Exception? error = Record.Exception(() =>
+            AnalyzeTextCopy(sourceType, codePage, destinationType, out _));
+
+        // Assert
+        TargetInvocationException invocation = Assert.IsType<TargetInvocationException>(error);
+        InvalidOperationException mismatch =
+            Assert.IsType<InvalidOperationException>(invocation.InnerException);
+        Assert.Contains("Value", mismatch.Message);
+    }
+
+    private static string AnalyzeTextCopy(SqlDbType sourceType, int codePage, SqlDbType type,
+        out TdsColumnMetadata target, uint destinationInfo = 0x0409u,
+        string collation = "SQL_Latin1_General_CP1_CI_AS")
+    {
         const BindingFlags Flags = BindingFlags.Instance | BindingFlags.NonPublic;
         using SqlConnection connection = new();
         using SqlBulkCopy copy = new(connection) { DestinationTableName = "dbo.Target" };
@@ -49,8 +94,16 @@ public sealed class SqlBulkCopyTests
         MetaType metaType = MetaType.GetMetaTypeFromSqlDbType(type, false);
         TdsColumnMetadataToken source = new(1);
         source[0].column = "Value";
-        source[0].MetaType = metaType;
-        source[0].collation = new SqlCollation(0x040cu, 0);
+        source[0].DbType = sourceType;
+        source[0].MetaType = MetaType.GetMetaTypeFromSqlDbType(sourceType, false);
+        source[0].collation = new SqlCollation(codePage switch
+        {
+            932 => 0x0411u,
+            65001 => TdsEnums.UTF8_IN_TDSCOLLATION | 0x040cu,
+            _ => 0x040cu
+        }, 0);
+        source[0].CodePage = codePage;
+        source[0].Encoding = System.Text.Encoding.GetEncoding(codePage);
         using SqlDataReader reader = new(null, CommandBehavior.Default);
         typeof(SqlDataReader).GetField("_metaData", Flags)!.SetValue(reader, source);
         typeof(SqlBulkCopy).GetField("_sqlDataReaderRowSource", Flags)!.SetValue(copy, reader);
@@ -60,16 +113,16 @@ public sealed class SqlBulkCopyTests
         destination[0].DbType = type;
         destination[0].MetaType = metaType;
         destination[0].length = 40;
-        destination[0].collation = new SqlCollation(0x0409u, 0);
-        destination[0].CodePage = 1252;
-        System.Text.Encoding encoding = System.Text.Encoding.GetEncoding(1252);
-        destination[0].Encoding = encoding;
+        target = destination[0];
+        target.collation = new SqlCollation(destinationInfo, 0);
+        target.CodePage = target.collation.IsUTF8 ? 65001 : 1252;
+        target.Encoding = System.Text.Encoding.GetEncoding(target.CodePage);
 
         BulkCopySimpleResultSet results = new();
         results.SetMetaData(new TdsColumnMetadataToken(1));
         results.SetMetaData(destination);
         results.SetMetaData(new TdsColumnMetadataToken(4));
-        results.CreateRowBuffer()[3] = new SqlString("SQL_Latin1_General_CP1_CI_AS");
+        results.CreateRowBuffer()[3] = new SqlString(collation);
         MethodInfo analyze = typeof(SqlBulkCopy).GetMethod(
             "AnalyzeTargetAndCreateUpdateBulkCommand", Flags)!;
 
@@ -93,14 +146,7 @@ public sealed class SqlBulkCopyTests
         innerField.SetValue(connection, inner);
         try
         {
-            // Act
-            string command = (string)analyze.Invoke(copy, new object[] { results, destination })!;
-
-            // Assert
-            Assert.Contains("COLLATE SQL_Latin1_General_CP1_CI_AS", command);
-            Assert.Equal(1033, destination[0].collation.LCID);
-            Assert.Same(encoding, destination[0].Encoding);
-            Assert.Equal(1252, destination[0].CodePage);
+            return (string)analyze.Invoke(copy, new object[] { results, destination })!;
         }
         finally
         {

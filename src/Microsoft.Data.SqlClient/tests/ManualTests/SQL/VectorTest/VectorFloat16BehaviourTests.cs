@@ -687,6 +687,13 @@ public sealed class VectorFloat16BehaviourTests : IDisposable
         Exception? error = useAsync
             ? await Record.ExceptionAsync(() => copy.WriteToServerAsync(source))
             : Record.Exception(() => copy.WriteToServer(source));
+        if (destinationType != "json")
+        {
+            InvalidOperationException collationError =
+                Assert.IsType<InvalidOperationException>(error);
+            Assert.Contains("locale id", collationError.Message);
+            return;
+        }
 
         #if NET
         Assert.NotNull(error);

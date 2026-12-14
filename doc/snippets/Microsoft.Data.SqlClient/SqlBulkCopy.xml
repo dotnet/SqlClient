@@ -7,12 +7,12 @@
       <remarks>
         Microsoft SQL Server includes a popular command-prompt utility named **bcp** for moving data from one table to another, whether on a single server or between servers. The <see cref="T:Microsoft.Data.SqlClient.SqlBulkCopy" /> class lets you write managed code solutions that provide similar functionality. There are other ways to load data into a SQL Server table (INSERT statements, for example), but <see cref="T:Microsoft.Data.SqlClient.SqlBulkCopy" /> offers a significant performance advantage over them. The <see cref="T:Microsoft.Data.SqlClient.SqlBulkCopy" /> class can be used to write data only to SQL Server tables. However, the data source is not limited to SQL Server; any data source can be used, as long as the data can be loaded to a <see cref="T:System.Data.DataTable" /> instance or read with a <see cref="T:System.Data.IDataReader" /> instance. <see cref="T:Microsoft.Data.SqlClient.SqlBulkCopy" /> will fail when bulk loading a <see cref="T:System.Data.DataTable" /> column of type <see cref="T:System.Data.SqlTypes.SqlDateTime" /> into a SQL Server column whose type is one of the date/time types added in SQL Server 2008.
         <para>
-          Source and destination text columns can use different collations, including when the
-          source is a <see cref="T:Microsoft.Data.SqlClient.SqlDataReader" />. Text is decoded
-          using the source column's encoding and encoded using the destination column's encoding;
-          matching locale IDs are not required. Characters not representable in a destination
-          <c>char</c> or <c>varchar</c> code page can be replaced or mapped to best-fit characters.
-          Use a Unicode destination when exact preservation is required.
+          When copying unencrypted text from a <see cref="T:Microsoft.Data.SqlClient.SqlDataReader" />,
+          the column locale IDs can differ if the destination uses Unicode or UTF-8, or if both
+          columns use the same non-Unicode code page. Otherwise, a locale mismatch raises an
+          <see cref="T:System.InvalidOperationException" /> before rows are written, even if the
+          individual values would fit. Matching locale IDs do not guarantee lossless conversion.
+          Use a Unicode destination to avoid character substitution.
         </para>
         <para>
           Destination metadata discovery is controlled by the AppContext switch
