@@ -6,6 +6,7 @@ using System;
 using System.Data;
 using System.Data.Common;
 using System.Data.SqlTypes;
+using System.Text;
 using System.Threading.Tasks;
 using Xunit;
 using Xunit.Abstractions;
@@ -14,8 +15,12 @@ using Microsoft.Data.SqlTypes;
 
 namespace Microsoft.Data.SqlClient.ManualTesting.Tests
 {
+    /// <summary>Verifies reads and writes of native SQL Server JSON values.</summary>
     public class JsonTest
     {
+        // The UTF-8 payload spans packets even at the largest supported packet size.
+        private static readonly string s_multibyteJson = "[\"" + new string('\u754C', 12000) + "\"]";
+
         private readonly ITestOutputHelper _output;
 
         public JsonTest(ITestOutputHelper output)
@@ -24,6 +29,50 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         }
             
         private static readonly string JsonDataString = "[{\"name\":\"Dave\",\"skills\":[\"Python\"]},{\"name\":\"Ron\",\"surname\":\"Peter\"}]";
+
+        /// <summary>Verifies that a native JSON field supplies UTF-8 without a text read.</summary>
+        [ConditionalTheory(typeof(DataTestUtility), nameof(DataTestUtility.IsAzureServer),
+            nameof(DataTestUtility.IsNotManagedInstance))]
+        [InlineData(CommandBehavior.Default)]
+        [InlineData(CommandBehavior.SequentialAccess)]
+        public void GetFieldValue_NativeJson_ReturnsUtf8Bytes(CommandBehavior behavior)
+        {
+            // Arrange
+            using var connection = new SqlConnection(DataTestUtility.TCPConnectionString);
+            connection.Open();
+            using var command = new SqlCommand("SELECT CAST(@json AS json)", connection);
+            command.Parameters.Add("@json", SqlDbType.NVarChar, -1).Value = s_multibyteJson;
+            using SqlDataReader reader = command.ExecuteReader(behavior);
+            Assert.True(reader.Read());
+
+            // Act
+            byte[] bytes = reader.GetFieldValue<byte[]>(0);
+
+            // Assert
+            Assert.Equal(Encoding.UTF8.GetBytes(s_multibyteJson), bytes);
+        }
+
+        /// <summary>Verifies that async reads return every byte of a multi-packet JSON field.</summary>
+        [ConditionalTheory(typeof(DataTestUtility), nameof(DataTestUtility.IsAzureServer),
+            nameof(DataTestUtility.IsNotManagedInstance))]
+        [InlineData(CommandBehavior.Default)]
+        [InlineData(CommandBehavior.SequentialAccess)]
+        public async Task GetFieldValueAsync_NativeJson_ReturnsUtf8Bytes(CommandBehavior behavior)
+        {
+            // Arrange
+            using var connection = new SqlConnection(DataTestUtility.TCPConnectionString);
+            await connection.OpenAsync();
+            using var command = new SqlCommand("SELECT CAST(@json AS json)", connection);
+            command.Parameters.Add("@json", SqlDbType.NVarChar, -1).Value = s_multibyteJson;
+            using SqlDataReader reader = await command.ExecuteReaderAsync(behavior);
+            Assert.True(await reader.ReadAsync());
+
+            // Act
+            byte[] bytes = await reader.GetFieldValueAsync<byte[]>(0);
+
+            // Assert
+            Assert.Equal(Encoding.UTF8.GetBytes(s_multibyteJson), bytes);
+        }
 
         private void ValidateRowsAffected(int rowsAffected)
         {
