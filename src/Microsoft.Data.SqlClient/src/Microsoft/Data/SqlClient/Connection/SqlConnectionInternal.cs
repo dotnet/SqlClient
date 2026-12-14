@@ -2210,11 +2210,8 @@ namespace Microsoft.Data.SqlClient.Connection
             // current transaction, we cannot leave the connection enlisted in a transaction.
             try
             {
-                if (transaction == null || (IsEnlistedInTransaction && EnlistedTransaction is null))
+                if (transaction == null)
                 {
-                    // A completed distributed transaction can leave the server session enlisted
-                    // after the client-side transaction reference has been detached. Unbind it
-                    // before sending the isolation reset, or SQL Server rejects the batch.
                     Enlist(null, ConnectionOptions.ConnectTimeout);
                 }
 
@@ -2223,6 +2220,13 @@ namespace Microsoft.Data.SqlClient.Connection
                     EnlistedTransaction is null &&
                     !IsTransactionRoot)
                 {
+                    // A stale DTC enlistment must be cleared before the reset batch. Without a
+                    // reset, joining the new transaction directly avoids an extra round trip.
+                    if (IsEnlistedInTransaction)
+                    {
+                        Enlist(null, ConnectionOptions.ConnectTimeout);
+                    }
+
                     ResetSessionIsolationLevel(timeout);
                 }
 

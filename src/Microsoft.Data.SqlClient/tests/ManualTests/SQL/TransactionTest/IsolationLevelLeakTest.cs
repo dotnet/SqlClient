@@ -313,6 +313,164 @@ FROM sys.dm_exec_sessions WHERE session_id = @@SPID;";
             }
         }
 
+        #nullable enable
+
+        /// <summary>
+        /// Joining a new distributed transaction sends a separate unbind only when isolation
+        /// must be reset first, avoiding an extra round trip on ordinary pooled checkouts.
+        /// </summary>
+        /// <param name="resetEnabled">Whether isolation reset is enabled.</param>
+        /// <param name="previousIsolation">The isolation level of the completed transaction.</param>
+        /// <param name="expectedRoundTrips">The number of server exchanges during activation.</param>
+        [ConditionalTheory(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup),
+            nameof(DataTestUtility.IsSupportingDistributedTransactions),
+            nameof(DataTestUtility.IsNotAzureSynapse))]
+        [InlineData(false, System.Transactions.IsolationLevel.Serializable, 1)]
+        [InlineData(true, System.Transactions.IsolationLevel.Serializable, 3)]
+        [InlineData(false, System.Transactions.IsolationLevel.ReadCommitted, 1)]
+        [InlineData(true, System.Transactions.IsolationLevel.ReadCommitted, 1)]
+        [PlatformSpecific(TestPlatforms.Windows)]
+        public static void Open_NewDtcScope_UnbindsOnlyForPendingReset(
+            bool resetEnabled,
+            System.Transactions.IsolationLevel previousIsolation,
+            int expectedRoundTrips)
+        {
+            // Arrange
+            using LocalAppContextSwitchesHelper switches = new();
+            switches.EnableTransactionIsolationLevelReset = resetEnabled;
+            using SqlConnection connection = DataTestUtility.CreateConnection(
+                BuildPooledConnString($"IsoLeakTest-NewDtc-{Guid.NewGuid():N}"));
+            try
+            {
+                (SqlConnectionInternal inner, int spid) =
+                    PrepareCompletedDtcTransaction(connection, previousIsolation);
+                using TransactionScope scope = new(TransactionScopeOption.RequiresNew,
+                    new TransactionOptions
+                    {
+                        IsolationLevel = System.Transactions.IsolationLevel.ReadCommitted
+                    });
+                Transaction ambient = Assert.IsAssignableFrom<Transaction>(Transaction.Current);
+                TransactionInterop.GetTransmitterPropagationToken(ambient);
+                SqlStatistics statistics = new();
+                // Open attaches the public statistics collector only after activation.
+                inner.Parser.Statistics = statistics;
+
+                // Act
+                connection.Open();
+
+                // Assert
+                Assert.Same(inner, connection.InnerConnection);
+                Assert.Equal(expectedRoundTrips, statistics._serverRoundtrips);
+                using SqlCommand spidCommand = new("SELECT @@SPID;", connection);
+                Assert.Equal(spid, Convert.ToInt32(spidCommand.ExecuteScalar()));
+                using SqlCommand isolationCommand = new(GetIsoSql, connection);
+                Assert.Equal("ReadCommitted", isolationCommand.ExecuteScalar());
+                scope.Complete();
+            }
+            finally
+            {
+                // Cleanup
+                SqlConnection.ClearPool(connection);
+            }
+        }
+
+        /// <summary>
+        /// Asynchronous pooled checkout avoids a separate DTC unbind unless isolation reset
+        /// requires a SQL batch before joining the new distributed transaction.
+        /// </summary>
+        /// <param name="resetEnabled">Whether isolation reset is enabled.</param>
+        /// <param name="previousIsolation">The isolation level of the completed transaction.</param>
+        /// <param name="expectedRoundTrips">The number of server exchanges during activation.</param>
+        [ConditionalTheory(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup),
+            nameof(DataTestUtility.IsSupportingDistributedTransactions),
+            nameof(DataTestUtility.IsNotAzureSynapse))]
+        [InlineData(false, System.Transactions.IsolationLevel.Serializable, 1)]
+        [InlineData(true, System.Transactions.IsolationLevel.Serializable, 3)]
+        [InlineData(false, System.Transactions.IsolationLevel.ReadCommitted, 1)]
+        [InlineData(true, System.Transactions.IsolationLevel.ReadCommitted, 1)]
+        [PlatformSpecific(TestPlatforms.Windows)]
+        public static async Task OpenAsync_NewDtcScope_UnbindsOnlyForPendingReset(
+            bool resetEnabled,
+            System.Transactions.IsolationLevel previousIsolation,
+            int expectedRoundTrips)
+        {
+            // Arrange
+            using LocalAppContextSwitchesHelper switches = new();
+            switches.EnableTransactionIsolationLevelReset = resetEnabled;
+            using SqlConnection connection = DataTestUtility.CreateConnection(
+                BuildPooledConnString($"IsoLeakTest-NewDtcAsync-{Guid.NewGuid():N}"));
+            try
+            {
+                (SqlConnectionInternal inner, int spid) =
+                    PrepareCompletedDtcTransaction(connection, previousIsolation);
+                using TransactionScope scope = new(TransactionScopeOption.RequiresNew,
+                    new TransactionOptions
+                    {
+                        IsolationLevel = System.Transactions.IsolationLevel.ReadCommitted
+                    }, TransactionScopeAsyncFlowOption.Enabled);
+                Transaction ambient = Assert.IsAssignableFrom<Transaction>(Transaction.Current);
+                TransactionInterop.GetTransmitterPropagationToken(ambient);
+                SqlStatistics statistics = new();
+                inner.Parser.Statistics = statistics;
+
+                // Act
+                await connection.OpenAsync();
+
+                // Assert
+                Assert.Same(inner, connection.InnerConnection);
+                Assert.Equal(expectedRoundTrips, statistics._serverRoundtrips);
+                Assert.Equal(spid, await GetSpid(connection, true));
+                Assert.Equal("ReadCommitted", await GetIso(connection, true));
+                scope.Complete();
+            }
+            finally
+            {
+                // Cleanup
+                SqlConnection.ClearPool(connection);
+            }
+        }
+
+        /// <summary>
+        /// Returns a cookie-enlisted session to its pool after transaction completion. Reopening
+        /// within the first scope exercises isolation tracking without a delegated transaction root.
+        /// </summary>
+        /// <param name="connection">The connection used to populate the isolated pool.</param>
+        /// <param name="isolationLevel">The isolation level to apply before pool reuse.</param>
+        /// <returns>The pooled physical connection and its server session identifier.</returns>
+        private static (SqlConnectionInternal Inner, int Spid) PrepareCompletedDtcTransaction(
+            SqlConnection connection, System.Transactions.IsolationLevel isolationLevel)
+        {
+#if NET
+            TransactionManager.ImplicitDistributedTransactions = true;
+#endif
+            SqlConnectionInternal inner;
+            int spid;
+            using (TransactionScope scope = new(TransactionScopeOption.RequiresNew,
+                new TransactionOptions { IsolationLevel = isolationLevel }))
+            {
+                Transaction ambient = Assert.IsAssignableFrom<Transaction>(Transaction.Current);
+                TransactionInterop.GetTransmitterPropagationToken(ambient);
+                Assert.NotEqual(Guid.Empty, ambient.TransactionInformation.DistributedIdentifier);
+                connection.Open();
+                inner = (SqlConnectionInternal)connection.InnerConnection;
+                using SqlCommand command = new("SELECT @@SPID;", connection);
+                spid = Convert.ToInt32(command.ExecuteScalar());
+                connection.Close();
+                connection.Open();
+                Assert.Same(inner, connection.InnerConnection);
+                Assert.Equal(isolationLevel != System.Transactions.IsolationLevel.ReadCommitted,
+                    inner.IsolationLevelDirty);
+                connection.Close();
+                scope.Complete();
+            }
+
+            Assert.Null(inner.EnlistedTransaction);
+            Assert.True(inner.IsEnlistedInTransaction);
+            return (inner, spid);
+        }
+
+        #nullable disable
+
         /// <summary>
         /// Regression guard for the interaction with #146: the reset must not run while the
         /// connection is still enlisted, so a second Open inside the same TransactionScope must still
