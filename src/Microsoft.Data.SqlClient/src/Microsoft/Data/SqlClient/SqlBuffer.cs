@@ -7,6 +7,7 @@ using System.Data.SqlTypes;
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
+using System.Text;
 using Microsoft.Data.SqlClient.Parser;
 using Microsoft.Data.SqlTypes;
 
@@ -519,9 +520,13 @@ namespace Microsoft.Data.SqlClient
                             throw SQL.VectorTypeNotSupported(elementType.ToString());
                     }
                 }
-                if (StorageType.String == _type || StorageType.Json == _type)
+                if (StorageType.String == _type)
                 {
                     return (string)_object;
+                }
+                else if (_type == StorageType.Json)
+                {
+                    return GetJsonString();
                 }
                 else if (StorageType.SqlCachedBuffer == _type)
                 {
@@ -950,29 +955,13 @@ namespace Microsoft.Data.SqlClient
         {
             get
             {
-                if (_type is StorageType.Vector)
+                if (_type is StorageType.String or StorageType.Json or StorageType.Vector)
                 {
                     if (IsNull)
                     {
                         return SqlString.Null;
                     }
-                    var elementType = (MetaType.SqlVectorElementType)_value._vectorInfo._elementType;
-                    switch (elementType)
-                    {
-                        case MetaType.SqlVectorElementType.Float32:
-                            return new SqlString(GetSqlVector<float>().GetString());
-                        default:
-                            throw SQL.VectorTypeNotSupported(elementType.ToString());
-                    }
-                }
-                // String and Json storage type are both strings.
-                if (_type is StorageType.String or StorageType.Json)
-                {
-                    if (IsNull)
-                    {
-                        return SqlString.Null;
-                    }
-                    return new SqlString((string)_object);
+                    return new SqlString(String);
                 }
                 else if (StorageType.SqlCachedBuffer == _type)
                 {
@@ -987,7 +976,29 @@ namespace Microsoft.Data.SqlClient
             }
         }
 
-        internal SqlJson SqlJson => (StorageType.Json == _type) ? (IsNull ? SqlTypes.SqlJson.Null : new SqlJson((string)_object)) : (SqlJson)SqlValue;
+        internal SqlJson SqlJson => _type == StorageType.Json
+            ? (IsNull ? SqlTypes.SqlJson.Null : new SqlJson(GetJsonString()))
+            : (SqlJson)SqlValue;
+
+        private string GetJsonString()
+        {
+            if (_object is byte[] utf8Json)
+            {
+                // Keep just one representation after a caller requests text.
+                _object = Encoding.UTF8.GetString(utf8Json);
+            }
+            return (string)_object;
+        }
+
+        internal byte[] GetJsonBytes()
+        {
+            Debug.Assert(_type == StorageType.Json);
+            ThrowIfNull();
+            // A caller can mutate its array without changing subsequent reads of the field.
+            return _object is byte[] utf8Json
+                ? (byte[])utf8Json.Clone()
+                : Encoding.UTF8.GetBytes((string)_object);
+        }
 
         internal SqlVector<T> GetSqlVector<T>() where T : unmanaged
         {
@@ -1391,7 +1402,7 @@ namespace Microsoft.Data.SqlClient
             _isNull = false;
         }
 
-        internal void SetToJson(string value)
+        internal void SetToJson(byte[] value)
         {
             Debug.Assert(IsEmpty, "setting value a second time?");
             _object = value;
