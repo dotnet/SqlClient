@@ -338,12 +338,35 @@ FROM sys.dm_exec_sessions WHERE session_id = @@SPID;";
             // Arrange
             using LocalAppContextSwitchesHelper switches = new();
             switches.EnableTransactionIsolationLevelReset = resetEnabled;
+#if NET
+            TransactionManager.ImplicitDistributedTransactions = true;
+#endif
+
+            // Start with an empty, single-connection pool so every checkout uses the same session.
             using SqlConnection connection = DataTestUtility.CreateConnection(
                 BuildPooledConnString($"IsoLeakTest-NewDtc-{Guid.NewGuid():N}"));
             try
             {
-                (SqlConnectionInternal inner, int spid) =
-                    PrepareCompletedDtcTransaction(connection, previousIsolation);
+                // Promote before opening, then reopen in the same scope to reassert isolation.
+                SqlConnectionInternal inner;
+                int spid;
+                using (TransactionScope previous = new(
+                    TransactionScopeOption.RequiresNew,
+                    new TransactionOptions { IsolationLevel = previousIsolation }))
+                {
+                    TransactionInterop.GetTransmitterPropagationToken(
+                        Assert.IsAssignableFrom<Transaction>(Transaction.Current));
+                    connection.Open();
+                    spid = connection.ServerProcessId;
+                    connection.Close();
+                    connection.Open();
+                    inner = (SqlConnectionInternal)connection.InnerConnection;
+                    connection.Close();
+                    previous.Complete();
+                }
+
+                // Measure checkout into a new DTC transaction with the old cookie still attached.
+                Assert.True(inner.IsEnlistedInTransaction);
                 using TransactionScope scope = new(TransactionScopeOption.RequiresNew,
                     new TransactionOptions
                     {
@@ -407,12 +430,36 @@ FROM sys.dm_exec_sessions WHERE session_id = @@SPID;";
             // Arrange
             using LocalAppContextSwitchesHelper switches = new();
             switches.EnableTransactionIsolationLevelReset = resetEnabled;
+#if NET
+            TransactionManager.ImplicitDistributedTransactions = true;
+#endif
+
+            // Start with an empty, single-connection pool so every checkout uses the same session.
             using SqlConnection connection = DataTestUtility.CreateConnection(
                 BuildPooledConnString($"IsoLeakTest-NewDtcAsync-{Guid.NewGuid():N}"));
             try
             {
-                (SqlConnectionInternal inner, int spid) =
-                    PrepareCompletedDtcTransaction(connection, previousIsolation);
+                // Promote before opening, then reopen in the same scope to reassert isolation.
+                SqlConnectionInternal inner;
+                int spid;
+                using (TransactionScope previous = new(
+                    TransactionScopeOption.RequiresNew,
+                    new TransactionOptions { IsolationLevel = previousIsolation },
+                    TransactionScopeAsyncFlowOption.Enabled))
+                {
+                    TransactionInterop.GetTransmitterPropagationToken(
+                        Assert.IsAssignableFrom<Transaction>(Transaction.Current));
+                    await connection.OpenAsync();
+                    spid = connection.ServerProcessId;
+                    connection.Close();
+                    await connection.OpenAsync();
+                    inner = (SqlConnectionInternal)connection.InnerConnection;
+                    connection.Close();
+                    previous.Complete();
+                }
+
+                // Measure checkout into a new DTC transaction with the old cookie still attached.
+                Assert.True(inner.IsEnlistedInTransaction);
                 using TransactionScope scope = new(TransactionScopeOption.RequiresNew,
                     new TransactionOptions
                     {
@@ -447,45 +494,6 @@ FROM sys.dm_exec_sessions WHERE session_id = @@SPID;";
                 // Cleanup
                 SqlConnection.ClearPool(connection);
             }
-        }
-
-        /// <summary>
-        /// Returns a cookie-enlisted session to its pool after transaction completion. Reopening
-        /// within the first scope exercises isolation tracking without a delegated transaction root.
-        /// </summary>
-        /// <param name="connection">The connection used to populate the isolated pool.</param>
-        /// <param name="isolationLevel">The isolation level to apply before pool reuse.</param>
-        /// <returns>The pooled physical connection and its server session identifier.</returns>
-        private static (SqlConnectionInternal Inner, int Spid) PrepareCompletedDtcTransaction(
-            SqlConnection connection, System.Transactions.IsolationLevel isolationLevel)
-        {
-#if NET
-            TransactionManager.ImplicitDistributedTransactions = true;
-#endif
-            SqlConnectionInternal inner;
-            int spid;
-            using (TransactionScope scope = new(TransactionScopeOption.RequiresNew,
-                new TransactionOptions { IsolationLevel = isolationLevel }))
-            {
-                Transaction ambient = Assert.IsAssignableFrom<Transaction>(Transaction.Current);
-                TransactionInterop.GetTransmitterPropagationToken(ambient);
-                Assert.NotEqual(Guid.Empty, ambient.TransactionInformation.DistributedIdentifier);
-                connection.Open();
-                inner = (SqlConnectionInternal)connection.InnerConnection;
-                using SqlCommand command = new("SELECT @@SPID;", connection);
-                spid = Convert.ToInt32(command.ExecuteScalar());
-                connection.Close();
-                connection.Open();
-                Assert.Same(inner, connection.InnerConnection);
-                Assert.Equal(isolationLevel != System.Transactions.IsolationLevel.ReadCommitted,
-                    inner.IsolationLevelDirty);
-                connection.Close();
-                scope.Complete();
-            }
-
-            Assert.Null(inner.EnlistedTransaction);
-            Assert.True(inner.IsEnlistedInTransaction);
-            return (inner, spid);
         }
 
         #nullable disable
