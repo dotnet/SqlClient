@@ -78,7 +78,6 @@ namespace Microsoft.Data.SqlClient.UnitTests.ManagedSni
         /// </summary>
         /// <param name="addressCount">The number of loopback addresses to query in parallel.</param>
         [Trait("category", "flaky")]
-        [Trait("category", "probation")]
         [Theory]
         [InlineData(1)]
         [InlineData(2)]
