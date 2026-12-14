@@ -1407,6 +1407,9 @@
   <data name="SNI_ERROR_57" xml:space="preserve">
     <value>레지스트리에 지정된 위치에서 잘못된 SQLUserInstance.dll을 찾았습니다. SQL Server Express의 Local Database Runtime 기능이 올바르게 설치되었는지 확인하세요.</value>
   </data>
+  <data name="SNI_TDS8_ApplicationProtocolNotNegotiated" xml:space="preserve">
+    <value>The server did not negotiate the required TLS application protocol '{0}' (negotiated: '{1}'; both in hexadecimal). The connection was closed.</value>
+  </data>
   <data name="Snix_Connect" xml:space="preserve">
     <value>SQL Server에 연결을 설정하는 중에 네트워크 관련 또는 인스턴스 관련 오류가 발생했습니다. 서버를 찾을 수 없거나 액세스할 수 없습니다. 인스턴스 이름이 올바르고 SQL Server가 원격 연결을 허용하도록 구성되어 있는지 확인하십시오.</value>
   </data>
