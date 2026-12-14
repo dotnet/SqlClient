@@ -207,6 +207,12 @@ See the [core release notes](release-notes/8.1/8.1.0-preview1.md) for platform a
 
 ### Fixed
 
+- Fixed managed SNI accepting a Strict TLS handshake without the server selecting exactly
+  `tds/8.0` through Application-Layer Protocol Negotiation (ALPN). `Open` and `OpenAsync`
+  now fail before sending TDS traffic when that protocol is missing or different.
+  Optional/Mandatory encryption and native SNI are unchanged. (net10.0, managed SNI only)
+  ([#4851](https://github.com/dotnet/SqlClient/pull/4851))
+
 - Fixed corrupted or overlong `nvarchar(max)` values, `ArgumentException`, and hangs during
   asynchronous reads when a PLP chunk ends in a TDS packet whose one-byte packet ID wraps to
   zero. This affects packet multiplexing with both
@@ -268,7 +274,11 @@ See the [core release notes](release-notes/8.1/8.1.0-preview1.md) for platform a
 
 ### Companion packages
 
-- Released Microsoft.Data.SqlClient.AlwaysEncrypted.AzureKeyVaultProvider 8.1.0-preview1 with an updated .NET dependency. See [release notes](release-notes/add-ons/AzureKeyVaultProvider/8.1/8.1.0-preview1.md).
+- Released Microsoft.Data.SqlClient.AlwaysEncrypted.AzureKeyVaultProvider 8.1.0-preview1 with
+  hardened trusted endpoint matching, HTTPS enforcement for Azure key domains, an immutable
+  endpoint policy, and an updated .NET dependency. See
+  [release notes](release-notes/add-ons/AzureKeyVaultProvider/8.1/8.1.0-preview1.md) for intentional
+  compatibility changes and migration guidance.
 - Released Microsoft.Data.SqlClient.Extensions.Abstractions 8.1.0-preview1 with translated authentication diagnostics and an updated .NET dependency. See [release notes](release-notes/Extensions/Abstractions/8.1/8.1.0-preview1.md).
 - Released Microsoft.Data.SqlClient.Extensions.Azure 8.1.0-preview1 with updated .NET dependencies. See [release notes](release-notes/Extensions/Azure/8.1/8.1.0-preview1.md).
 - Released Microsoft.Data.SqlClient.Internal.Logging 8.1.0-preview1. See [release notes](release-notes/Internal/Logging/8.1/8.1.0-preview1.md).
