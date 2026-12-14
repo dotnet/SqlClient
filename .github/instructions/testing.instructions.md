@@ -76,13 +76,14 @@ Use `[Trait("Category", "...")]` (xUnit, used in both ManualTests and UnitTests)
 | `nonwindowstests` | Windows | Test targets non-Windows behavior |
 | `nonlinuxtests` | Linux | Test targets non-Linux behavior |
 | `nonuaptests` | UAP/UWP | Not applicable for UAP |
-| `failing` | All platforms | Known permanent failures |
+| `failing` | Wherever the trait is present | Known failures or platform-ineligible tests |
 | `flaky` | All platforms (quarantine) | Intermittently failing tests (see Quarantine Zone below) |
 
 ### Flaky Test Quarantine Zone
 Tests that intermittently fail are quarantined with `[Trait("Category", "flaky")]`. Quarantined tests:
 - Are **excluded** from regular test runs by the default filter: `category!=failing&category!=flaky`
 - Run in **separate quarantine pipeline steps** to track their status without blocking CI
+- Use `category=flaky&category!=failing` to preserve platform exclusions
 - Do **not** collect code coverage
 - Should be investigated and fixed, then un-quarantined by removing the trait
 
@@ -109,11 +110,17 @@ public async Task OpenAsync_TimingDependent_MayFail() { ... }
 All test runs use `--blame-hang-timeout 10m` to kill tests that hang for more than 10 minutes. This is configured in `build.proj` and applied to all test targets. If a test is expected to run longer than 10 minutes, it must be restructured or split.
 
 ### Test Filter Configuration
+`[PlatformSpecific]` adds `category=failing` on unsupported platforms rather than
+automatically skipping tests. A flaky test can have both traits, so selecting
+`category=flaky` alone runs unsupported tests too. Explicit filters replace the
+default exclusions; retain `category!=failing` unless deliberately investigating
+an excluded test on a suitable platform.
+
 The default test filter is defined in `build.proj`:
 ```xml
-<FilterStatement Condition="'$(FilterStatement)' == ''">category!=failing&amp;category!=flaky</FilterStatement>
+<Filter Condition="'$(Filter)' == ''">category!=failing&amp;category!=flaky&amp;category!=interactive</Filter>
 ```
-This can be overridden via MSBuild property: `msbuild -p:FilterStatement="your_filter"`.
+This can be overridden via MSBuild property: `msbuild -p:Filter="your_filter"`.
 
 ### Test Attributes
 ```csharp
