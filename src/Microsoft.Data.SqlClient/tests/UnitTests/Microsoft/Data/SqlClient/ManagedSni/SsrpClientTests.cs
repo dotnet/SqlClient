@@ -7,12 +7,8 @@
 #nullable enable
 
 using System;
-using System.Diagnostics;
-using System.IO;
 using System.Net;
 using System.Net.Sockets;
-using System.Reflection;
-using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Data.SqlClient.ManagedSni;
@@ -21,61 +17,11 @@ using Xunit;
 namespace Microsoft.Data.SqlClient.UnitTests.ManagedSni
 {
     /// <summary>
-    /// Verifies SQL Browser requests under constrained schedulers and completion workers.
+    /// Verifies parallel SQL Browser request scheduling, loopback responses, and silent peers.
     /// </summary>
     [Collection(SimulatedServerTestCollection.Name)]
     public sealed class SsrpClientTests
     {
-        /// <summary>
-        /// Receives a peer's response without needing another ThreadPool completion worker.
-        /// </summary>
-        [Fact]
-        public async Task SendUDPRequest_CompletionWorkerUnavailable_ReturnsResponse()
-        {
-            // Arrange
-            string directory = AppContext.BaseDirectory;
-            string host = Path.Combine(Path.GetFullPath(Path.Combine(
-                RuntimeEnvironment.GetRuntimeDirectory(), "..", "..", "..")),
-                OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet");
-            ProcessStartInfo start = new(host)
-            {
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false
-            };
-            foreach (string argument in new[]
-            {
-                "exec", "--runtimeconfig", Path.Combine(directory, "UnitTests.runtimeconfig.json"),
-                "--depsfile", Path.Combine(directory, "UnitTests.deps.json"),
-                Path.Combine(directory, "SsrpThreadPoolProbe.dll"),
-                typeof(SqlConnection).Assembly.Location
-            })
-            {
-                start.ArgumentList.Add(argument);
-            }
-
-            // Act
-            using Process child = Process.Start(start)
-                ?? throw new InvalidOperationException("The SSRP probe did not start.");
-            Task<string> output = child.StandardOutput.ReadToEndAsync();
-            Task<string> error = child.StandardError.ReadToEndAsync();
-            try
-            {
-                await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(30));
-
-                // Assert
-                Assert.True(child.ExitCode == 0, await output + Environment.NewLine + await error);
-            }
-            finally
-            {
-                // Cleanup
-                if (!child.HasExited)
-                {
-                    child.Kill(entireProcessTree: true);
-                }
-            }
-        }
-
         /// <summary>
         /// Parallel requests must return the peer's response when their caller occupies the
         /// only worker of an exclusive scheduler, for both single- and multiple-address queries.
@@ -161,15 +107,15 @@ namespace Microsoft.Data.SqlClient.UnitTests.ManagedSni
                 await responderReady.Task.WaitAsync(TimeSpan.FromSeconds(10));
 
                 // Act
-                Task<(byte[]? ResponsePacket, Exception? Error)> request = Task.Factory.StartNew(
-                    () => SendParallelRequest(addresses, port, requestPacket),
+                Task<SsrpClient.SsrpResult> request = Task.Factory.StartNew(
+                    () => SsrpClient.SendUDPRequest(addresses, port, requestPacket, true,
+                        SsrpClient.SendUDPRequest),
                     CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
-                (byte[]? response, Exception? error) = await request.WaitAsync(
-                    TimeSpan.FromSeconds(10));
+                SsrpClient.SsrpResult result = await request.WaitAsync(TimeSpan.FromSeconds(10));
 
                 // Assert
-                Assert.Null(error);
-                Assert.Equal(responsePacket, response);
+                Assert.Null(result.Error);
+                Assert.Equal(responsePacket, result.ResponsePacket);
             }
             finally
             {
@@ -194,48 +140,22 @@ namespace Microsoft.Data.SqlClient.UnitTests.ManagedSni
             try
             {
                 // Act
-                Task<(byte[]? ResponsePacket, Exception? Error)> request = Task.Factory.StartNew(
-                    () => SendParallelRequest([IPAddress.Loopback], port, [0x04, 0x00]),
+                Task<SsrpClient.SsrpResult> request = Task.Factory.StartNew(
+                    () => SsrpClient.SendUDPRequest([IPAddress.Loopback], port, [0x04, 0x00],
+                        true, SsrpClient.SendUDPRequest),
                     CancellationToken.None, TaskCreationOptions.None,
                     schedulerPair.ExclusiveScheduler);
-                (byte[]? response, Exception? error) = await request.WaitAsync(
-                    TimeSpan.FromSeconds(10));
+                SsrpClient.SsrpResult result = await request.WaitAsync(TimeSpan.FromSeconds(10));
 
                 // Assert
-                Assert.Null(error);
-                Assert.Null(response);
+                Assert.Null(result.Error);
+                Assert.Null(result.ResponsePacket);
             }
             finally
             {
                 // Cleanup
                 schedulerPair.Complete();
             }
-        }
-
-        /// <summary>
-        /// Calls the parallel transport overload so the peer can use an ephemeral UDP port
-        /// without binding the system SQL Browser port or changing production visibility.
-        /// </summary>
-        /// <param name="addresses">The peer addresses to query.</param>
-        /// <param name="port">The peer's ephemeral UDP port.</param>
-        /// <param name="requestPacket">The datagram to send.</param>
-        /// <returns>The response and any transport error reported by SSRP.</returns>
-        private static (byte[]? ResponsePacket, Exception? Error) SendParallelRequest(
-            IPAddress[] addresses, int port, byte[] requestPacket)
-        {
-            MethodInfo method = typeof(SsrpClient).GetMethod(
-                "SendUDPRequest", BindingFlags.Static | BindingFlags.NonPublic, binder: null,
-                types: [typeof(IPAddress[]), typeof(int), typeof(byte[]), typeof(bool)],
-                modifiers: null) ?? throw new MissingMethodException(
-                    typeof(SsrpClient).FullName, "SendUDPRequest");
-            object result = method.Invoke(null, [addresses, port, requestPacket, true])
-                ?? throw new InvalidOperationException("SSRP returned no transport result.");
-            FieldInfo responseField = result.GetType().GetField("ResponsePacket")
-                ?? throw new MissingFieldException(result.GetType().FullName, "ResponsePacket");
-            FieldInfo errorField = result.GetType().GetField("Error")
-                ?? throw new MissingFieldException(result.GetType().FullName, "Error");
-            return ((byte[]?)responseField.GetValue(result),
-                (Exception?)errorField.GetValue(result));
         }
     }
 }

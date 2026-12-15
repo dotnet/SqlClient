@@ -346,7 +346,7 @@ namespace Microsoft.Data.SqlClient.ManagedSni
             }
         }
 
-        private static SsrpResult SendUDPRequest(IPEndPoint endPoint, byte[] requestPacket)
+        internal static SsrpResult SendUDPRequest(IPEndPoint endPoint, byte[] requestPacket)
         {
             const int sendTimeOutMs = 1000;
             const int receiveTimeOutMs = 1000;
