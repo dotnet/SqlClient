@@ -59,6 +59,14 @@ See the [core release notes](release-notes/7.1/7.1.3.md) for platform and depend
   Matching certificates, connections without `ServerCertificate`, and existing Mandatory,
   Strict, access-token, and `TrustServerCertificate=true` behavior are unchanged.
 
+#### Updated System.Text.Json dependency
+
+- Updated the `System.Text.Json` minimum from `10.0.3` to `10.0.16` for net462 and
+  netstandard2.0 to address
+  [CVE-2026-128145](https://github.com/advisories/GHSA-jhxf-6qff-p2jg).
+  Other dependency minimums and public APIs are unchanged.
+  ([#5273](https://github.com/dotnet/SqlClient/pull/5273))
+
 ### Fixed
 
 - Fixed cached Always Encrypted column encryption keys bypassing
