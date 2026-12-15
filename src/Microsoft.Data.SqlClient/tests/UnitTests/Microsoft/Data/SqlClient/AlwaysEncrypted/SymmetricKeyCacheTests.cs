@@ -61,7 +61,7 @@ namespace Microsoft.Data.SqlClient.UnitTests.AlwaysEncrypted
         /// <returns>An unopened connection that the caller must dispose.</returns>
         private static SqlConnection NewConnection(params (string Name, SqlColumnEncryptionKeyStoreProvider Provider)[] providers)
         {
-            SqlConnection connection = new SqlConnection("Data Source=async-ae-unit-test;Column Encryption Setting=Enabled");
+            SqlConnection connection = new SqlConnection($"Data Source=async-ae-unit-test-{Guid.NewGuid():N};Column Encryption Setting=Enabled");
             Dictionary<string, SqlColumnEncryptionKeyStoreProvider> map = new();
             foreach ((string name, SqlColumnEncryptionKeyStoreProvider provider) in providers)
             {
@@ -123,6 +123,217 @@ namespace Microsoft.Data.SqlClient.UnitTests.AlwaysEncrypted
             Assert.Same(asyncKey, syncKey);
             Assert.Equal(0, provider.DecryptCallCount);
             Assert.Equal(1, provider.DecryptAsyncCallCount);
+        }
+
+        /// <summary>
+        /// Replaying cached encrypted key bytes with an untrusted path must fail before provider access.
+        /// </summary>
+        [Fact]
+        public void GetKey_CachedKeyWithUntrustedPath_ThrowsArgumentException()
+        {
+            // Arrange
+            SymmetricKeyCache cache = SymmetricKeyCache.Instance;
+            TestKeyStoreProvider provider = new();
+            using SqlConnection connection = NewConnection((ProviderName, provider));
+            SqlEncryptionKeyInfo keyInfo = NewKeyInfo();
+            SqlConnection.ColumnEncryptionTrustedMasterKeyPaths[connection.DataSource] = new[] { KeyPath };
+            try
+            {
+                SymmetricKey cachedKey = cache.GetKey(
+                    keyInfo, connection, null, isAsync: false, CancellationToken.None).GetAwaiter().GetResult();
+                SqlEncryptionKeyInfo forgedKeyInfo = NewKeyInfo(keyPath: "untrusted-key-path");
+                forgedKeyInfo.encryptedKey = keyInfo.encryptedKey;
+
+                // Act
+                Action lookup = () => cache.GetKey(
+                    forgedKeyInfo, connection, null, isAsync: false, CancellationToken.None).GetAwaiter().GetResult();
+
+                // Assert
+                ArgumentException exception = Assert.Throws<ArgumentException>(lookup);
+                Assert.Contains("not a trusted key path", exception.Message);
+                Assert.Equal(1, provider.DecryptCallCount);
+                Assert.Equal(0, provider.DecryptAsyncCallCount);
+                Assert.Same(cachedKey, cache.GetKey(
+                    keyInfo, connection, null, isAsync: false, CancellationToken.None).GetAwaiter().GetResult());
+            }
+            finally
+            {
+                // Cleanup
+                SqlConnection.ColumnEncryptionTrustedMasterKeyPaths.Remove(connection.DataSource);
+            }
+        }
+
+        /// <summary>
+        /// Async cache hits must reject substituted paths just like synchronous lookups.
+        /// </summary>
+        [Fact]
+        public async Task GetKey_AsyncCachedKeyWithUntrustedPath_ThrowsArgumentException()
+        {
+            // Arrange
+            SymmetricKeyCache cache = SymmetricKeyCache.Instance;
+            TestKeyStoreProvider provider = new();
+            using SqlConnection connection = NewConnection((ProviderName, provider));
+            SqlEncryptionKeyInfo keyInfo = NewKeyInfo();
+            SqlConnection.ColumnEncryptionTrustedMasterKeyPaths[connection.DataSource] = new[] { KeyPath };
+            try
+            {
+                SymmetricKey cachedKey = await cache.GetKey(
+                    keyInfo, connection, null, isAsync: true, CancellationToken.None);
+                SqlEncryptionKeyInfo forgedKeyInfo = NewKeyInfo(keyPath: "untrusted-key-path");
+                forgedKeyInfo.encryptedKey = keyInfo.encryptedKey;
+
+                // Act
+                Func<Task> lookup = async () => await cache.GetKey(
+                    forgedKeyInfo, connection, null, isAsync: true, CancellationToken.None);
+
+                // Assert
+                ArgumentException exception = await Assert.ThrowsAsync<ArgumentException>(lookup);
+                Assert.Contains("not a trusted key path", exception.Message);
+                Assert.Equal(0, provider.DecryptCallCount);
+                Assert.Equal(1, provider.DecryptAsyncCallCount);
+                Assert.Same(cachedKey, await cache.GetKey(
+                    keyInfo, connection, null, isAsync: true, CancellationToken.None));
+            }
+            finally
+            {
+                // Cleanup
+                SqlConnection.ColumnEncryptionTrustedMasterKeyPaths.Remove(connection.DataSource);
+            }
+        }
+
+        /// <summary>Trust policies that reject the previously authorized master key path.</summary>
+        public static TheoryData<IList<string>?> RejectingTrustPolicies => new()
+        {
+            null,
+            Array.Empty<string>(),
+            new[] { "other-key-path" }
+        };
+
+        /// <summary>
+        /// A cached key must not retain authorization after its path is removed from the trust policy.
+        /// </summary>
+        [Theory]
+        [MemberData(nameof(RejectingTrustPolicies))]
+        public void GetKey_CachedKeyWithRevokedTrust_ThrowsArgumentException(IList<string>? trustedPaths)
+        {
+            // Arrange
+            SymmetricKeyCache cache = SymmetricKeyCache.Instance;
+            TestKeyStoreProvider provider = new();
+            using SqlConnection connection = NewConnection((ProviderName, provider));
+            SqlEncryptionKeyInfo keyInfo = NewKeyInfo();
+            SqlConnection.ColumnEncryptionTrustedMasterKeyPaths[connection.DataSource] = new[] { KeyPath };
+            try
+            {
+                cache.GetKey(
+                    keyInfo, connection, null, isAsync: false, CancellationToken.None).GetAwaiter().GetResult();
+                SqlConnection.ColumnEncryptionTrustedMasterKeyPaths[connection.DataSource] = trustedPaths;
+
+                // Act
+                Action lookup = () => cache.GetKey(
+                    keyInfo, connection, null, isAsync: false, CancellationToken.None).GetAwaiter().GetResult();
+
+                // Assert
+                ArgumentException exception = Assert.Throws<ArgumentException>(lookup);
+                Assert.Contains("not a trusted key path", exception.Message);
+                Assert.Equal(1, provider.DecryptCallCount);
+                Assert.Equal(0, provider.DecryptAsyncCallCount);
+            }
+            finally
+            {
+                // Cleanup
+                SqlConnection.ColumnEncryptionTrustedMasterKeyPaths.Remove(connection.DataSource);
+            }
+        }
+
+        /// <summary>
+        /// Async lookups must apply the current trust policy even when the CEK is already cached.
+        /// </summary>
+        [Theory]
+        [MemberData(nameof(RejectingTrustPolicies))]
+        public async Task GetKey_AsyncCachedKeyWithRevokedTrust_ThrowsArgumentException(IList<string>? trustedPaths)
+        {
+            // Arrange
+            SymmetricKeyCache cache = SymmetricKeyCache.Instance;
+            TestKeyStoreProvider provider = new();
+            using SqlConnection connection = NewConnection((ProviderName, provider));
+            SqlEncryptionKeyInfo keyInfo = NewKeyInfo();
+            SqlConnection.ColumnEncryptionTrustedMasterKeyPaths[connection.DataSource] = new[] { KeyPath };
+            try
+            {
+                await cache.GetKey(keyInfo, connection, null, isAsync: true, CancellationToken.None);
+                SqlConnection.ColumnEncryptionTrustedMasterKeyPaths[connection.DataSource] = trustedPaths;
+
+                // Act
+                Func<Task> lookup = async () => await cache.GetKey(
+                    keyInfo, connection, null, isAsync: true, CancellationToken.None);
+
+                // Assert
+                ArgumentException exception = await Assert.ThrowsAsync<ArgumentException>(lookup);
+                Assert.Contains("not a trusted key path", exception.Message);
+                Assert.Equal(0, provider.DecryptCallCount);
+                Assert.Equal(1, provider.DecryptAsyncCallCount);
+            }
+            finally
+            {
+                // Cleanup
+                SqlConnection.ColumnEncryptionTrustedMasterKeyPaths.Remove(connection.DataSource);
+            }
+        }
+
+        /// <summary>
+        /// A caller queued behind an in-flight load must recheck trust before reusing its published key.
+        /// </summary>
+        [Fact]
+        public async Task GetKey_TrustRevokedWhileWaiting_ThrowsArgumentException()
+        {
+            // Arrange
+            SymmetricKeyCache cache = SymmetricKeyCache.Instance;
+            TaskCompletionSource<byte[]> result = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            TestKeyStoreProvider provider = new() { DecryptAsyncCallback = _ => result.Task };
+            using SqlConnection connection = NewConnection((ProviderName, provider));
+            SqlEncryptionKeyInfo keyInfo = NewKeyInfo();
+            Task<SymmetricKey>? owner = null;
+            Task<SymmetricKey>? waiter = null;
+            SqlConnection.ColumnEncryptionTrustedMasterKeyPaths[connection.DataSource] = new[] { KeyPath };
+            try
+            {
+                owner = cache.GetKey(
+                    keyInfo, connection, null, isAsync: true, CancellationToken.None).AsTask();
+                waiter = cache.GetKey(
+                    keyInfo, connection, null, isAsync: true, CancellationToken.None).AsTask();
+
+                // Act
+                SqlConnection.ColumnEncryptionTrustedMasterKeyPaths[connection.DataSource] = Array.Empty<string>();
+                result.SetResult(provider.PlaintextKey);
+                await owner;
+
+                // Assert
+                ArgumentException exception = await Assert.ThrowsAsync<ArgumentException>(() => waiter);
+                Assert.Contains("not a trusted key path", exception.Message);
+                Assert.Equal(1, provider.DecryptAsyncCallCount);
+                Assert.Equal(0, provider.DecryptCallCount);
+            }
+            finally
+            {
+                // Cleanup
+                result.TrySetResult(provider.PlaintextKey);
+                try
+                {
+                    if (owner is not null)
+                    {
+                        await owner;
+                    }
+                    if (waiter is not null)
+                    {
+                        // Observe completion even if an earlier assertion failed.
+                        await Task.WhenAny(waiter);
+                    }
+                }
+                finally
+                {
+                    SqlConnection.ColumnEncryptionTrustedMasterKeyPaths.Remove(connection.DataSource);
+                }
+            }
         }
 
         /// <summary>

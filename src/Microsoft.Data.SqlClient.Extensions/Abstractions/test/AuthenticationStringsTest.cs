@@ -197,8 +197,8 @@ public class AuthenticationStringsTest
     /// </summary>
     [Theory]
     // Expect the French translation for both "fr" and "fr-FR" cultures.
-    [InlineData("fr", "L'authentification 'unsupported' n'est pas prise en charge.")]
-    [InlineData("fr-FR", "L'authentification 'unsupported' n'est pas prise en charge.")]
+    [InlineData("fr", "L\u2019authentification \u00ab\u00a0unsupported\u00a0\u00bb n\u2019est pas prise en charge.")]
+    [InlineData("fr-FR", "L\u2019authentification \u00ab\u00a0unsupported\u00a0\u00bb n\u2019est pas prise en charge.")]
     // Expect the English fallback for the Swedish culture, which we don't localize.
     [InlineData("sv-SE", "The authentication 'unsupported' is not supported.")]
     public void FormatSelectsResourceUsingUICulture(string cultureName, string expected)
@@ -233,7 +233,7 @@ public class AuthenticationStringsTest
 
             // French uses a comma as the decimal separator, but the formatting culture is "en-US"
             // which uses a period.
-            Assert.Equal("L'authentification '1234.5' n'est pas prise en charge.",
+            Assert.Equal("L\u2019authentification \u00ab\u00a01234.5\u00a0\u00bb n\u2019est pas prise en charge.",
                 AuthenticationStrings.Format("SQL_UnsupportedAuthentication", 1234.5m));
         }
         finally

@@ -1,0 +1,11 @@
+# GitOps.Inventory for the canonical GitHub repository:
+# https://eng.ms/docs/more/github-inside-microsoft/policies/inventory
+#
+# Keep classification and Service Tree ownership consistent with the root
+# es-metadata.yml, which supplies inventory for the Azure DevOps mirror.
+
+inventory:
+- source: ServiceTree
+  isProduction: true
+  items:
+  - id: 24ff40ff-f299-428e-9508-d67fdeb2f473

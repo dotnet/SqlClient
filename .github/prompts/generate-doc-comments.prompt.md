@@ -42,7 +42,13 @@ Follow these best practices and guidelines derived from standard .NET documentat
 - **Nullability**: Explicitly mention nullability constraints in parameter descriptions.
 
 ### 5. Repository Constraints
-- **Public APIs**: Do **not** generate inline XML documentation comments for `public` members of `public` types. These are documented via external XML files using `<include>` tags.
+- **Shipped Library APIs**: Do **not** generate inline XML documentation comments for `public`
+  members of `public` types in shipped libraries. These are documented via external XML files
+  using `<include>` tags.
+- **Tests and Fixtures**: Retain inline XML documentation for tests, helpers, fixtures, and
+  collection types regardless of accessibility, following
+  [Test Documentation Requirements](../instructions/testing.instructions.md#test-documentation-requirements).
+  Do not put their documentation in the API snippets.
 - **Internal Implementation**: **Do** generate inline XML documentation for:
   - Non-public types and members (`internal`, `private`, `protected`).
   - `public` members within non-public types (e.g. a `public` method inside an `internal` class).

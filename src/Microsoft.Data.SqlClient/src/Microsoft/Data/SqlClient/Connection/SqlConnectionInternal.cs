@@ -2210,24 +2210,29 @@ namespace Microsoft.Data.SqlClient.Connection
             // current transaction, we cannot leave the connection enlisted in a transaction.
             try
             {
+                if (transaction == null)
+                {
+                    Enlist(null, ConnectionOptions.ConnectTimeout);
+                }
+
                 if (_isolationLevelDirty &&
                     LocalAppContextSwitches.EnableTransactionIsolationLevelReset &&
                     EnlistedTransaction is null &&
                     !IsTransactionRoot)
                 {
+                    // A stale DTC enlistment must be cleared before the reset batch. Without a
+                    // reset, joining the new transaction directly avoids an extra round trip.
+                    if (IsEnlistedInTransaction)
+                    {
+                        Enlist(null, ConnectionOptions.ConnectTimeout);
+                    }
+
                     ResetSessionIsolationLevel(timeout);
                 }
 
-                if (transaction != null)
+                if (transaction != null && ConnectionOptions.Enlist)
                 {
-                    if (ConnectionOptions.Enlist)
-                    {
-                        Enlist(transaction, ConnectionOptions.ConnectTimeout);
-                    }
-                }
-                else
-                {
-                    Enlist(null, ConnectionOptions.ConnectTimeout);
+                    Enlist(transaction, ConnectionOptions.ConnectTimeout);
                 }
             }
             catch (SqlException ex)
