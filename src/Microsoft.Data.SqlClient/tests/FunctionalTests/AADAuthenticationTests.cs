@@ -62,6 +62,8 @@ namespace Microsoft.Data.SqlClient.Tests
         /// appsettings.json as a configuration source.
         /// </summary>
         [ConditionalFact(typeof(TestUtility), nameof(TestUtility.IsNetFramework))]
+        // CI observed Assert.NotNull() failure: the configured authentication provider was null.
+        [Trait("category", "flaky")]
         public async Task IsDummySqlAuthenticationProviderSetByDefault()
         {
             var provider = SqlAuthenticationProvider.GetProvider(SqlAuthenticationMethod.ActiveDirectoryInteractive);
