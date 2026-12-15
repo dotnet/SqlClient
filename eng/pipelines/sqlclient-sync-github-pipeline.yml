@@ -1,0 +1,72 @@
+#################################################################################
+# Licensed to the .NET Foundation under one or more agreements.                 #
+# The .NET Foundation licenses this file to you under the MIT license.          #
+# See the LICENSE file in the project root for more information.                #
+#################################################################################
+
+# Register sqlclient-sync-github in ADO.Net using GitHub dotnet/SqlClient and
+# refs/heads/main as the default branch. See doc/github-ado-sync.md.
+# Automatic runs mirror the source branch and exact commit from sqlclient-ci-github.
+# Manual runs require an exact commit reachable from main or release/*.
+name: Sync-$(Date:yyyyMMdd)$(Rev:.r)
+
+trigger: none
+pr: none
+
+resources:
+  pipelines:
+    - pipeline: githubCi
+      source: '\CI\sqlclient-ci-github'
+      trigger:
+        branches:
+          include:
+            - refs/heads/main
+            - refs/heads/release/*
+  repositories:
+    - repository: ado
+      type: git
+      name: dotnet-sqlclient
+      ref: refs/heads/internal/main
+      trigger: none
+
+parameters:
+  - name: sourceBranch
+    displayName: GitHub source branch (main or release/*; manual runs only)
+    type: string
+    default: main
+  - name: sourceCommit
+    displayName: Exact GitHub commit SHA (required for manual runs)
+    type: string
+    default: ''
+
+variables:
+  - group: sqlclient-pipeline-config-v1
+
+jobs:
+  - job: SyncGitHub
+    displayName: Sync validated GitHub commit to ADO
+    pool:
+      name: $(general_purpose_pool_name)
+      demands:
+        - imageOverride -equals ADO-UB24
+    steps:
+      - checkout: self
+        path: s/github
+        fetchDepth: 0
+      - checkout: ado
+        path: s/ado
+        persistCredentials: true
+        fetchDepth: 0
+      - task: PowerShell@2
+        displayName: Validate source and synchronize ADO
+        inputs:
+          filePath: $(Pipeline.Workspace)/s/github/eng/pipelines/scripts/Invoke-GitHubSync.ps1
+          workingDirectory: $(Pipeline.Workspace)/s/ado
+          pwsh: true
+        env:
+          SOURCE_BRANCH: ${{ parameters.sourceBranch }}
+          SOURCE_COMMIT: ${{ parameters.sourceCommit }}
+          CI_RUN_ID: $(resources.pipeline.githubCi.runID)
+          CI_SOURCE_BRANCH: $(resources.pipeline.githubCi.sourceBranch)
+          CI_SOURCE_COMMIT: $(resources.pipeline.githubCi.sourceCommit)
+          SYSTEM_ACCESSTOKEN: $(System.AccessToken)
