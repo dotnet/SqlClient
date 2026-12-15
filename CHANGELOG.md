@@ -139,7 +139,7 @@ See the [core release notes](release-notes/8.1/8.1.0-preview1.md) for platform a
 - Enable the existing tracing facility; no new switch is required. Negotiation, acceptance,
   validation, exception behavior, default tracing settings, and public APIs are unchanged.
 
-#### Asynchronous key-store calls during parameter discovery and query-metadata cache hits
+#### Asynchronous key-store calls during command preparation
 
 *What Changed:*
 
@@ -160,11 +160,17 @@ See the [core release notes](release-notes/8.1/8.1.0-preview1.md) for platform a
   the caller's cancellation token. Stale key metadata evicts the probed cache entry and falls
   back to parameter discovery; cancellation leaves otherwise-valid metadata cached.
   ([#5081](https://github.com/dotnet/SqlClient/pull/5081))
+- Asynchronous commands now also await key-store calls when loading the column encryption
+  keys sent to a secure enclave. Keys load sequentially with the caller's cancellation token;
+  cancellation is not wrapped as an enclave-package-generation failure.
+  Synchronous commands retain synchronous provider dispatch.
+  ([#5085](https://github.com/dotnet/SqlClient/pull/5085))
 
 *Who Benefits:*
 
 - Applications using asynchronous key-store providers, including Azure Key Vault, can await
-  key-service I/O during parameter discovery instead of blocking on synchronous provider calls.
+  key-service I/O during parameter discovery, query-metadata cache hits, and enclave-package
+  key loading instead of blocking on synchronous provider calls.
 - Workloads loading different encryption keys no longer serialize all global-cache misses.
 
 *Impact:*
@@ -177,12 +183,12 @@ See the [core release notes](release-notes/8.1/8.1.0-preview1.md) for platform a
 - Parameter discovery still loads keys sequentially within a command. Key-store cancellation
   propagates without being wrapped as a key-decryption or signature-verification failure.
   The command remains busy while provider I/O is pending.
-- During cached-key loading, changing the command's connection or transaction and starting
-  another execution are rejected. The driver revalidates the connection/database context and
-  transaction binding before fallback parameter discovery and execution. Cancellation or
-  failure releases the setup guard.
-- Result-set key loading, bulk-copy key loading, enclave-package generation, cryptography,
-  and serialization can still run synchronously.
+- During cached-key or enclave-package key loading, changing the command's connection or
+  transaction and starting another execution are rejected. The driver revalidates the
+  connection/database context and transaction binding before fallback parameter discovery and
+  execution. Cancellation or failure releases the setup guard.
+- Result-set key loading, bulk-copy key loading, enclave-session cache-lock waits,
+  package cryptography, and serialization can still run synchronously.
   No new public API or end-to-end async guarantee is introduced.
   See [asynchronous Always Encrypted operations](doc/always-encrypted-async.md).
 
@@ -206,6 +212,23 @@ See the [core release notes](release-notes/8.1/8.1.0-preview1.md) for platform a
   ([#5230](https://github.com/dotnet/SqlClient/pull/5230))
 
 ### Fixed
+
+- Fixed `SqlDataReader.GetFieldValue<byte[]>` and `GetFieldValueAsync<byte[]>` throwing
+  `InvalidCastException` for native `json` columns. These methods now return UTF-8 bytes
+  without first allocating a string when bytes are requested first. Each read returns an
+  independent array, so caller mutations do not affect subsequent reads. Existing string
+  reads and the default field type remain unchanged; no public API is added.
+  See [the JSON byte-read sample](doc/samples/SqlDataReader_GetFieldValue_Json.cs).
+  ([#4758](https://github.com/dotnet/SqlClient/issues/4758),
+  [#5178](https://github.com/dotnet/SqlClient/pull/5178))
+
+- Fixed SQL error 8525 when reusing a pooled connection after a distributed `TransactionScope`
+  completes with `Switch.Microsoft.Data.SqlClient.EnableTransactionIsolationLevelReset=true`.
+  The driver now clears a completed distributed-transaction enlistment before resetting the
+  session to `READ COMMITTED`, then joins a new ambient transaction when applicable.
+  The switch remains opt-in; its default and public APIs are unchanged. (Windows/MSDTC only)
+  ([#5193](https://github.com/dotnet/SqlClient/issues/5193),
+  [#5223](https://github.com/dotnet/SqlClient/pull/5223))
 
 - Fixed managed SNI accepting a Strict TLS handshake without the server selecting exactly
   `tds/8.0` through Application-Layer Protocol Negotiation (ALPN). `Open` and `OpenAsync`
