@@ -205,7 +205,9 @@ Describe 'Exact-commit GitHub sync' {
 
     It 'Maps manual source branch <Branch> to its internal destination' -ForEach @(
         @{ Branch = 'main'; Destination = 'internal/main'; Sync = 'github-main' }
-        @{ Branch = 'release/7.0'; Destination = 'internal/release/7.0'; Sync = 'github-release-7.0' }
+        @{ Branch = 'release/7.0'; Destination = 'internal/release/7.0'; Sync = 'github-release/7.0' }
+        @{ Branch = 'release/7.0/hotfix'; Destination = 'internal/release/7.0/hotfix'; Sync = 'github-release/7.0/hotfix' }
+        @{ Branch = 'release/7.0-hotfix'; Destination = 'internal/release/7.0-hotfix'; Sync = 'github-release/7.0-hotfix' }
     ) {
         # Act
         & $entryScript -SourceBranch $Branch -SourceCommit $global:sourceSha
@@ -214,6 +216,8 @@ Describe 'Exact-commit GitHub sync' {
         $global:gitCommands | Should -Contain "checkout -B dev/autosync/$Sync $global:sourceSha --quiet"
         $global:gitCommands | Should -Contain "rev-parse --verify origin/$Destination"
         @($global:restCalls | Where-Object { $_.Uri -like '*/_apis/build/*' }).Count | Should -Be 0
+        $createdPr = $global:restCalls | Where-Object { $_.Method -eq 'POST' -and $_.Uri -like '*/pullrequests?*' }
+        ($createdPr.Body | ConvertFrom-Json).sourceRefName | Should -Be "refs/heads/dev/autosync/$Sync"
     }
 
     It 'Rejects unsupported manual branch <Branch>' -ForEach @(
@@ -338,7 +342,7 @@ Describe 'Exact-commit GitHub sync' {
         & $entryScript -SourceBranch main -SourceCommit ('5' * 40)
 
         # Assert
-        $global:gitCommands | Should -Contain "checkout -B dev/autosync/github-release-7.0 $global:sourceSha --quiet"
+        $global:gitCommands | Should -Contain "checkout -B dev/autosync/github-release/7.0 $global:sourceSha --quiet"
         $global:gitCommands | Should -Contain 'rev-parse --verify origin/internal/release/7.0'
     }
 

@@ -49,10 +49,14 @@ The destination is derived, not configurable:
 | GitHub source | ADO destination | ADO sync branch |
 | --- | --- | --- |
 | `main` | `internal/main` | `dev/autosync/github-main` |
-| `release/7.0` | `internal/release/7.0` | `dev/autosync/github-release-7.0` |
+| `release/7.0` | `internal/release/7.0` | `dev/autosync/github-release/7.0` |
+| `release/7.0/hotfix` | `internal/release/7.0/hotfix` | `dev/autosync/github-release/7.0/hotfix` |
+| `release/7.0-hotfix` | `internal/release/7.0-hotfix` | `dev/autosync/github-release/7.0-hotfix` |
 
-The destination branch must already exist. Slashes in source branch names are
-replaced with hyphens in sync branch names. Automatic runs ignore manual source
+The destination branch must already exist. The complete source branch name,
+including slashes, is preserved after the `dev/autosync/github-` prefix so distinct
+sources cannot share a sync branch or change each other's open PRs. Legacy servicing
+branches with slash-flattened names are not renamed automatically. Automatic runs ignore manual source
 parameters and always use the triggering CI branch and commit.
 
 Exact-commit runs do not rewind an existing sync branch or overwrite divergent

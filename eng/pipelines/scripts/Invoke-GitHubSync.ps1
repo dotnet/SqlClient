@@ -80,12 +80,14 @@ if ($SourceCommit -notmatch '^[0-9a-fA-F]{40}$') {
 # Execute GitHub's script from the authenticated ADO checkout. Derive destination
 # names from the source, and name the ADO repository explicitly because the
 # pipeline's own repository identity belongs to GitHub.
+# Preserve the complete source branch name: flattening slashes to hyphens would
+# make distinct sources such as release/7.0/hotfix and release/7.0-hotfix share a PR branch.
 & "$PSScriptRoot/Sync-GitHubToAdo.ps1" `
     -GitHubRepoUrl 'https://github.com/dotnet/SqlClient.git' `
     -GitHubBranch $SourceBranch `
     -GitHubCommit $SourceCommit `
     -TargetBranch "internal/$SourceBranch" `
-    -SyncBranchName "dev/autosync/github-$($SourceBranch.Replace('/', '-'))" `
+    -SyncBranchName "dev/autosync/github-$SourceBranch" `
     -AdoOrgUrl $env:SYSTEM_COLLECTIONURI `
     -AdoProject $env:SYSTEM_TEAMPROJECT `
     -AdoRepoName 'dotnet-sqlclient'

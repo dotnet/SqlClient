@@ -8,28 +8,47 @@
 # refs/heads/main as the default branch. See doc/github-ado-sync.md.
 # Automatic runs mirror the source branch and exact commit from sqlclient-ci-github.
 # Manual runs require an exact commit reachable from main or release/*.
+# Include the date and daily counter so multiple sync attempts remain distinguishable.
 name: Sync-$(Date:yyyyMMdd)$(Rev:.r)
 
+# Only upstream completion or an explicit manual run should initiate synchronization.
+# A push or PR alone does not establish that a commit is ready to mirror.
 trigger: none
 pr: none
 
 resources:
   pipelines:
+    # YAML owns upstream selection. Wait for the entire pipeline, rather than an
+    # individual stage; the script accepts total success and success with warnings.
     - pipeline: githubCi
       source: '\CI\sqlclient-ci-github'
       trigger:
         branches:
           include:
             - refs/heads/main
+            # Azure DevOps only evaluates resource triggers using the YAML definition on the
+            # pipeline's default branch.  We created this pipeline in ADO.Net using main as its
+            # default branch.  As such, the resource triggers on main _must include_ the release
+            # branches in order for upstream runs of sqlclient-ci-github on those release branches
+            # to trigger the pipeline.  However, _after triggering_, Azure DevOps then uses the YAML
+            # definition of this pipeline _on those release branches_ to actually execute.  So we
+            # will need to keep the branches here (on main) accurate for all branches we want
+            # synchronized, _and_ backport the YAML to those branches for execution.
             - refs/heads/release/*
   repositories:
+    # This is the authenticated destination checkout, not the source of scripts.
+    # internal/main is only its starting ref; the script derives the actual target
+    # from the selected GitHub branch and refreshes ADO refs before pushing.
     - repository: ado
       type: git
       name: dotnet-sqlclient
       ref: refs/heads/internal/main
+      # ADO repository changes must not create additional sync runs.
       trigger: none
 
 parameters:
+  # Queue-time inputs are for manual runs. Resource-triggered runs ignore them
+  # and use the upstream branch and exact commit supplied by the pipeline resource.
   - name: sourceBranch
     displayName: GitHub source branch (main or release/*; manual runs only)
     type: string
@@ -37,9 +56,11 @@ parameters:
   - name: sourceCommit
     displayName: Exact GitHub commit SHA (required for manual runs)
     type: string
+    # Automatic runs need no queue-time SHA; manual runs reject an empty value.
     default: ''
 
 variables:
+  # Import the existing agent-pool configuration without the CI test variable groups.
   - group: sqlclient-pipeline-config-v1
 
 jobs:
@@ -50,9 +71,13 @@ jobs:
       demands:
         - imageOverride -equals ADO-UB24
     steps:
+      # Run the GitHub version of the scripts at the triggering commit, rather
+      # than relying on automation that has already been mirrored into ADO.
       - checkout: self
         path: s/github
         fetchDepth: 0
+      # Full destination history supports ancestry checks. Persist credentials
+      # so Git can push to ADO using the build-service identity.
       - checkout: ado
         path: s/ado
         persistCredentials: true
@@ -60,13 +85,19 @@ jobs:
       - task: PowerShell@2
         displayName: Validate source and synchronize ADO
         inputs:
+          # Explicit checkout paths avoid multi-repository Build.SourcesDirectory ambiguity.
           filePath: $(Pipeline.Workspace)/s/github/eng/pipelines/scripts/Invoke-GitHubSync.ps1
+          # Git operations must use ADO's origin and credentials, not GitHub's checkout.
           workingDirectory: $(Pipeline.Workspace)/s/ado
           pwsh: true
         env:
+          # Pass manual inputs as environment data, not interpolated command arguments.
           SOURCE_BRANCH: ${{ parameters.sourceBranch }}
           SOURCE_COMMIT: ${{ parameters.sourceCommit }}
+          # Resource metadata is available at runtime, after template expansion.
+          # The entry script checks the run result and source before any mirror writes.
           CI_RUN_ID: $(resources.pipeline.githubCi.runID)
           CI_SOURCE_BRANCH: $(resources.pipeline.githubCi.sourceBranch)
           CI_SOURCE_COMMIT: $(resources.pipeline.githubCi.sourceCommit)
+          # Supply the token only through the environment for authenticated ADO REST calls.
           SYSTEM_ACCESSTOKEN: $(System.AccessToken)
