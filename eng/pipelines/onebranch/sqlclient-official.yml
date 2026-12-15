@@ -310,6 +310,11 @@ extends:
         configFile: '$(REPO_ROOT)/.config/tsaoptions.json'
 
     stages:
+      # Only the internal Azure Repos repository may publish production NuGet packages.
+      # Service-connection permissions remain the enforcement boundary.
+      - ${{ if and(ne(variables['Build.Repository.Uri'], 'https://dev.azure.com/SqlClientDrivers/ADO.Net/_git/dotnet-sqlclient'), parameters.releaseToProduction, or(parameters.releaseSqlClient, parameters.releaseSqlServer)) }}:
+        - 'Production NuGet releases require the Azure Repos repository ADO.Net/dotnet-sqlclient. This repository cannot publish packages to nuget.org.': error
+
       # Compile-time guard (1ES/OneBranch ': error' idiom): releasing Microsoft.SqlServer.Server
       # requires building it this run, otherwise there is no package to release.  The invalid item
       # is only emitted for the bad parameter combination and fails template expansion with the

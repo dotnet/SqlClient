@@ -122,6 +122,13 @@ When adding a new package to the OneBranch flow:
   - `true` → service connection `ADO Nuget Org Connection` (NuGet Production)
   - `false` → service connection `ADO Nuget Org Test Connection` (NuGet Test)
 - Non-official pipeline always sets `releaseToProduction: false`
+- Official production NuGet releases require `Build.Repository.Uri` to identify
+  `https://dev.azure.com/SqlClientDrivers/ADO.Net/_git/dotnet-sqlclient`, regardless of pipeline ID.
+  Other repositories reject
+  `releaseToProduction: true` combined with `releaseSqlClient` or `releaseSqlServer` during
+  template expansion. Build-only, test-feed, and symbols-only requests are unchanged by this
+  guard. Production NuGet service-connection permissions remain the enforcement boundary;
+  the YAML guard provides an early diagnostic, not authorization.
 - Environment gating:
   - Official: `ob_release_environment: Production`, `ob_deploymentjob_environment: NuGet-Production`
   - Non-official: `ob_release_environment: Test`, `ob_deploymentjob_environment: NuGet-DryRun`
