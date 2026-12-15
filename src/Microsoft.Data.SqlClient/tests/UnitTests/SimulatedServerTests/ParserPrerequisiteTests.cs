@@ -87,6 +87,8 @@ public class ParserPrerequisiteTests
     [InlineData(false, true)]
     [InlineData(true, false)]
     [InlineData(true, true)]
+    // CI observed Assert.Equal() failure: expected 3 PRELOGIN messages, actual 4.
+    [Trait("category", "flaky")]
     public Task ParserFailureAsync_DoesNotPoisonPool(bool duringLogin, bool usePoolV2) =>
         AssertPoolRecovery(duringLogin, usePoolV2,
             connection => connection.OpenAsync(), command => command.ExecuteNonQueryAsync());
