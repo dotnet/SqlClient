@@ -22,6 +22,9 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         /// <summary>
         /// Verifies that TVP column boundary output matches the baseline for the target server.
         /// </summary>
+        // Reported failure: Assert.True() Failure
+        // Expected: True
+        // Actual:   False
         [Trait("category", "flaky")]
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup), nameof(DataTestUtility.IsNotAzureSynapse))]
         public void TvpColumnBoundariesTest()

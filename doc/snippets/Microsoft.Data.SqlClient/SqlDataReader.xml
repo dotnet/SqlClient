@@ -398,6 +398,8 @@ No conversions are performed; therefore. the data retrieved must already be a ch
         <list type="bullet">
           <item><description>Boolean (<c>bool</c>)</description></item>
           <item><description>Byte</description></item>
+          <item><description>Byte array (<c>byte[]</c>). For a native SQL Server <c>json</c>
+          column, the array contains the UTF-8 encoded JSON text.</description></item>
           <item><description>Char</description></item>
           <item><description>DateOnly (.NET 6 or later)</description></item>
           <item><description>DateTime</description></item>
@@ -433,6 +435,11 @@ No conversions are performed; therefore. the data retrieved must already be a ch
           For more information, see <see href="https://learn.microsoft.com/sql/connect/ado-net/sqlclient-streaming-support">SqlClient Streaming Support</see>.
         </para>
       </remarks>
+      <example>
+        <format type="text/markdown"><![CDATA[
+[!code-csharp[Read native JSON as UTF-8](~/../sqlclient/doc/samples/SqlDataReader_GetFieldValue_Json.cs#1)]
+]]></format>
+      </example>
       <exception cref="T:System.InvalidOperationException">
         <list type="bullet">
           <item><description>The connection drops or is closed during the data retrieval.</description></item>
@@ -473,6 +480,8 @@ No conversions are performed; therefore. the data retrieved must already be a ch
         <list type="bullet">
           <item><description>Boolean (<c>bool</c>)</description></item>
           <item><description>Byte</description></item>
+          <item><description>Byte array (<c>byte[]</c>). For a native SQL Server <c>json</c>
+          column, the array contains the UTF-8 encoded JSON text.</description></item>
           <item><description>Char</description></item>
           <item><description>DateOnly (.NET 6 or later)</description></item>
           <item><description>DateTime</description></item>

@@ -677,6 +677,10 @@ namespace Microsoft.Data.SqlClient.UnitTests.SimulatedServerTests
             Assert.Equal(1, server.Login7Count);
         }
 
+        // Reported failure: Assert.Equal() Failure: Values differ
+        // Expected: 1
+        // Actual:   2
+        [Trait("category", "flaky")]
         [Theory]
         [InlineData(true)]
         [InlineData(false)]

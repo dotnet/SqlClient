@@ -1428,6 +1428,8 @@ namespace Microsoft.Data.SqlClient.Parser
                 uint info = (shouldValidateServerCert ? TdsEnums.SNI_SSL_VALIDATE_CERTIFICATE : 0)
                     | TdsEnums.SNI_SSL_USE_SCHANNEL_CACHE;
 
+                _physicalStateObj.EnsureNoUnreadDataBeforeTls();
+
                 // The pre-login response selected the mode; record it before the TLS handshake.
                 _connHandler?.EncryptionInfoAccumulator?.Mode = GetEncryptionMode(_encryptionOption);
                 EnableSsl(info, encrypt, integratedSecurity, serverCertificateFilename);
@@ -6803,17 +6805,6 @@ namespace Microsoft.Data.SqlClient.Parser
                     value.SetToString(stringValue);
                     break;
 
-                case TdsEnums.SQLJSON:
-                    encoding = s_utf8EncodingWithoutBom;
-                    string jsonStringValue;
-                    result = stateObj.TryReadStringWithEncoding(length, encoding, isPlp, out jsonStringValue);
-                    if (result != TdsOperationStatus.Done)
-                    {
-                        return result;
-                    }
-                    value.SetToJson(jsonStringValue);
-                    break;
-
                 case TdsEnums.SQLNCHAR:
                 case TdsEnums.SQLNVARCHAR:
                 case TdsEnums.SQLNTEXT:
@@ -7300,12 +7291,20 @@ namespace Microsoft.Data.SqlClient.Parser
                 case TdsEnums.SQLNCHAR:
                 case TdsEnums.SQLNVARCHAR:
                 case TdsEnums.SQLNTEXT:
-                case TdsEnums.SQLJSON:
                     result = TryReadSqlStringValue(value, tdsType, length, md.Encoding, isPlp, stateObj);
                     if (result != TdsOperationStatus.Done)
                     {
                         return result;
                     }
+                    break;
+
+                case TdsEnums.SQLJSON:
+                    result = stateObj.TryReadByteArrayWithContinue(length, isPlp, out byte[] utf8Json);
+                    if (result != TdsOperationStatus.Done)
+                    {
+                        return result;
+                    }
+                    value.SetToJson(utf8Json);
                     break;
 
                 case TdsEnums.SQLXMLTYPE:
@@ -10208,7 +10207,9 @@ namespace Microsoft.Data.SqlClient.Parser
 
         internal void FailureCleanup(TdsParserStateObject stateObj, Exception e)
         {
-            int old_outputPacketNumber = stateObj._outputPacketNumber;
+            // _outputPacketNumber is the one-byte TDS header packet number and wraps around, so it
+            // cannot tell whether packets were sent. Use the non-wrapping packet count instead.
+            bool packetsSent = stateObj._outputPacketCount > 0;
             SqlClientEventSource.Log.TryTraceEvent("<sc.TdsParser.FailureCleanup|ERR> Exception caught on ExecuteXXX: '{0}'", e);
 
             if (stateObj.HasOpenResult)
@@ -10220,7 +10221,7 @@ namespace Microsoft.Data.SqlClient.Parser
             stateObj.ResetBuffer();
             stateObj.ResetPacketCounters();
 
-            if (old_outputPacketNumber != 1 && _state == TdsParserState.OpenLoggedIn)
+            if (packetsSent && _state == TdsParserState.OpenLoggedIn)
             {
                 Debug.Assert(_connHandler._parserLock.ThreadMayHaveLock, "Should not be calling into FailureCleanup without first taking the parser lock");
 
@@ -10231,8 +10232,8 @@ namespace Microsoft.Data.SqlClient.Parser
                     // Need to set this to true such that if we have an error sending\processing the attention, we won't deadlock ourselves
                     _connHandler.ThreadHasParserLockForClose = true;
 
-                    // If _outputPacketNumber prior to ResetBuffer was not equal to 1, a packet was already
-                    // sent to the server and so we need to send an attention and process the attention ack.
+                    // At least one packet of the request was already sent to the server, so we need
+                    // to send an attention and process the attention ack.
                     stateObj.SendAttention();
                     ProcessAttention(stateObj);
                 }
@@ -14212,7 +14213,8 @@ namespace Microsoft.Data.SqlClient.Parser
 
             bool partialReadInProgress = (startOffsetByteCount & 0x1) == 1;
             bool restartingDataSizeCount = startOffsetByteCount == 0;
-            int currentPacketId = 0;
+            // -1 is never a packet ID, so the first packet the value is read from always counts as new.
+            int currentPacketId = -1;
 
             if (stateObj._longlenleft == 0)
             {
