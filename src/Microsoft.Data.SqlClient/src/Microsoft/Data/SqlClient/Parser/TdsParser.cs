@@ -1312,6 +1312,8 @@ namespace Microsoft.Data.SqlClient.Parser
                 uint info = (shouldValidateServerCert ? TdsEnums.SNI_SSL_VALIDATE_CERTIFICATE : 0)
                     | TdsEnums.SNI_SSL_USE_SCHANNEL_CACHE;
 
+                _physicalStateObj.EnsureNoUnreadDataBeforeTls();
+
                 EnableSsl(info, encrypt, integratedSecurity, serverCertificateFilename);
             }
 
