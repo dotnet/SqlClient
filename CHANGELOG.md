@@ -36,7 +36,32 @@ See the [core release notes](release-notes/7.0/7.0.5.md) for platform and depend
   Matching certificates, connections without `ServerCertificate`, and existing Mandatory,
   Strict, access-token, and `TrustServerCertificate=true` behavior are unchanged.
 
+#### Updated System.Text.Json dependency
+
+- Updated the `System.Text.Json` minimum from `10.0.3` to `10.0.16` for net462 and
+  netstandard2.0 to address
+  [CVE-2026-128145](https://github.com/advisories/GHSA-jhxf-6qff-p2jg).
+  Other dependency minimums and public APIs are unchanged.
+  ([#5272](https://github.com/dotnet/SqlClient/pull/5272))
+
 ### Fixed
+
+- Fixed managed networking deadlocks when opening connections on a single-worker scheduler.
+  Parallel SQL Browser (SSRP) requests now use the default scheduler, and Strict TLS
+  authentication completes without capturing the blocked caller's scheduler.
+  This does not change the separate synchronous UDP transport's I/O-completion behavior.
+  (net8.0/net9.0, managed SNI only)
+  ([#5147](https://github.com/dotnet/SqlClient/pull/5147),
+  [#5151](https://github.com/dotnet/SqlClient/pull/5151))
+
+- Fixed `SqlDataReader.GetFieldValue<byte[]>` and `GetFieldValueAsync<byte[]>` throwing
+  `InvalidCastException` for native `json` columns. These methods now return UTF-8 bytes
+  without first allocating a string when bytes are requested first. Each read returns an
+  independent array, so caller mutations do not affect subsequent reads. Existing string
+  reads and the default field type remain unchanged; no public API is added.
+  ([#4758](https://github.com/dotnet/SqlClient/issues/4758),
+  [#5178](https://github.com/dotnet/SqlClient/pull/5178),
+  [#5265](https://github.com/dotnet/SqlClient/pull/5265))
 
 - Fixed out-of-range table references in browse-mode result metadata surfacing as
   `IndexOutOfRangeException`. COLINFO table numbers exceeding the preceding TABNAME entries
