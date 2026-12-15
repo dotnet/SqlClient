@@ -6805,17 +6805,6 @@ namespace Microsoft.Data.SqlClient.Parser
                     value.SetToString(stringValue);
                     break;
 
-                case TdsEnums.SQLJSON:
-                    encoding = s_utf8EncodingWithoutBom;
-                    string jsonStringValue;
-                    result = stateObj.TryReadStringWithEncoding(length, encoding, isPlp, out jsonStringValue);
-                    if (result != TdsOperationStatus.Done)
-                    {
-                        return result;
-                    }
-                    value.SetToJson(jsonStringValue);
-                    break;
-
                 case TdsEnums.SQLNCHAR:
                 case TdsEnums.SQLNVARCHAR:
                 case TdsEnums.SQLNTEXT:
@@ -7302,12 +7291,20 @@ namespace Microsoft.Data.SqlClient.Parser
                 case TdsEnums.SQLNCHAR:
                 case TdsEnums.SQLNVARCHAR:
                 case TdsEnums.SQLNTEXT:
-                case TdsEnums.SQLJSON:
                     result = TryReadSqlStringValue(value, tdsType, length, md.Encoding, isPlp, stateObj);
                     if (result != TdsOperationStatus.Done)
                     {
                         return result;
                     }
+                    break;
+
+                case TdsEnums.SQLJSON:
+                    result = stateObj.TryReadByteArrayWithContinue(length, isPlp, out byte[] utf8Json);
+                    if (result != TdsOperationStatus.Done)
+                    {
+                        return result;
+                    }
+                    value.SetToJson(utf8Json);
                     break;
 
                 case TdsEnums.SQLXMLTYPE:
@@ -14216,7 +14213,8 @@ namespace Microsoft.Data.SqlClient.Parser
 
             bool partialReadInProgress = (startOffsetByteCount & 0x1) == 1;
             bool restartingDataSizeCount = startOffsetByteCount == 0;
-            int currentPacketId = 0;
+            // -1 is never a packet ID, so the first packet the value is read from always counts as new.
+            int currentPacketId = -1;
 
             if (stateObj._longlenleft == 0)
             {
