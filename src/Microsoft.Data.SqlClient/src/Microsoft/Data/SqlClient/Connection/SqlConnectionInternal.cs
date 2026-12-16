@@ -2184,29 +2184,35 @@ namespace Microsoft.Data.SqlClient.Connection
             //
             // A delegated root can remain active after EnlistedTransaction has been detached.
             // Preserve the dirty flag until both forms of transaction ownership have ended.
-            if (_isolationLevelDirty &&
-                LocalAppContextSwitches.EnableTransactionIsolationLevelReset &&
-                EnlistedTransaction is null &&
-                !IsTransactionRoot)
-            {
-                ResetSessionIsolationLevel(timeout);
-            }
-
+            //
             // When we're required to automatically enlist in transactions and there is one we
             // enlist in it. On the other hand, if there isn't a transaction, and we are
             // currently enlisted in one, then we un-enlist from it.
             // Regardless of whether we're required to automatically enlist, when there is not a
             // current transaction, we cannot leave the connection enlisted in a transaction.
-            if (transaction != null)
-            {
-                if (ConnectionOptions.Enlist)
-                {
-                    Enlist(transaction, ConnectionOptions.ConnectTimeout);
-                }
-            }
-            else
+            if (transaction == null)
             {
                 Enlist(null, ConnectionOptions.ConnectTimeout);
+            }
+
+            if (_isolationLevelDirty &&
+                LocalAppContextSwitches.EnableTransactionIsolationLevelReset &&
+                EnlistedTransaction is null &&
+                !IsTransactionRoot)
+            {
+                // A stale DTC enlistment must be cleared before the reset batch. Without a
+                // reset, joining the new transaction directly avoids an extra round trip.
+                if (IsEnlistedInTransaction)
+                {
+                    Enlist(null, ConnectionOptions.ConnectTimeout);
+                }
+
+                ResetSessionIsolationLevel(timeout);
+            }
+
+            if (transaction != null && ConnectionOptions.Enlist)
+            {
+                Enlist(transaction, ConnectionOptions.ConnectTimeout);
             }
         }
 
