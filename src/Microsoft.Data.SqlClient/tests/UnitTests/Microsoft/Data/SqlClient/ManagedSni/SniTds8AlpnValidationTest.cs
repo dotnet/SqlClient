@@ -30,7 +30,9 @@ namespace Microsoft.Data.SqlClient.UnitTests.ManagedSni
     /// <remarks>
     /// The end-to-end cases force the process-wide UseManagedNetworking switch on Windows, so this
     /// class runs in the non-parallel AppContext switch collection to avoid affecting concurrent
-    /// connection tests.
+    /// connection tests. Each loopback scenario runs immediately and with a one-second TLS delay,
+    /// beyond the default multi-subnet failover first-attempt slice (8% of the five-second Connect
+    /// Timeout), to verify that the single-connection server is not abandoned before testing ALPN.
     /// </remarks>
     [Collection(AppContextSwitchTestCollection.Name)]
     public class SniTds8AlpnValidationTest
@@ -110,11 +112,14 @@ namespace Microsoft.Data.SqlClient.UnitTests.ManagedSni
         /// <summary>
         /// Open sends PRELOGIN after the server selects TDS 8.0, without waiting for a timeout.
         /// </summary>
-        [Fact]
-        public async Task Open_Tds8Negotiated_SendsPrelogin()
+        /// <param name="handshakeDelayMilliseconds">TLS delay, in milliseconds.</param>
+        [Theory]
+        [InlineData(0)]
+        [InlineData(1000)]
+        public async Task Open_Tds8Negotiated_SendsPrelogin(int handshakeDelayMilliseconds)
         {
             // Arrange
-            using TlsFirstServer server = new(selectTds8: true);
+            using TlsFirstServer server = new(selectTds8: true, handshakeDelayMilliseconds);
             using LocalAppContextSwitchesHelper switches = new() { UseManagedNetworking = true };
             using SqlConnection connection = server.CreateConnection();
 
@@ -131,11 +136,14 @@ namespace Microsoft.Data.SqlClient.UnitTests.ManagedSni
         /// <summary>
         /// OpenAsync sends PRELOGIN after the server selects TDS 8.0.
         /// </summary>
-        [Fact]
-        public async Task OpenAsync_Tds8Negotiated_SendsPrelogin()
+        /// <param name="handshakeDelayMilliseconds">TLS delay, in milliseconds.</param>
+        [Theory]
+        [InlineData(0)]
+        [InlineData(1000)]
+        public async Task OpenAsync_Tds8Negotiated_SendsPrelogin(int handshakeDelayMilliseconds)
         {
             // Arrange
-            using TlsFirstServer server = new(selectTds8: true);
+            using TlsFirstServer server = new(selectTds8: true, handshakeDelayMilliseconds);
             using LocalAppContextSwitchesHelper switches = new() { UseManagedNetworking = true };
             using SqlConnection connection = server.CreateConnection();
 
@@ -151,11 +159,14 @@ namespace Microsoft.Data.SqlClient.UnitTests.ManagedSni
         /// <summary>
         /// Open rejects a TLS handshake without ALPN before sending any TDS bytes.
         /// </summary>
-        [Fact]
-        public async Task Open_NoAlpn_ThrowsBeforePrelogin()
+        /// <param name="handshakeDelayMilliseconds">TLS delay, in milliseconds.</param>
+        [Theory]
+        [InlineData(0)]
+        [InlineData(1000)]
+        public async Task Open_NoAlpn_ThrowsBeforePrelogin(int handshakeDelayMilliseconds)
         {
             // Arrange
-            using TlsFirstServer server = new(selectTds8: false);
+            using TlsFirstServer server = new(selectTds8: false, handshakeDelayMilliseconds);
             using LocalAppContextSwitchesHelper switches = new() { UseManagedNetworking = true };
             using SqlConnection connection = server.CreateConnection();
 
@@ -172,11 +183,14 @@ namespace Microsoft.Data.SqlClient.UnitTests.ManagedSni
         /// <summary>
         /// OpenAsync rejects a TLS handshake without ALPN before sending any TDS bytes.
         /// </summary>
-        [Fact]
-        public async Task OpenAsync_NoAlpn_ThrowsBeforePrelogin()
+        /// <param name="handshakeDelayMilliseconds">TLS delay, in milliseconds.</param>
+        [Theory]
+        [InlineData(0)]
+        [InlineData(1000)]
+        public async Task OpenAsync_NoAlpn_ThrowsBeforePrelogin(int handshakeDelayMilliseconds)
         {
             // Arrange
-            using TlsFirstServer server = new(selectTds8: false);
+            using TlsFirstServer server = new(selectTds8: false, handshakeDelayMilliseconds);
             using LocalAppContextSwitchesHelper switches = new() { UseManagedNetworking = true };
             using SqlConnection connection = server.CreateConnection();
 
@@ -198,12 +212,19 @@ namespace Microsoft.Data.SqlClient.UnitTests.ManagedSni
         /// <param name="listener">The loopback listener owned by the test server.</param>
         /// <param name="cert">The server certificate pinned by the client.</param>
         /// <param name="selectTds8">Whether the server offers the TDS 8.0 protocol.</param>
+        /// <param name="handshakeDelayMilliseconds">TLS delay, in milliseconds.</param>
         /// <param name="token">Bounds accepting, handshaking and reading.</param>
         /// <returns>The first decrypted byte, or -1 if the client closed without sending data.</returns>
         private static async Task<int> RunTlsFirstServerAsync(
-            TcpListener listener, X509Certificate2 cert, bool selectTds8, CancellationToken token)
+            TcpListener listener,
+            X509Certificate2 cert,
+            bool selectTds8,
+            int handshakeDelayMilliseconds,
+            CancellationToken token)
         {
             using TcpClient client = await listener.AcceptTcpClientAsync(token);
+            // Exercise a handshake slower than a failover slice without exhausting Connect Timeout.
+            await Task.Delay(handshakeDelayMilliseconds, token).ConfigureAwait(false);
             using SslStream ssl = new(client.GetStream(), leaveInnerStreamOpen: false);
             SslServerAuthenticationOptions options = new()
             {
@@ -244,12 +265,17 @@ namespace Microsoft.Data.SqlClient.UnitTests.ManagedSni
 
             /// <summary>Starts the server with the requested ALPN offer.</summary>
             /// <param name="selectTds8">Whether to offer TDS 8.0 instead of omitting ALPN.</param>
-            public TlsFirstServer(bool selectTds8)
+            /// <param name="handshakeDelayMilliseconds">TLS delay, in milliseconds.</param>
+            public TlsFirstServer(bool selectTds8, int handshakeDelayMilliseconds)
             {
                 _pin = new(_certificate);
                 _listener.Start();
                 FirstByte = RunTlsFirstServerAsync(
-                    _listener, _certificate, selectTds8, _timeout.Token);
+                    _listener,
+                    _certificate,
+                    selectTds8,
+                    handshakeDelayMilliseconds,
+                    _timeout.Token);
             }
 
             /// <summary>Creates a nonpooled strict connection pinned to this server.</summary>
@@ -265,6 +291,8 @@ namespace Microsoft.Data.SqlClient.UnitTests.ManagedSni
                     ServerCertificate = _pin.Path,
                     ConnectTimeout = 5,
                     ConnectRetryCount = 0,
+                    // This server accepts one connection, not failover attempts on sliced budgets.
+                    MultiSubnetFailover = false,
                     Pooling = false,
                 };
                 return new(builder.ConnectionString);
