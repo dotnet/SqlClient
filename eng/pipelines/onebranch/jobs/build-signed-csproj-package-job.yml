@@ -11,10 +11,13 @@
 #  - Logging
 #  - SqlServer
 #
-# The job builds DLLs via build.proj, ESRP signs the DLLs, then creates NuGet packages from the
-# signed DLLs, and finally ESRP signs the NuGet packages.
+# The job builds DLLs via build.proj, then creates NuGet packages.
+# Official builds ESRP scan and sign the DLLs before packing and the NuGet packages afterward.
 
 parameters:
+  - name: isOfficial
+    type: boolean
+
   # Short package name used in the job name, display strings, filesystem paths, and as a suffix for
   # the default Build and Pack targets if those aren't specified.
   - name: packageName
@@ -144,18 +147,18 @@ jobs:
           buildConfiguration: ${{ parameters.buildConfiguration }}
           versionProperties: ${{ parameters.versionProperties }}
 
-      # ESRP sign the DLLs.
-      - template: /eng/pipelines/onebranch/steps/compound-esrp-dll-signing-step.yml@self
-        parameters:
-          appRegistrationClientId: ${{ parameters.appRegistrationClientId }}
-          appRegistrationTenantId: ${{ parameters.appRegistrationTenantId }}
-          authAkvName: ${{ parameters.authAkvName }}
-          authSignCertName: ${{ parameters.authSignCertName }}
-          esrpClientId: ${{ parameters.esrpClientId }}
-          esrpConnectedServiceName: ${{ parameters.esrpConnectedServiceName }}
-          pattern: ${{ parameters.packageFullName }}.dll
+      - ${{ if eq(parameters.isOfficial, true) }}:
+        - template: /eng/pipelines/onebranch/steps/compound-esrp-dll-signing-step.yml@self
+          parameters:
+            appRegistrationClientId: ${{ parameters.appRegistrationClientId }}
+            appRegistrationTenantId: ${{ parameters.appRegistrationTenantId }}
+            authAkvName: ${{ parameters.authAkvName }}
+            authSignCertName: ${{ parameters.authSignCertName }}
+            esrpClientId: ${{ parameters.esrpClientId }}
+            esrpConnectedServiceName: ${{ parameters.esrpConnectedServiceName }}
+            pattern: ${{ parameters.packageFullName }}.dll
 
-      # Copy signed DLLs and PDBs to APIScan folders.
+      # Copy DLLs and PDBs to APIScan folders.
       - task: CopyFiles@2
         displayName: Copy DLLs for APIScan
         inputs:
@@ -175,23 +178,23 @@ jobs:
           TargetFolder: $(ob_sdl_apiscan_symbolsFolder)
           flattenFolders: false
 
-      # Pack the signed DLLs into NuGet package (NoBuild=true).
+      # Pack the DLLs into NuGet package (NoBuild=true).
       - template: /eng/pipelines/onebranch/steps/compound-pack-csproj-step.yml@self
         parameters:
           packTarget: $(packTarget)
           buildConfiguration: ${{ parameters.buildConfiguration }}
           versionProperties: ${{ parameters.versionProperties }}
 
-      # ESRP sign the NuGet package.
-      - template: /eng/pipelines/onebranch/steps/compound-esrp-nuget-signing-step.yml@self
-        parameters:
-          appRegistrationClientId: ${{ parameters.appRegistrationClientId }}
-          appRegistrationTenantId: ${{ parameters.appRegistrationTenantId }}
-          authAkvName: ${{ parameters.authAkvName }}
-          authSignCertName: ${{ parameters.authSignCertName }}
-          esrpClientId: ${{ parameters.esrpClientId }}
-          esrpConnectedServiceName: ${{ parameters.esrpConnectedServiceName }}
-          pattern: '${{ parameters.packageFullName }}.*nupkg'
+      - ${{ if eq(parameters.isOfficial, true) }}:
+        - template: /eng/pipelines/onebranch/steps/compound-esrp-nuget-signing-step.yml@self
+          parameters:
+            appRegistrationClientId: ${{ parameters.appRegistrationClientId }}
+            appRegistrationTenantId: ${{ parameters.appRegistrationTenantId }}
+            authAkvName: ${{ parameters.authAkvName }}
+            authSignCertName: ${{ parameters.authSignCertName }}
+            esrpClientId: ${{ parameters.esrpClientId }}
+            esrpConnectedServiceName: ${{ parameters.esrpConnectedServiceName }}
+            pattern: '${{ parameters.packageFullName }}.*nupkg'
 
       # Publish symbols to servers
       - ${{ if eq(parameters.publishSymbols, true) }}:

@@ -389,7 +389,13 @@ The pipeline resolves `effective*Version` variables at compile time based on the
 
 ## 7. Code Signing (ESRP)
 
-All packages are signed using **ESRP (Enterprise Security Release Pipeline)** with federated identity authentication.
+Official builds sign all packages using **ESRP (Enterprise Security Release Pipeline)** with federated identity authentication.
+
+Both pipeline definitions explicitly pass `isOfficial` through `build-stages.yml` to every build
+and package-validation job. Non-official builds exclude ESRP malware scanning and DLL/NuGet
+signing at template-expansion time so they do not reference production signing service connections.
+Package-signature and Authenticode verification are also official-only; strong-name and other
+package-content validation remain enabled in both pipelines.
 
 ### Signing Flow (per job)
 

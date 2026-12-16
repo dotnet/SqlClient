@@ -24,6 +24,10 @@
 #  - effectiveAkvProviderVersion
 
 parameters:
+  # Production ESRP resources are reserved for official builds.
+  - name: isOfficial
+    type: boolean
+
   # ── General parameters ─────────────────────────────────────────────────
 
   # True to enable debug information and steps.
@@ -62,6 +66,7 @@ stages:
       - ${{ if or(eq(parameters.buildAKVProvider, true), eq(parameters.buildSqlClient, true)) }}:
         - template: /eng/pipelines/onebranch/jobs/build-signed-csproj-package-job.yml@self
           parameters:
+            isOfficial: ${{ parameters.isOfficial }}
             packageName: Logging
             packageFullName: Microsoft.Data.SqlClient.Internal.Logging
             packageVersion: $(effectiveLoggingVersion)
@@ -80,6 +85,7 @@ stages:
       - ${{ if eq(parameters.buildSqlServerServer, true) }}:
         - template: /eng/pipelines/onebranch/jobs/build-signed-csproj-package-job.yml@self
           parameters:
+            isOfficial: ${{ parameters.isOfficial }}
             packageName: SqlServer
             packageFullName: Microsoft.SqlServer.Server
             packageVersion: $(effectiveSqlServerVersion)
@@ -108,6 +114,7 @@ stages:
       jobs:
         - template: /eng/pipelines/onebranch/jobs/build-signed-csproj-package-job.yml@self
           parameters:
+            isOfficial: ${{ parameters.isOfficial }}
             packageName: Abstractions
             packageFullName: Microsoft.Data.SqlClient.Extensions.Abstractions
             packageVersion: $(effectiveAbstractionsVersion)
@@ -140,6 +147,7 @@ stages:
       jobs:
         - template: /eng/pipelines/onebranch/jobs/build-signed-sqlclient-package-job.yml@self
           parameters:
+            isOfficial: ${{ parameters.isOfficial }}
             apiScanSoftwareVersion: $(ApiScanVersionSqlClient)
             publishSymbols: ${{ parameters.publishSymbols }}
             isPreview: ${{ parameters.isPreview }}
@@ -148,6 +156,7 @@ stages:
 
         - template: /eng/pipelines/onebranch/jobs/build-signed-csproj-package-job.yml@self
           parameters:
+            isOfficial: ${{ parameters.isOfficial }}
             packageName: Azure
             packageFullName: Microsoft.Data.SqlClient.Extensions.Azure
             packageVersion: $(effectiveAzureVersion)
@@ -182,6 +191,7 @@ stages:
       jobs:
         - template: /eng/pipelines/onebranch/jobs/build-signed-csproj-package-job.yml@self
           parameters:
+            isOfficial: ${{ parameters.isOfficial }}
             packageName: AkvProvider
             packageFullName: Microsoft.Data.SqlClient.AlwaysEncrypted.AzureKeyVaultProvider
             packageVersion: $(effectiveAkvProviderVersion)
@@ -217,5 +227,6 @@ stages:
       jobs:
         - template: /eng/pipelines/onebranch/jobs/validate-signed-package-job.yml@self
           parameters:
+            isOfficial: ${{ parameters.isOfficial }}
             artifactName: $(sqlClientArtifactsName)
             isPreview: ${{ parameters.isPreview }}

@@ -147,3 +147,93 @@ Describe 'Local macOS SQL Server configuration' {
             '            value: 127\.0\.0\.1\r?$')
     }
 }
+
+Describe 'OneBranch official-only signing' {
+    BeforeAll {
+        function Test-OfficialGuard {
+            param([string[]] $Lines, [int] $Index)
+
+            $indent = $Lines[$Index].Length - $Lines[$Index].TrimStart().Length
+            for ($i = $Index - 1; $i -ge 0; $i--) {
+                if ([string]::IsNullOrWhiteSpace($Lines[$i]) -or $Lines[$i].TrimStart().StartsWith('#')) {
+                    continue
+                }
+
+                $parentIndent = $Lines[$i].Length - $Lines[$i].TrimStart().Length
+                if ($parentIndent -lt $indent) {
+                    if ($Lines[$i].Trim() -eq '- ${{ if eq(parameters.isOfficial, true) }}:') {
+                        return $true
+                    }
+                    $indent = $parentIndent
+                }
+            }
+            return $false
+        }
+    }
+
+    It 'passes the build mode from <Pipeline>' -ForEach @(
+        @{ Pipeline = 'sqlclient-official.yml'; Mode = 'true' }
+        @{ Pipeline = 'sqlclient-non-official.yml'; Mode = 'false' }
+    ) {
+        # Act
+        $template = Get-Content (Join-Path $repoRoot "eng/pipelines/onebranch/$Pipeline") -Raw
+
+        # Assert
+        $template | Should -Match (
+            'stages/build-stages\.yml@self\r?\n\s+parameters:\r?\n\s+isOfficial: ' + $Mode)
+    }
+
+    It 'forwards the build mode to every build and validation job' {
+        # Act
+        $template = Get-Content (Join-Path $repoRoot `
+            'eng/pipelines/onebranch/stages/build-stages.yml') -Raw
+        $jobs = [regex]::Matches($template,
+            'jobs/(?:build-signed-(?:csproj|sqlclient)-package|validate-signed-package)-job\.yml@self' +
+            '\r?\n\s+parameters:\r?\n(?<mode>[^\r\n]+)')
+
+        # Assert
+        $jobs | Should -HaveCount 7
+        foreach ($job in $jobs) {
+            $job.Groups['mode'].Value.Trim() |
+                Should -Be 'isOfficial: ${{ parameters.isOfficial }}'
+        }
+    }
+
+    It 'excludes every ESRP template from non-official <Job> builds' -ForEach @(
+        @{ Job = 'build-signed-csproj-package-job.yml'; SigningSteps = 2 }
+        @{ Job = 'build-signed-sqlclient-package-job.yml'; SigningSteps = 3 }
+    ) {
+        # Act
+        $lines = Get-Content (Join-Path $repoRoot "eng/pipelines/onebranch/jobs/$Job")
+        $signingStepsFound = 0
+        for ($i = 0; $i -lt $lines.Count; $i++) {
+            if ($lines[$i] -match '^\s+- template: .*/(?:compound-)?esrp-.*\.yml@self') {
+                # Assert
+                Test-OfficialGuard $lines $i | Should -BeTrue -Because $lines[$i].Trim()
+                $signingStepsFound++
+            }
+        }
+        $signingStepsFound | Should -Be $SigningSteps
+    }
+
+    It 'excludes package and Authenticode verification but retains strong-name verification' {
+        # Act
+        $lines = Get-Content (Join-Path $repoRoot `
+            'eng/pipelines/onebranch/jobs/validate-signed-package-job.yml')
+        $signatureChecksFound = 0
+        $strongNameChecksFound = 0
+        for ($i = 0; $i -lt $lines.Count; $i++) {
+            if ($lines[$i] -match "displayName: '(Verify nuget signature|Verify all dlls status are Valid)'") {
+                # Assert
+                Test-OfficialGuard $lines $i | Should -BeTrue -Because $lines[$i].Trim()
+                $signatureChecksFound++
+            }
+            elseif ($lines[$i] -match "displayName: 'Verify assembly strong names'") {
+                Test-OfficialGuard $lines $i | Should -BeFalse
+                $strongNameChecksFound++
+            }
+        }
+        $signatureChecksFound | Should -Be 2
+        $strongNameChecksFound | Should -Be 1
+    }
+}
