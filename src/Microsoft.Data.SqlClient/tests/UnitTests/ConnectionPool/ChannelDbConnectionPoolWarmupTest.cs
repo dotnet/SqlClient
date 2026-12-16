@@ -612,6 +612,48 @@ namespace Microsoft.Data.SqlClient.UnitTests.ConnectionPool
             Assert.Equal(createCountAfterWarmup + 1, factory.CreateCount);
         }
 
+        /// <summary>
+        /// Clearing the pool after warmup exits but before it releases the guard still refills
+        /// the pool to its minimum without another caller requesting warmup.
+        /// </summary>
+        [Fact]
+        public async Task RunWarmupLoopAsync_ClearBetweenLoopExitAndGuardRelease_DoesNotLoseWakeup()
+        {
+            // Arrange
+            var factory = new ChannelDbConnectionPoolTest.CountingSuccessfulConnectionFactory();
+            using var pool = ConstructPool(factory, minPoolSize: 2, maxPoolSize: 10);
+            var startupLock = new object();
+
+            // Act
+            // Capture the initial task before Clear can trigger another warmup pass.
+            Task? firstTask;
+            lock (startupLock)
+            {
+                pool.Startup(() =>
+                {
+                    lock (startupLock)
+                    {
+                        pool.Clear();
+                    }
+                });
+                firstTask = pool.WarmupLoopTask;
+            }
+
+            // Assert
+            // The initial pass must schedule its replacement before it completes.
+            Assert.NotNull(firstTask);
+            await firstTask;
+
+            Task? followUpTask = pool.WarmupLoopTask;
+            Assert.NotNull(followUpTask);
+            Assert.NotSame(firstTask, followUpTask);
+            await followUpTask;
+
+            // The replacement pass must refill both cleared slots.
+            Assert.Equal(2, pool.Count);
+            Assert.Equal(4, factory.CreateCount);
+        }
+
         #endregion
 
         #region Test doubles
