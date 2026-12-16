@@ -612,6 +612,30 @@ namespace Microsoft.Data.SqlClient.UnitTests.ConnectionPool
             Assert.Equal(createCountAfterWarmup + 1, factory.CreateCount);
         }
 
+        [Fact]
+        public async Task RunWarmupLoopAsync_ClearBetweenLoopExitAndGuardRelease_DoesNotLoseWakeup()
+        {
+            var factory = new ChannelDbConnectionPoolTest.CountingSuccessfulConnectionFactory();
+            using var pool = ConstructPool(factory, minPoolSize: 2, maxPoolSize: 10);
+
+            pool.Startup(pool.Clear);
+
+            // Await the initial warmup task (during whose post-loop exit Clear() raced in while
+            // the guard was still held). Before firstTask completes, the post-finally re-check
+            // schedules a follow-up warmup task and assigns pool.WarmupLoopTask.
+            Task? firstTask = pool.WarmupLoopTask;
+            Assert.NotNull(firstTask);
+            await firstTask;
+
+            Task? followUpTask = pool.WarmupLoopTask;
+            Assert.NotNull(followUpTask);
+            Assert.NotSame(firstTask, followUpTask);
+            await followUpTask;
+
+            Assert.Equal(2, pool.Count);
+            Assert.Equal(4, factory.CreateCount);
+        }
+
         #endregion
 
         #region Test doubles
@@ -729,80 +753,6 @@ namespace Microsoft.Data.SqlClient.UnitTests.ConnectionPool
                 // the pool is blocking.
                 Interlocked.Increment(ref _warmupCreateCount);
                 return new DoomableStubConnection();
-            }
-        }
-
-        [Fact]
-        public async Task RunWarmupLoopAsync_ClearBetweenLoopExitAndGuardRelease_DoesNotLoseWakeup()
-        {
-            var factory = new ChannelDbConnectionPoolTest.CountingSuccessfulConnectionFactory();
-            using var pool = ConstructPool(factory, minPoolSize: 2, maxPoolSize: 10);
-
-            int clearTriggered = 0;
-            using var listener = new WarmupFinishedClearListener(pool, () =>
-            {
-                if (Interlocked.Exchange(ref clearTriggered, 1) == 0)
-                {
-                    pool.Clear();
-                }
-            });
-
-            pool.Startup();
-
-            // Await the initial warmup task (during whose post-loop trace event Clear() raced in),
-            // then await the follow-up warmup task scheduled by the finally re-check.
-            Task? firstTask = pool.WarmupLoopTask;
-            Assert.NotNull(firstTask);
-            await firstTask;
-
-            // Give a brief window for the follow-up warmup task (if scheduled) to complete.
-            DateTime deadline = DateTime.UtcNow + TimeSpan.FromSeconds(5);
-            while (pool.Count < 2 && DateTime.UtcNow < deadline)
-            {
-                Task? current = pool.WarmupLoopTask;
-                if (current is not null && !ReferenceEquals(current, firstTask))
-                {
-                    await current;
-                    break;
-                }
-
-                await Task.Delay(TimeSpan.FromMilliseconds(10));
-            }
-
-            Assert.Equal(1, Volatile.Read(ref clearTriggered));
-            Assert.Equal(2, pool.Count);
-        }
-
-        private sealed class WarmupFinishedClearListener : System.Diagnostics.Tracing.EventListener
-        {
-            private readonly int _poolId;
-            private readonly Action _onWarmupFinished;
-
-            public WarmupFinishedClearListener(ChannelDbConnectionPool pool, Action onWarmupFinished)
-            {
-                _poolId = pool.Id;
-                _onWarmupFinished = onWarmupFinished;
-            }
-
-            protected override void OnEventSourceCreated(System.Diagnostics.Tracing.EventSource eventSource)
-            {
-                if (eventSource.Name == "Microsoft.Data.SqlClient.EventSource")
-                {
-                    EnableEvents(
-                        eventSource,
-                        System.Diagnostics.Tracing.EventLevel.Informational,
-                        System.Diagnostics.Tracing.EventKeywords.All);
-                }
-            }
-
-            protected override void OnEventWritten(System.Diagnostics.Tracing.EventWrittenEventArgs eventData)
-            {
-                if (eventData.Payload is { Count: > 0 }
-                    && eventData.Payload[0] is string msg
-                    && msg.IndexOf($"ChannelDbConnectionPool.RunWarmupLoopAsync | INFO | {_poolId}, Warmup loop finished.", StringComparison.Ordinal) >= 0)
-                {
-                    _onWarmupFinished();
-                }
             }
         }
 
