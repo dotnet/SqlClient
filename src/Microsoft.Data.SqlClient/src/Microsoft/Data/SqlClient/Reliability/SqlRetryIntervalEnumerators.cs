@@ -11,7 +11,9 @@ namespace Microsoft.Data.SqlClient
         private int internalCounter = 1;
         private readonly int maxRandom;
         private readonly int minRandom;
-        private readonly Random random = new Random();
+#if !NET
+        private Random random = new Random(Guid.NewGuid().GetHashCode());
+#endif
 
         public SqlExponentialIntervalEnumerator(TimeSpan deltaBackoffTime, TimeSpan maxTimeInterval, TimeSpan minTimeInterval)
             : base(deltaBackoffTime, maxTimeInterval, minTimeInterval)
@@ -24,13 +26,18 @@ namespace Microsoft.Data.SqlClient
 
         protected override TimeSpan GetNextInterval()
         {
-            var delta = (Math.Pow(2.0, internalCounter++) - 1.0) * random.Next(minRandom, maxRandom);
+#if NET
+            Random rng = Random.Shared;
+#else
+            Random rng = random;
+#endif
+            var delta = (Math.Pow(2.0, internalCounter++) - 1.0) * rng.Next(minRandom, maxRandom);
             var newTimeMilliseconds = MinTimeInterval.TotalMilliseconds + delta;
-            newTimeMilliseconds = newTimeMilliseconds < MaxTimeInterval.TotalMilliseconds ? newTimeMilliseconds 
-                : random.NextDouble() * (MaxTimeInterval.TotalMilliseconds * 0.2) + (MaxTimeInterval.TotalMilliseconds * 0.8);
+            newTimeMilliseconds = newTimeMilliseconds < MaxTimeInterval.TotalMilliseconds ? newTimeMilliseconds
+                : rng.NextDouble() * (MaxTimeInterval.TotalMilliseconds * 0.2) + (MaxTimeInterval.TotalMilliseconds * 0.8);
             var newValue = TimeSpan.FromMilliseconds(newTimeMilliseconds);
 
-            Current = newValue < MinTimeInterval ? MinTimeInterval : newValue ;
+            Current = newValue < MinTimeInterval ? MinTimeInterval : newValue;
             return Current;
         }
 
@@ -42,7 +49,11 @@ namespace Microsoft.Data.SqlClient
 
         public override object Clone()
         {
-            return MemberwiseClone();
+            var clone = (SqlExponentialIntervalEnumerator)MemberwiseClone();
+#if !NET
+            clone.random = new Random(Guid.NewGuid().GetHashCode());
+#endif
+            return clone;
         }
     }
 
@@ -50,7 +61,9 @@ namespace Microsoft.Data.SqlClient
     {
         private readonly int maxRandom;
         private readonly int minRandom;
-        private readonly Random random = new Random();
+#if !NET
+        private Random random = new Random(Guid.NewGuid().GetHashCode());
+#endif
 
         public SqlIncrementalIntervalEnumerator(TimeSpan timeInterval, TimeSpan maxTimeInterval, TimeSpan minTimeInterval)
             : base(timeInterval, maxTimeInterval, minTimeInterval)
@@ -63,9 +76,14 @@ namespace Microsoft.Data.SqlClient
 
         protected override TimeSpan GetNextInterval()
         {
-            var newTimeMilliseconds = Current.TotalMilliseconds + random.Next(minRandom, maxRandom);
-            newTimeMilliseconds = newTimeMilliseconds < MaxTimeInterval.TotalMilliseconds ? newTimeMilliseconds 
-                : random.NextDouble() * (MaxTimeInterval.TotalMilliseconds * 0.2) + (MaxTimeInterval.TotalMilliseconds * 0.8);
+#if NET
+            Random rng = Random.Shared;
+#else
+            Random rng = random;
+#endif
+            var newTimeMilliseconds = Current.TotalMilliseconds + rng.Next(minRandom, maxRandom);
+            newTimeMilliseconds = newTimeMilliseconds < MaxTimeInterval.TotalMilliseconds ? newTimeMilliseconds
+                : rng.NextDouble() * (MaxTimeInterval.TotalMilliseconds * 0.2) + (MaxTimeInterval.TotalMilliseconds * 0.8);
             var interval = TimeSpan.FromMilliseconds(newTimeMilliseconds);
 
             Current = interval < MinTimeInterval ? MinTimeInterval : interval;
@@ -74,7 +92,11 @@ namespace Microsoft.Data.SqlClient
 
         public override object Clone()
         {
-            return MemberwiseClone();
+            var clone = (SqlIncrementalIntervalEnumerator)MemberwiseClone();
+#if !NET
+            clone.random = new Random(Guid.NewGuid().GetHashCode());
+#endif
+            return clone;
         }
     }
 
@@ -82,7 +104,9 @@ namespace Microsoft.Data.SqlClient
     {
         private readonly int maxRandom;
         private readonly int minRandom;
-        private readonly Random random = new Random();
+#if !NET
+        private Random random = new Random(Guid.NewGuid().GetHashCode());
+#endif
 
         public SqlFixedIntervalEnumerator(TimeSpan gapTimeInterval, TimeSpan maxTimeInterval, TimeSpan minTimeInterval)
             : base(gapTimeInterval, maxTimeInterval, minTimeInterval)
@@ -95,13 +119,22 @@ namespace Microsoft.Data.SqlClient
 
         protected override TimeSpan GetNextInterval()
         {
-            Current = TimeSpan.FromMilliseconds(random.Next(minRandom, maxRandom));
+#if NET
+            Random rng = Random.Shared;
+#else
+            Random rng = random;
+#endif
+            Current = TimeSpan.FromMilliseconds(rng.Next(minRandom, maxRandom));
             return Current;
         }
 
         public override object Clone()
         {
-            return MemberwiseClone();
+            var clone = (SqlFixedIntervalEnumerator)MemberwiseClone();
+#if !NET
+            clone.random = new Random(Guid.NewGuid().GetHashCode());
+#endif
+            return clone;
         }
     }
 

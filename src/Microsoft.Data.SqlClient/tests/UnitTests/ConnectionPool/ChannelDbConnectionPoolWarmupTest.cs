@@ -612,6 +612,30 @@ namespace Microsoft.Data.SqlClient.UnitTests.ConnectionPool
             Assert.Equal(createCountAfterWarmup + 1, factory.CreateCount);
         }
 
+        [Fact]
+        public async Task RunWarmupLoopAsync_ClearBetweenLoopExitAndGuardRelease_DoesNotLoseWakeup()
+        {
+            var factory = new ChannelDbConnectionPoolTest.CountingSuccessfulConnectionFactory();
+            using var pool = ConstructPool(factory, minPoolSize: 2, maxPoolSize: 10);
+
+            pool.Startup(pool.Clear);
+
+            // Await the initial warmup task (during whose post-loop exit Clear() raced in while
+            // the guard was still held). Before firstTask completes, the post-finally re-check
+            // schedules a follow-up warmup task and assigns pool.WarmupLoopTask.
+            Task? firstTask = pool.WarmupLoopTask;
+            Assert.NotNull(firstTask);
+            await firstTask;
+
+            Task? followUpTask = pool.WarmupLoopTask;
+            Assert.NotNull(followUpTask);
+            Assert.NotSame(firstTask, followUpTask);
+            await followUpTask;
+
+            Assert.Equal(2, pool.Count);
+            Assert.Equal(4, factory.CreateCount);
+        }
+
         #endregion
 
         #region Test doubles
