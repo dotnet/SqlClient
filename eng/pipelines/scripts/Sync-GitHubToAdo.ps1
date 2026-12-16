@@ -3,9 +3,9 @@
     Syncs a GitHub branch into an Azure DevOps repository via a pull request.
 
 .DESCRIPTION
-    This script fetches the latest commits from a public GitHub repository,
-    force-pushes them to a sync branch in the ADO repo, then creates or updates
-    a pull request targeting the specified ADO branch.
+    This script fetches a branch from a public GitHub repository, pushes its
+    tip or an explicitly validated commit to a sync branch in the ADO repo,
+    then creates or updates a pull request targeting the specified ADO branch.
 
     If there are no new commits (the branches are already in sync), the script
     exits cleanly with no changes.
@@ -15,6 +15,11 @@
 
 .PARAMETER GitHubBranch
     The branch to sync from GitHub (e.g. "main").
+
+.PARAMETER GitHubCommit
+    Optional full commit SHA to sync instead of the branch tip. The commit must
+    be reachable from GitHubBranch. Exact-commit runs require an existing target
+    branch and never rewind the sync branch.
 
 .PARAMETER TargetBranch
     The ADO branch the PR should target (e.g. "internal/main").
@@ -37,7 +42,8 @@
 
 .NOTES
     This pipeline is intended to be run only in the internal ADO.Net project.
-    It must never be run in the Public project or triggered by changes in GitHub.
+    It must never be run in the Public project. The GitHub-defined sync pipeline
+    runs in ADO.Net after CI completion or explicit manual source validation.
 #>
 
 # Licensed to the .NET Foundation under one or more agreements.
@@ -51,6 +57,8 @@ param(
 
     [Parameter(Mandatory)]
     [string]$GitHubBranch,
+
+    [string]$GitHubCommit,
 
     [Parameter(Mandatory)]
     [string]$TargetBranch,
@@ -74,8 +82,17 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 #region Validation
+# Validate credentials and ref syntax before fetching or changing local Git state.
+# An omitted SHA retains the legacy callers' branch-tip synchronization behavior.
 if ([string]::IsNullOrWhiteSpace($AccessToken)) {
     throw "Access token is required. Set SYSTEM_ACCESSTOKEN or pass -AccessToken."
+}
+if ($GitHubCommit -and $GitHubCommit -notmatch '^[0-9a-fA-F]{40}$') {
+    throw 'GitHubCommit must be a full 40-character hexadecimal commit SHA.'
+}
+git check-ref-format "refs/heads/$GitHubBranch"
+if ($LASTEXITCODE -ne 0) {
+    throw "Invalid GitHub source branch '$GitHubBranch'."
 }
 #endregion
 
@@ -92,6 +109,8 @@ function Invoke-AdoApi {
         [object]$Body = $null
     )
 
+    # Use the pipeline identity for every REST call without including its token
+    # in URLs or diagnostic output.
     $headers = @{
         'Authorization' = "Bearer $AccessToken"
         'Content-Type'  = 'application/json'
@@ -103,6 +122,8 @@ function Invoke-AdoApi {
         Headers = $headers
     }
 
+    # GET requests have no payload; serialize update bodies here so callers can
+    # describe PR operations using PowerShell objects instead of hand-built JSON.
     if ($null -ne $Body) {
         $params['Body'] = ($Body | ConvertTo-Json -Depth 10)
     }
@@ -122,6 +143,8 @@ function Get-CommitSummary {
         [int]$MaxCommits = 50
     )
 
+    # Limit the rendered log so large batched syncs do not produce oversized PR
+    # descriptions. The head ref is the selected commit, not a moving branch tip.
     $logOutput = git log --oneline "$BaseRef..$HeadRef" -n $MaxCommits 2>&1
     if ($LASTEXITCODE -ne 0) {
         Write-Warning "Could not retrieve commit log: $logOutput"
@@ -135,6 +158,7 @@ function Get-CommitSummary {
 
     $summary = ($lines | ForEach-Object { "- ``$_``" }) -join "`n"
 
+    # Report truncation separately so reviewers know the displayed list is partial.
     $totalCount = (git rev-list --count "$BaseRef..$HeadRef" 2>&1)
     if ($LASTEXITCODE -eq 0 -and [int]$totalCount -gt $MaxCommits) {
         $summary += "`n`n_...and $($totalCount - $MaxCommits) more commit(s)._"
@@ -158,7 +182,7 @@ Write-Host ""
 git config user.email "ado-sync-bot@microsoft.com"
 git config user.name "ADO Sync Bot"
 
-# Add GitHub as a remote and fetch the branch we want to sync.
+# Keep origin as the authenticated ADO destination; GitHub is a separate source remote.
 Write-Host "Fetching GitHub branch '$GitHubBranch'..."
 $remoteExists = git remote | Where-Object { $_ -eq 'github' }
 if ($remoteExists) {
@@ -167,45 +191,109 @@ if ($remoteExists) {
     git remote add github $GitHubRepoUrl
 }
 
-git fetch github $GitHubBranch --verbose
+# Fetch into an explicit tracking ref so validation uses this run's branch tip,
+# including when an older local tracking ref exists or GitHub history has changed.
+git fetch github "+refs/heads/${GitHubBranch}:refs/remotes/github/$GitHubBranch" --verbose
 if ($LASTEXITCODE -ne 0) {
     throw "Failed to fetch '$GitHubBranch' from GitHub."
 }
 
 # Resolve the SHA of the fetched GitHub branch.
-$githubSha = git rev-parse "github/$GitHubBranch"
+$branchTip = git rev-parse --verify "github/$GitHubBranch"
 if ($LASTEXITCODE -ne 0) {
     throw "Failed to resolve SHA for 'github/$GitHubBranch'."
 }
-Write-Host "GitHub HEAD : $githubSha"
+$githubSha = $branchTip
+if ($GitHubCommit) {
+    # Require the supplied object to be the commit itself, rather than silently
+    # peeling a tag and substituting a different SHA.
+    $githubSha = git rev-parse --verify "${GitHubCommit}^{commit}"
+    if ($LASTEXITCODE -ne 0) {
+        throw "Failed to resolve GitHub commit '$GitHubCommit'."
+    }
+    if ($githubSha -ne $GitHubCommit) {
+        throw "GitHubCommit '$GitHubCommit' must identify a commit, not a tag object."
+    }
+    # Finding an object locally is not proof that it belongs to the requested branch.
+    # Exit 1 means non-membership; other failures mean ancestry could not be checked.
+    git merge-base --is-ancestor $githubSha $branchTip
+    if ($LASTEXITCODE -eq 1) {
+        throw "Commit '$GitHubCommit' is not reachable from GitHub branch '$GitHubBranch'."
+    }
+    if ($LASTEXITCODE -ne 0) {
+        throw "Failed to verify commit membership in GitHub branch '$GitHubBranch'."
+    }
+    # Refresh destination refs before checking progress and constructing the push
+    # lease, since another run may have updated ADO after checkout.
+    git fetch origin --prune
+    if ($LASTEXITCODE -ne 0) {
+        throw 'Failed to refresh ADO destination branches.'
+    }
+}
+Write-Host "GitHub commit : $githubSha"
 
-# Check if the target branch exists and compare SHAs.
-$targetRef = git rev-parse "origin/$TargetBranch" 2>&1
+# Exact-commit runs must target an existing branch. Keep the legacy initial-sync
+# path available to callers that omit GitHubCommit.
+$targetRef = git rev-parse --verify "origin/$TargetBranch" 2>&1
 $targetExists = ($LASTEXITCODE -eq 0)
+if ($GitHubCommit -and -not $targetExists) {
+    throw "ADO destination branch '$TargetBranch' does not exist."
+}
 
 if ($targetExists) {
     Write-Host "Target HEAD : $targetRef"
 }
 
 # Check if the sync branch already exists in origin.
-$syncRef = git rev-parse "origin/$SyncBranchName" 2>&1
+$syncRef = git rev-parse --verify "origin/$SyncBranchName" 2>&1
 $syncBranchExists = ($LASTEXITCODE -eq 0)
 
 if ($syncBranchExists -and $syncRef -eq $githubSha) {
+    # A duplicate completion needs neither another push nor another PR comment.
     Write-Host ""
     Write-Host "Sync branch is already at GitHub HEAD. Nothing to do."
-    exit 0
+    return
 }
 
-# Create the sync branch pointing to the GitHub HEAD and force-push it.
+if ($GitHubCommit -and $syncBranchExists) {
+    # A delayed CI completion may arrive after a newer commit has been mirrored.
+    # Leave the newer sync branch in place instead of moving it backward.
+    git merge-base --is-ancestor $githubSha $syncRef
+    if ($LASTEXITCODE -eq 0) {
+        Write-Host 'Sync branch already contains the requested commit. Not rewinding.'
+        return
+    }
+    if ($LASTEXITCODE -ne 1) {
+        throw 'Failed to verify whether the sync branch contains the requested commit.'
+    }
+    # Only forward progress is safe automatically; divergent history requires
+    # investigation rather than overwriting an existing mirror update.
+    git merge-base --is-ancestor $syncRef $githubSha
+    if ($LASTEXITCODE -eq 1) {
+        throw 'The requested commit diverges from the sync branch. Refusing to overwrite it.'
+    }
+    if ($LASTEXITCODE -ne 0) {
+        throw 'Failed to verify whether the requested commit advances the sync branch.'
+    }
+}
+
+# Create the sync branch at the selected SHA, which may be older than GitHub HEAD.
 Write-Host ""
 Write-Host "Updating sync branch '$SyncBranchName' to GitHub HEAD..."
-git checkout -B $SyncBranchName "github/$GitHubBranch" --quiet
+git checkout -B $SyncBranchName $githubSha --quiet
 if ($LASTEXITCODE -ne 0) {
     throw "Failed to create sync branch."
 }
 
-git push origin $SyncBranchName --force --quiet
+if ($GitHubCommit) {
+    # The lease closes the race between the earlier fetch and this push. An empty
+    # expected SHA requires the branch still to be absent, protecting concurrent creation.
+    $expectedSha = if ($syncBranchExists) { $syncRef } else { '' }
+    git push origin $SyncBranchName "--force-with-lease=refs/heads/${SyncBranchName}:$expectedSha" --quiet
+} else {
+    # Preserve the existing force-push contract for legacy branch-tip callers.
+    git push origin $SyncBranchName --force --quiet
+}
 if ($LASTEXITCODE -ne 0) {
     throw "Failed to push sync branch to ADO."
 }
@@ -215,9 +303,10 @@ Write-Host "Sync branch pushed successfully."
 
 #region Pull Request Management
 
-# Build the commit summary for the PR description / comment.
+# Describe only commits through the SHA actually pushed, not newer GitHub commits
+# that appeared while this run was waiting for CI or an agent.
 $commitSummary = if ($targetExists) {
-    Get-CommitSummary -BaseRef "origin/$TargetBranch" -HeadRef "github/$GitHubBranch"
+    Get-CommitSummary -BaseRef "origin/$TargetBranch" -HeadRef $githubSha
 } else {
     "_(target branch does not exist yet — initial sync)_"
 }
@@ -230,7 +319,8 @@ $encodedProject = [Uri]::EscapeDataString($AdoProject)
 $encodedRepo = [Uri]::EscapeDataString($AdoRepoName)
 $apiBase = "$AdoOrgUrl/$encodedProject/_apis/git/repositories/$encodedRepo"
 
-# Search for an existing active PR from the sync branch to the target branch.
+# Match both source and destination so repeated runs update the same open PR
+# without touching unrelated main or servicing synchronization requests.
 Write-Host ""
 Write-Host "Checking for existing pull requests..."
 
@@ -249,7 +339,8 @@ if ($activePr) {
     $prId = $activePr.pullRequestId
     Write-Host "Active PR #$prId found. Updating description and posting comment..."
 
-    # 1. PATCH the PR description with the refreshed commit summary.
+    # Refresh the description to reflect the branch's current contents; leave
+    # approval and completion to reviewers.
     $patchUri = "$apiBase/pullrequests/${prId}?api-version=7.1"
     $patchBody = @{
         description = "## Automated GitHub Sync`n`nThis PR was updated automatically by the GitHub sync pipeline.`n`nSource: [dotnet/SqlClient@$GitHubBranch](https://github.com/dotnet/SqlClient/tree/$GitHubBranch)`nSync branch: ``$SyncBranchName```n`n### Latest Commits`n`n$commitSummary`n`n---`n_This PR requires manual review and merge. Auto-complete is not enabled._"
@@ -257,7 +348,7 @@ if ($activePr) {
     Invoke-AdoApi -Uri $patchUri -Method 'PATCH' -Body $patchBody | Out-Null
     Write-Host "PR #$prId description updated."
 
-    # 2. Post a comment thread summarising the new commits.
+    # Add a dated thread so reviewers can see when automation changed the PR.
     $commentUri = "$apiBase/pullrequests/$prId/threads?api-version=7.1"
     $commentBody = @{
         comments = @(
@@ -272,7 +363,8 @@ if ($activePr) {
     Invoke-AdoApi -Uri $commentUri -Method 'POST' -Body $commentBody | Out-Null
     Write-Host "Update comment posted to PR #$prId."
 } else {
-    # No active PR — create a new one.
+    # Create a reviewable PR when no matching active request exists. Do not set
+    # auto-complete, since mirroring does not authorize merging into the target.
     Write-Host "No active PR found. Creating a new pull request..."
 
     $prUri = "$apiBase/pullrequests?api-version=7.1"
