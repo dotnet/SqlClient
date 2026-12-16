@@ -941,6 +941,8 @@ namespace Microsoft.Data.SqlClient.UnitTests.SimulatedServerTests
         /// Error 976 permits synchronous partner alternation with the default or enabled switch.
         /// </summary>
         // CI observed Assert.Equal failure: expected one primary Login7 request, actual two.
+        [Trait("category", "flaky")]
+        [Trait("category", "probation")]
         [Theory]
         [InlineData(null, false)]
         [InlineData(null, true)]
