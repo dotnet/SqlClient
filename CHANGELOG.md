@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 
 > **Note:** Releases are sorted in reverse chronological order (newest first).
 
-## [Stable Release 7.0.5]
+## [Stable Release 7.0.5] - 2026-12-16
 
 See the [core release notes](release-notes/7.0/7.0.5.md) for platform and dependency details.
 
