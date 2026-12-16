@@ -638,8 +638,6 @@ public class WaitHandleDbConnectionPoolTransactionTest : IDisposable
     /// Reuses a transacted connection across two workers without depending on thread-pool
     /// availability while the caller and the second worker synchronously wait.
     /// </summary>
-    [Trait("category", "flaky")]
-    [Trait("category", "probation")]
     [Fact]
     public void TwoThreads_SharedTransaction_AccessSameTransactedEntry()
     {

@@ -23,8 +23,6 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         /// <summary>
         /// Verifies independent connections record both asynchronous command executions.
         /// </summary>
-        [Trait("category", "flaky")]
-        [Trait("category", "probation")]
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup), nameof(DataTestUtility.IsNotAzureSynapse))]
         public static void ExecuteCommand_WithNewConnection_ShouldPerformAsyncByDefault()
         {
