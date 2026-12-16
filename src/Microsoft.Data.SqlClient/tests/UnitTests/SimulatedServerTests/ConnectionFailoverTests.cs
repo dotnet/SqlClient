@@ -942,6 +942,7 @@ namespace Microsoft.Data.SqlClient.UnitTests.SimulatedServerTests
         /// </summary>
         // CI observed Assert.Equal failure: expected one primary Login7 request, actual two.
         [Trait("category", "flaky")]
+        [Trait("category", "probation")]
         [Theory]
         [InlineData(null, false)]
         [InlineData(null, true)]
@@ -951,7 +952,10 @@ namespace Microsoft.Data.SqlClient.UnitTests.SimulatedServerTests
             bool? useLegacySwitch, bool pooling)
         {
             // Arrange
-            using FailoverLoginScenario scenario = new(976, useLegacySwitch, pooling, 1);
+            // LoginWithFailover gives each first attempt 8% of Connect Timeout. Allow the
+            // partner to finish prelogin without a 400 ms slice forcing a second primary login.
+            using FailoverLoginScenario scenario = new(
+                976, useLegacySwitch, pooling, 1, connectTimeout: 30);
 
             // Act
             scenario.Connection.Open();
@@ -1181,7 +1185,9 @@ namespace Microsoft.Data.SqlClient.UnitTests.SimulatedServerTests
             /// <summary>
             /// Creates a persistent login rejection and a valid partner with a unique pool key.
             /// </summary>
-            public FailoverLoginScenario(int errorNumber, bool? useLegacySwitch, bool pooling, int retryCount)
+            public FailoverLoginScenario(
+                int errorNumber, bool? useLegacySwitch, bool pooling, int retryCount,
+                int connectTimeout = 5)
             {
                 _errorNumber = errorNumber;
                 _errorMessage = errorNumber == 976
@@ -1214,7 +1220,7 @@ namespace Microsoft.Data.SqlClient.UnitTests.SimulatedServerTests
                     Pooling = pooling,
                     ConnectRetryCount = retryCount,
                     ConnectRetryInterval = 1,
-                    ConnectTimeout = 5,
+                    ConnectTimeout = connectTimeout,
                 };
                 _pool = new SimulatedServerPoolScope(options);
                 Connection = new SqlConnection(options.ConnectionString);
