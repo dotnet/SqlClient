@@ -87,6 +87,46 @@ See the [core release notes](release-notes/8.0/8.0.1.md) for platform and depend
 
 ### Fixed
 
+- Fixed unread data carrying over from PRELOGIN into the TLS handshake. The driver now
+  rejects unread bytes, incomplete packet payloads, and partial headers before starting
+  TLS. This includes partial packets held by the packet multiplexer.
+  Strict mode is unchanged because it establishes TLS before PRELOGIN.
+  ([#5167](https://github.com/dotnet/SqlClient/pull/5167),
+  [#5278](https://github.com/dotnet/SqlClient/pull/5278))
+
+- Fixed asynchronous reads of large `nvarchar(max)` values that could return corrupted
+  text, throw `ArgumentException`, or hang when the TDS packet ID wraps to zero. This
+  affects packet multiplexing when both `Switch.Microsoft.Data.SqlClient.UseCompatibilityAsyncBehaviour`
+  and `Switch.Microsoft.Data.SqlClient.UseCompatibilityProcessSni` are `false`.
+  Synchronous reads are unchanged.
+  ([#4925](https://github.com/dotnet/SqlClient/issues/4925),
+  [#4973](https://github.com/dotnet/SqlClient/pull/4973),
+  [#5256](https://github.com/dotnet/SqlClient/pull/5256))
+
+- Fixed `SqlDataReader.GetFieldValue<byte[]>` and `GetFieldValueAsync<byte[]>` throwing
+  `InvalidCastException` for native `json` columns. Each read returns an independent array
+  of UTF-8 bytes. Reading bytes first avoids allocating a string. String reads and the
+  default field type are unchanged.
+  See [the JSON byte-read sample](doc/samples/SqlDataReader_GetFieldValue_Json.cs).
+  ([#4758](https://github.com/dotnet/SqlClient/issues/4758),
+  [#5178](https://github.com/dotnet/SqlClient/pull/5178),
+  [#5266](https://github.com/dotnet/SqlClient/pull/5266))
+
+- Fixed SQL error 8525 when reusing a pooled connection after a distributed
+  `TransactionScope` completes with
+  `Switch.Microsoft.Data.SqlClient.EnableTransactionIsolationLevelReset=true`. The driver
+  now clears the completed enlistment before resetting the session to `READ COMMITTED`.
+  The switch remains opt-in. (Windows/MSDTC only)
+  ([#5193](https://github.com/dotnet/SqlClient/issues/5193),
+  [#5223](https://github.com/dotnet/SqlClient/pull/5223),
+  [#5282](https://github.com/dotnet/SqlClient/pull/5282))
+
+- Fixed intermittent SQL Browser (SSRP) timeouts when thread pool workers were busy.
+  Synchronous UDP requests now use socket timeouts instead of blocking a worker while
+  waiting for asynchronous I/O to complete. (net10.0, managed SNI only)
+  ([#5252](https://github.com/dotnet/SqlClient/pull/5252),
+  [#5288](https://github.com/dotnet/SqlClient/pull/5288))
+
 - Fixed cached Always Encrypted column encryption keys bypassing
   `SqlConnection.ColumnEncryptionTrustedMasterKeyPaths` validation. Key loads now check the
   configured trust policy before cache reuse and recheck it after waiting for another key load.
@@ -126,6 +166,103 @@ See the [core release notes](release-notes/8.0/8.0.1.md) for platform and depend
 - Released Microsoft.Data.SqlClient.Extensions.Abstractions 8.0.1 with additional translated authentication diagnostics and an updated .NET dependency. See [release notes](release-notes/Extensions/Abstractions/8.0/8.0.1.md).
 - Released Microsoft.Data.SqlClient.Extensions.Azure 8.0.1 with IdentityModel dependencies updated to 8.25.0 and updated .NET dependencies. See [release notes](release-notes/Extensions/Azure/8.0/8.0.1.md).
 - Released Microsoft.Data.SqlClient.Internal.Logging 8.0.1. See [release notes](release-notes/Internal/Logging/8.0/8.0.1.md).
+
+## [Stable Release 7.0.5] - 2026-12-16
+
+See the [core release notes](release-notes/7.0/7.0.5.md) for platform and dependency details.
+
+### Changed
+
+#### Configured certificate validation also applies to login-only TLS
+
+*What Changed:*
+
+- With `Encrypt=Optional` and `TrustServerCertificate=false`, a configured `ServerCertificate`
+  is now checked during login-only TLS, before the login packet is sent. Under the same
+  conditions, a configured certificate also requires TLS: if no TLS is negotiated, the
+  connection fails with the existing encryption-not-supported error rather than silently
+  ignoring the certificate.
+  ([#5164](https://github.com/dotnet/SqlClient/pull/5164),
+  [#5180](https://github.com/dotnet/SqlClient/pull/5180))
+
+*Who Benefits:*
+
+- Applications relying on an explicitly configured server certificate receive the same
+  validation in login-only and full-session TLS.
+
+*Impact:*
+
+- **Intentional compatibility change:** affected `Open`/`OpenAsync` calls now fail for a
+  mismatched, unreadable, or invalid certificate file, or when no TLS can be negotiated.
+  Correct the certificate configuration rather than depending on it being ignored.
+  Matching certificates, connections without `ServerCertificate`, and existing Mandatory,
+  Strict, access-token, and `TrustServerCertificate=true` behavior are unchanged.
+
+#### Updated System.Text.Json dependency
+
+- Updated the `System.Text.Json` minimum from `10.0.3` to `10.0.16` for net462 and
+  netstandard2.0 to address
+  [CVE-2026-128145](https://github.com/advisories/GHSA-jhxf-6qff-p2jg).
+  Other dependency minimums and public APIs are unchanged.
+  ([#5272](https://github.com/dotnet/SqlClient/pull/5272))
+
+### Fixed
+
+- Fixed managed networking deadlocks when opening connections on a single-worker scheduler.
+  Parallel SQL Browser (SSRP) requests now use the default scheduler, and Strict TLS
+  authentication completes without capturing the blocked caller's scheduler.
+  This does not change the separate synchronous UDP transport's I/O-completion behavior.
+  (net8.0/net9.0, managed SNI only)
+  ([#5147](https://github.com/dotnet/SqlClient/pull/5147),
+  [#5151](https://github.com/dotnet/SqlClient/pull/5151))
+
+- Fixed `SqlDataReader.GetFieldValue<byte[]>` and `GetFieldValueAsync<byte[]>` throwing
+  `InvalidCastException` for native `json` columns. These methods now return UTF-8 bytes
+  without first allocating a string when bytes are requested first. Each read returns an
+  independent array, so caller mutations do not affect subsequent reads. Existing string
+  reads and the default field type remain unchanged; no public API is added.
+  ([#4758](https://github.com/dotnet/SqlClient/issues/4758),
+  [#5178](https://github.com/dotnet/SqlClient/pull/5178),
+  [#5265](https://github.com/dotnet/SqlClient/pull/5265))
+
+- Fixed out-of-range table references in browse-mode result metadata surfacing as
+  `IndexOutOfRangeException`. COLINFO table numbers exceeding the preceding TABNAME entries
+  now produce the existing corrupted-stream parsing error (`InvalidOperationException`).
+  Responses without TABNAME, valid metadata, and connection cleanup are unchanged.
+  ([#5161](https://github.com/dotnet/SqlClient/pull/5161),
+  [#5172](https://github.com/dotnet/SqlClient/pull/5172))
+
+- Fixed malformed Always Encrypted enclave-attestation responses allocating or copying
+  components before their lengths were validated. HGS, Azure, and None attestation now
+  reject truncated components and negative, oversized, or inconsistent lengths before
+  allocating or copying the corresponding component buffers.
+  HGS report-package sizes must be self-consistent. Valid responses retain the existing
+  cryptographic verification and session caching; malformed responses fail through the
+  existing attestation-error paths.
+  ([#5162](https://github.com/dotnet/SqlClient/pull/5162),
+  [#5175](https://github.com/dotnet/SqlClient/pull/5175))
+
+- Fixed malformed legacy non-PLP `image`, `text`, and `ntext` lengths above `int.MaxValue`
+  wrapping to negative values. These lengths now produce a corrupted-TDS parsing error
+  before value-buffer allocation. Valid values retain exact-size, single-buffer
+  materialization; sequential streaming and PLP handling are unchanged. This does not
+  introduce incremental buffer growth or a smaller materialization limit.
+  ([#5163](https://github.com/dotnet/SqlClient/pull/5163),
+  [#5188](https://github.com/dotnet/SqlClient/pull/5188))
+- Fixed unread TDS data received with or after the pre-login response being retained when
+  the connection upgrades to TLS after pre-login. Unconsumed bytes in the receive buffer,
+  incomplete packet headers or payloads, and partial packets held by the packet multiplexer
+  now produce the existing corrupted-stream parsing error (`InvalidOperationException`)
+  before TLS starts. Responses that end on a clean packet boundary are unchanged.
+  ([#5167](https://github.com/dotnet/SqlClient/pull/5167),
+  [#5279](https://github.com/dotnet/SqlClient/pull/5279))
+
+### Companion packages
+
+- Released Microsoft.Data.SqlClient.AlwaysEncrypted.AzureKeyVaultProvider 7.0.5. See [release notes](release-notes/add-ons/AzureKeyVaultProvider/7.0/7.0.5.md).
+- Released Microsoft.Data.SqlClient.Extensions.Abstractions 7.0.5. See [release notes](release-notes/Extensions/Abstractions/7.0/7.0.5.md).
+- Released Microsoft.Data.SqlClient.Extensions.Azure 7.0.5. See [release notes](release-notes/Extensions/Azure/7.0/7.0.5.md).
+- Released Microsoft.Data.SqlClient.Internal.Logging 7.0.5. See [release notes](release-notes/Internal/Logging/7.0/7.0.5.md).
 
 ## [Stable Release 8.0.0] - 2026-11-26
 

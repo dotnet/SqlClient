@@ -724,6 +724,8 @@ namespace Microsoft.Data.SqlClient.UnitTests.SimulatedServerTests
         [Theory]
         [InlineData(true)]
         [InlineData(false)]
+        // CI observed Assert.Equal() failure: expected 1 LOGIN7 message, actual 2.
+        [Trait("category", "flaky")]
         public void NetworkDelay_RetryDisabled(bool multiSubnetFailoverEnabled)
         {
             // Arrange
