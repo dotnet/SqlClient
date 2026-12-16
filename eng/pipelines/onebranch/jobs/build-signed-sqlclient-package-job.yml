@@ -4,9 +4,12 @@
 # See the LICENSE file in the project root for more information.                #
 #################################################################################
 
-# This file is only included in MDS OneBranch Official pipelines.
+# Shared by the official and non-official MDS OneBranch pipelines.
 
 parameters:
+  - name: isOfficial
+    type: boolean
+
   # True to publish symbols to public and private feeds after the build completes.
   - name: publishSymbols
     type: boolean
@@ -85,17 +88,18 @@ jobs:
       mdsAssemblyFileVersion: $(mdsAssemblyFileVersion)
       mdsPackageVersion: $(mdsPackageVersion)
 
-  - template: /eng/pipelines/onebranch/steps/esrp-code-signing-step.yml@self
-    parameters:
-      artifactType: dll
-      sourceRoot: $(BUILD_OUTPUT)
-      dllPattern: 'Microsoft.Data.SqlClient.dll'
+  - ${{ if eq(parameters.isOfficial, true) }}:
+    - template: /eng/pipelines/onebranch/steps/esrp-code-signing-step.yml@self
+      parameters:
+        artifactType: dll
+        sourceRoot: $(BUILD_OUTPUT)
+        dllPattern: 'Microsoft.Data.SqlClient.dll'
 
-  - template: /eng/pipelines/onebranch/steps/esrp-code-signing-step.yml@self
-    parameters:
-      artifactType: dll
-      sourceRoot: $(BUILD_OUTPUT)
-      dllPattern: 'Microsoft.Data.SqlClient.resources.dll'
+    - template: /eng/pipelines/onebranch/steps/esrp-code-signing-step.yml@self
+      parameters:
+        artifactType: dll
+        sourceRoot: $(BUILD_OUTPUT)
+        dllPattern: 'Microsoft.Data.SqlClient.resources.dll'
 
   # Create the MDS NuGet package via build.proj's GenerateMdsPackage target.
   # This target has access to the version range properties computed in
@@ -121,12 +125,13 @@ jobs:
         -p:PackagesDir=$(PACK_OUTPUT)
         -p:NuGetCmd=nuget.exe
 
-  - template: /eng/pipelines/onebranch/steps/esrp-code-signing-step.yml@self
-    parameters:
-      artifactType: pkg
-      nupkgPattern: 'Microsoft.Data.SqlClient.$(mdsPackageVersion).*nupkg'
+  - ${{ if eq(parameters.isOfficial, true) }}:
+    - template: /eng/pipelines/onebranch/steps/esrp-code-signing-step.yml@self
+      parameters:
+        artifactType: pkg
+        nupkgPattern: 'Microsoft.Data.SqlClient.$(mdsPackageVersion).*nupkg'
 
-  # Copy signed DLLs and PDBs to APIScan folders.
+  # Copy DLLs and PDBs to APIScan folders.
   - task: CopyFiles@2
     displayName: Copy DLLs for APIScan
     inputs:
