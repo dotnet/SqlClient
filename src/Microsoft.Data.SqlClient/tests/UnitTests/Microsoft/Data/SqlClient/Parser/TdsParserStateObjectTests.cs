@@ -3,7 +3,6 @@
 // See the LICENSE file in the project root for more information.
 
 using System;
-using System.Reflection;
 using Microsoft.Data.SqlClient.Parser;
 using Microsoft.Data.SqlClient.Tests.Common;
 using Xunit;
@@ -76,29 +75,6 @@ public sealed class TdsParserStateObjectTests
     }
 
     /// <summary>
-    /// Plaintext retained outside the active buffer must also prevent TLS on every framework.
-    /// </summary>
-    [Fact]
-    public void EnsureNoUnreadDataBeforeTls_PendingPartialPacket_ThrowsParsingError()
-    {
-        // Arrange
-        using ParserFixture fixture = new();
-        typeof(TdsParserStateObject).GetField("_partialPacket",
-            BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(fixture.State, new Packet
-            {
-                Buffer = new byte[] { 0x04 },
-                CurrentLength = 1
-            });
-
-        // Act
-        Action upgrade = fixture.State.EnsureNoUnreadDataBeforeTls;
-
-        // Assert
-        InvalidOperationException error = Assert.Throws<InvalidOperationException>(upgrade);
-        Assert.Contains("Error state: 18", error.Message);
-    }
-
-    /// <summary>
     /// An empty parser must not block an otherwise valid TLS upgrade.
     /// </summary>
     [Fact]
@@ -116,29 +92,47 @@ public sealed class TdsParserStateObjectTests
 
 #if NET
     /// <summary>
-    /// A controlled receive containing PRELOGIN and a partial header, incomplete payload, or
-    /// complete trailing packet must be rejected in both packet-processing implementations.
+    /// Trailing data in the compatibility receive buffer must prevent TLS after PRELOGIN is consumed.
     /// </summary>
     [Theory]
-    [InlineData(true, 1)]
-    [InlineData(true, 8)]
-    [InlineData(true, 9)]
-    [InlineData(false, 1)]
-    [InlineData(false, 8)]
-    [InlineData(false, 9)]
-    public void EnsureNoUnreadDataBeforeTls_BufferedDataAfterPreLogin_ThrowsParsingError(
-        bool useCompatibilityProcessSni, int trailingLength)
+    [InlineData(1)]
+    [InlineData(TdsEnums.HEADER_LEN)]
+    [InlineData(TdsEnums.HEADER_LEN + 1)]
+    public void EnsureNoUnreadDataBeforeTls_BufferedDataAfterPreLogin_ThrowsParsingError(int trailingLength)
     {
         // Arrange
         using ParserFixture fixture = new();
-        fixture.Switches.UseCompatibilityProcessSni = useCompatibilityProcessSni;
+        fixture.Switches.UseCompatibilityProcessSni = true;
         fixture.ReceivePreLogin(trailingLength);
 
         // Act
-        Action upgrade = fixture.State.EnsureNoUnreadDataBeforeTls;
+        InvalidOperationException error = Assert.Throws<InvalidOperationException>(
+            fixture.State.EnsureNoUnreadDataBeforeTls);
 
         // Assert
-        InvalidOperationException error = Assert.Throws<InvalidOperationException>(upgrade);
+        Assert.Contains("Error state: 18", error.Message);
+    }
+
+    /// <summary>
+    /// The multiplexer can retain a partial header, an incomplete payload, or a complete packet
+    /// after the parser consumes PRELOGIN. Any of these must prevent the TLS upgrade.
+    /// </summary>
+    [Theory]
+    [InlineData(1)]                       // PartialPacket holds the first byte of the header.
+    [InlineData(TdsEnums.HEADER_LEN)]     // PartialPacket holds the full header and still awaits the payload.
+    [InlineData(TdsEnums.HEADER_LEN + 1)] // PartialPacket holds the complete trailing packet.
+    public void EnsureNoUnreadDataBeforeTls_PendingPartialPacket_ThrowsParsingError(int trailingLength)
+    {
+        // Arrange
+        using ParserFixture fixture = new();
+        fixture.Switches.UseCompatibilityProcessSni = false;
+        fixture.ReceivePreLogin(trailingLength);
+
+        // Act
+        InvalidOperationException error = Assert.Throws<InvalidOperationException>(
+            fixture.State.EnsureNoUnreadDataBeforeTls);
+
+        // Assert
         Assert.Contains("Error state: 18", error.Message);
     }
 
