@@ -5,11 +5,13 @@
 #nullable enable
 
 using System;
+using System.Reflection;
 using Microsoft.Data.SqlClient.Parser;
 using Xunit;
 
 #if NET
 using Microsoft.Data.SqlClient.ManagedSni;
+using Microsoft.Data.SqlClient.Parser.Login;
 #endif
 
 namespace Microsoft.Data.SqlClient.UnitTests;
@@ -81,6 +83,34 @@ public class TdsParserStateObjectTests
 
 #if NET
     /// <summary>
+    /// The PRELOGIN handshake must reject trailing plaintext before attempting to enable TLS.
+    /// </summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(8)]
+    [InlineData(9)]
+    public void ConsumePreLoginHandshake_BufferedData_ThrowsBeforeTls(int trailingLength)
+    {
+        using ParserFixture fixture = new(useManagedNetworking: true);
+        fixture.Parser.EncryptionOptions = EncryptionOptions.ON;
+        fixture.ReceivePreLogin(trailingLength, replayForHandshake: true);
+        MethodInfo handshake = typeof(TdsParser).GetMethod("ConsumePreLoginHandshake",
+            BindingFlags.Instance | BindingFlags.NonPublic)!;
+
+        TargetInvocationException invocation = Assert.Throws<TargetInvocationException>(() =>
+            handshake.Invoke(fixture.Parser, new object?[]
+            {
+                SqlConnectionEncryptOption.Mandatory, false, false, false, false, false, null
+            }));
+
+        InvalidOperationException error = Assert.IsType<InvalidOperationException>(
+            invocation.InnerException);
+        Assert.Contains("Error state: 18", error.Message);
+        Assert.Equal(trailingLength, fixture.State._inBytesRead - fixture.State._inBytesUsed);
+        Assert.Equal(0, fixture.State._inBytesPacket);
+    }
+
+    /// <summary>
     /// A controlled receive containing PRELOGIN and a partial header, incomplete payload, or
     /// complete trailing packet must be rejected independently of TCP read boundaries.
     /// </summary>
@@ -126,7 +156,9 @@ public class TdsParserStateObjectTests
         private readonly bool _originalManagedNetworking;
 #endif
 
-        public TdsParserStateObject State { get; }
+        public TdsParser Parser { get; }
+
+        public TdsParserStateObject State => Parser._physicalStateObj;
 
         public ParserFixture(bool useManagedNetworking = false)
         {
@@ -134,14 +166,14 @@ public class TdsParserStateObjectTests
             AppContext.TryGetSwitch(ManagedNetworkingSwitch, out _originalManagedNetworking);
             AppContext.SetSwitch(ManagedNetworkingSwitch, useManagedNetworking);
 #endif
-            State = new TdsParser(MARS: false, fAsynchronous: false)._physicalStateObj;
+            Parser = new TdsParser(MARS: false, fAsynchronous: false);
         }
 
 #if NET
         /// <summary>
         /// Processes one exact receive and consumes PRELOGIN without involving TCP.
         /// </summary>
-        public void ReceivePreLogin(int trailingLength)
+        public void ReceivePreLogin(int trailingLength, bool replayForHandshake = false)
         {
             byte[] preLoginPayload =
             {
@@ -161,12 +193,27 @@ public class TdsParserStateObjectTests
                 preLoginPayload.Length);
             Buffer.BlockCopy(trailingPacket, 0, response, preLoginLength, trailingLength);
 
-            SniPacket packet = new(owner: null, id: 1);
+            if (replayForHandshake)
+            {
+                // Replay one controlled receive through the handshake's network-read entry point.
+                State.SetBuffer(new byte[TdsEnums.HEADER_LEN], TdsEnums.HEADER_LEN,
+                    TdsEnums.HEADER_LEN);
+                State.SetSnapshot();
+                State.SetBuffer(new byte[response.Length], 0, 0);
+            }
+
+            SniPacket packet = new();
             packet.Allocate(headerLength: 0, dataLength: response.Length);
             try
             {
                 packet.AppendData(response, response.Length);
                 State.ProcessSniPacket(PacketHandle.FromManagedPacket(packet), TdsEnums.SNI_SUCCESS);
+                if (replayForHandshake)
+                {
+                    State.PrepareReplaySnapshot();
+                    return;
+                }
+
                 byte[] payload = new byte[preLoginPayload.Length];
                 Assert.Equal(TdsOperationStatus.Done,
                     State.TryReadByteArray(payload, payload.Length));
