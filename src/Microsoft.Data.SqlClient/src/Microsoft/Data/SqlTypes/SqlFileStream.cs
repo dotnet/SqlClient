@@ -522,13 +522,13 @@ namespace Microsoft.Data.SqlTypes
             path = path.Trim();
             if (path.Length == 0)
             {
-                throw ADP.Argument(StringsHelper.GetString(Strings.SqlFileStream_InvalidPath), "path");
+                throw ADP.Argument(Strings.SqlFileStream_InvalidPath, "path");
             }
 
             // Make sure path is a UNC path and not a DOS device path
             if (!path.StartsWith(@"\\", StringComparison.Ordinal) || IsDevicePath(path))
             {
-                throw ADP.Argument(StringsHelper.GetString(Strings.SqlFileStream_InvalidPath), "path");
+                throw ADP.Argument(Strings.SqlFileStream_InvalidPath, "path");
             }
             //-----------------------------------------------------------------
 
@@ -546,7 +546,7 @@ namespace Microsoft.Data.SqlTypes
             // Make sure path is a UNC path (not a device or device UNC path)
             if (IsDevicePath(path) || IsDeviceUncPath(path))
             {
-                throw ADP.Argument(StringsHelper.GetString(Strings.SqlFileStream_PathNotValidDiskResource), "path");
+                throw ADP.Argument(Strings.SqlFileStream_PathNotValidDiskResource, "path");
             }
 
             return path;
@@ -594,7 +594,7 @@ namespace Microsoft.Data.SqlTypes
                     // the return value will be 0 (indicating failure), but GetLastWin32Error is also
                     // zero (indicating success).
                     // In this case, we will throw an invalid path exception.
-                    throw ADP.Argument(StringsHelper.GetString(Strings.SqlFileStream_InvalidPath), "path");
+                    throw ADP.Argument(Strings.SqlFileStream_InvalidPath, "path");
                 }
 
                 // In any other error condition, we will throw a Win32 exception.
@@ -877,10 +877,10 @@ namespace Microsoft.Data.SqlTypes
                         break;
 
                     case SystemErrors.ERROR_SHARING_VIOLATION:
-                        throw ADP.InvalidOperation(StringsHelper.GetString(Strings.SqlFileStream_FileAlreadyInTransaction));
+                        throw ADP.InvalidOperation(Strings.SqlFileStream_FileAlreadyInTransaction);
 
                     case SystemErrors.ERROR_INVALID_PARAMETER:
-                        throw ADP.Argument(StringsHelper.GetString(Strings.SqlFileStream_InvalidParameter));
+                        throw ADP.Argument(Strings.SqlFileStream_InvalidParameter);
 
                     case SystemErrors.ERROR_FILE_NOT_FOUND:
                         DirectoryNotFoundException dirNotFoundException = new DirectoryNotFoundException();
@@ -911,7 +911,7 @@ namespace Microsoft.Data.SqlTypes
                 if (Kernel32.GetFileType(fileHandle) != FileTypes.FILE_TYPE_DISK)
                 {
                     fileHandle.Dispose();
-                    throw ADP.Argument(StringsHelper.GetString(Strings.SqlFileStream_PathNotValidDiskResource));
+                    throw ADP.Argument(Strings.SqlFileStream_PathNotValidDiskResource);
                 }
 
                 // If the user is opening the SQL FileStream in read/write mode, we assume that

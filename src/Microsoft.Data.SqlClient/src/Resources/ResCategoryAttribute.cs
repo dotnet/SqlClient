@@ -17,7 +17,7 @@ namespace Microsoft.Data
 
         protected override string GetLocalizedString(string value)
         {
-            return StringsHelper.GetString(value);
+            return StringsHelper.GetResourceString(value);
         }
     }
 }

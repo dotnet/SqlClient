@@ -108,7 +108,7 @@ namespace Microsoft.Data.SqlClient
 
             if (string.IsNullOrEmpty(retryMethod))
             {
-                throw new ArgumentNullException(nameof(retryMethod), StringsHelper.GetString(Strings.SQLCR_RetryMethodNullOrEmpty));
+                throw new ArgumentNullException(nameof(retryMethod), Strings.SQLCR_RetryMethodNullOrEmpty);
             }
 
             Type type;
@@ -173,7 +173,7 @@ namespace Microsoft.Data.SqlClient
                     // i.e: Opening a connection or executing a command while invoking a function 
                     // runs the application to the `TargetInvocationException`.
                     // And using an isolated zone like a specific AppDomain results in an infinite loop.
-                    throw new InvalidOperationException(StringsHelper.GetString(Strings.SQLCR_RetryMethodException, type.FullName, retryMethod), e);
+                    throw new InvalidOperationException(StringsHelper.Format(Strings.SQLCR_RetryMethodException, type.FullName, retryMethod), e);
                 }
             }
 
@@ -199,7 +199,7 @@ namespace Microsoft.Data.SqlClient
                 MethodInfo internalMethod = typeof(SqlConfigurableRetryFactory).GetMethod(retryMethodName);
                 if (internalMethod == null)
                 {
-                    throw new InvalidOperationException(StringsHelper.GetString(Strings.SQLCR_ResolveMethodFailed, retryMethodName, typeof(SqlConfigurableRetryFactory).FullName));
+                    throw new InvalidOperationException(StringsHelper.Format(Strings.SQLCR_ResolveMethodFailed, retryMethodName, typeof(SqlConfigurableRetryFactory).FullName));
                 }
 
                 SqlClientEventSource.Log.TryTraceEvent("<sc.{0}.{1}|INFO> The `{2}.{3}()` method has been discovered as the `{4}` method name."
@@ -215,14 +215,14 @@ namespace Microsoft.Data.SqlClient
             MethodInfo method = type.GetMethod(retryMethodName);
             if (method == null)
             {
-                throw new InvalidOperationException(StringsHelper.GetString(Strings.SQLCR_ResolveMethodFailed, retryMethodName, type.FullName));
+                throw new InvalidOperationException(StringsHelper.Format(Strings.SQLCR_ResolveMethodFailed, retryMethodName, type.FullName));
             }
             SqlClientEventSource.Log.TryTraceEvent("<sc.{0}.{1}|INFO> The `{2}` method metadata has been extracted from the `{3}` type by using the `{4}` method name."
                                                     , TypeName, methodName, method.Name, type.FullName, retryMethodName);
 
             if (!typeof(SqlRetryLogicBaseProvider).IsAssignableFrom(method.ReturnType))
             {
-                throw new InvalidCastException(StringsHelper.GetString(Strings.SQLCR_InvalidReturnType, typeof(SqlRetryLogicBaseProvider).FullName));
+                throw new InvalidCastException(StringsHelper.Format(Strings.SQLCR_InvalidReturnType, typeof(SqlRetryLogicBaseProvider).FullName));
             }
             SqlClientEventSource.Log.TryTraceEvent("<sc.{0}.{1}|INFO> The return type of the `{2}.{3}()` method is valid."
                                                     , TypeName, methodName, type.FullName, method.Name);
@@ -262,7 +262,7 @@ namespace Microsoft.Data.SqlClient
 
                 if (!found)
                 {
-                    string message = StringsHelper.GetString(Strings.SQLCR_InvalidRetryParameters, retryMethod, Environment.NewLine);
+                    string message = StringsHelper.Format(Strings.SQLCR_InvalidRetryParameters, retryMethod, Environment.NewLine);
                     throw new InvalidOperationException(message);
                 }
             }
@@ -308,7 +308,7 @@ namespace Microsoft.Data.SqlClient
                 }
                 else
                 {
-                    string message = StringsHelper.GetString(Strings.SQLCR_InvalidParameterNoDefault, Environment.NewLine, paramInfo.ParameterType.Name, paramInfo.Name);
+                    string message = StringsHelper.Format(Strings.SQLCR_InvalidParameterNoDefault, Environment.NewLine, paramInfo.ParameterType.Name, paramInfo.Name);
                     throw new InvalidOperationException(message);
                 }
             }
@@ -489,7 +489,7 @@ namespace Microsoft.Data.SqlClient
                     {
                         if (result != null)
                         {
-                            throw new InvalidOperationException(StringsHelper.GetString(Strings.SQLCR_SequenceMoreThanOneMatch));
+                            throw new InvalidOperationException(Strings.SQLCR_SequenceMoreThanOneMatch);
                         }
                         result = type;
                     }
@@ -497,7 +497,7 @@ namespace Microsoft.Data.SqlClient
             }
             if (result == null)
             {
-                throw new InvalidOperationException(StringsHelper.GetString(Strings.SQLCR_SequenceNoMatch));
+                throw new InvalidOperationException(Strings.SQLCR_SequenceNoMatch);
             }
             return result;
         }

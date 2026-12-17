@@ -93,7 +93,7 @@ namespace Microsoft.Data.SqlClient.Parser
                 CheckDisposed();
                 if (!HasDataLength)
                 {
-                    throw new InvalidOperationException(StringsHelper.GetString(Strings.SQL_Packet_RequiredLengthUnavailable));
+                    throw new InvalidOperationException(Strings.SQL_Packet_RequiredLengthUnavailable);
                 }
                 return TdsEnums.HEADER_LEN + _dataLength;
             }

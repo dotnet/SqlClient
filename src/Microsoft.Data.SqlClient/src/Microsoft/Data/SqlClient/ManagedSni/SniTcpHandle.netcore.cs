@@ -430,7 +430,7 @@ namespace Microsoft.Data.SqlClient.ManagedSni
                                 {
                                     throw new Win32Exception(
                                         TdsEnums.SNI_WAIT_TIMEOUT,
-                                        StringsHelper.GetString(Strings.SQL_ConnectTimeout));
+                                        Strings.SQL_ConnectTimeout);
                                 }
 
                                 int socketSelectTimeout =
@@ -733,7 +733,7 @@ namespace Microsoft.Data.SqlClient.ManagedSni
                     {
                         throw new Win32Exception(
                             TdsEnums.SNI_WAIT_TIMEOUT,
-                            StringsHelper.GetString(Strings.SQL_ConnectTimeout));
+                            Strings.SQL_ConnectTimeout);
                     }
 
                     SqlClientEventSource.Log.TryAdvancedTraceEvent(

@@ -511,6 +511,9 @@ regular builds always use the MSBuild-generated accessors. If IntelliSense repor
 `Strings` members, run the custom tool or save `Strings.resx` to regenerate the IDE copy.
 The [driver unit test](src/Microsoft.Data.SqlClient/tests/UnitTests/Resources/StringsTests.cs)
 compares the accessor names and returned values against the embedded neutral resources.
+Read message text directly from `Strings` and pass that text to `StringsHelper.Format`
+when formatting diagnostic arguments. Use `StringsHelper.GetResourceString` for resource keys
+that are computed at runtime or passed to localization attributes.
 
 OneBranch validates localized resources before building the SqlClient and Abstractions
 assemblies. Each caller explicitly supplies its resource directory and isolated allowlist

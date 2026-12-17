@@ -3138,7 +3138,7 @@ namespace Microsoft.Data.SqlClient
 
             if (maxSize < -1 || maxSize >= ushort.MaxValue)
             {
-                throw new InvalidOperationException(StringsHelper.GetString(Strings.SQL_InvalidUdtSize, o.GetType().FullName));
+                throw new InvalidOperationException(StringsHelper.Format(Strings.SQL_InvalidUdtSize, o.GetType().FullName));
             }
 
             byte[] retval;

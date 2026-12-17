@@ -94,7 +94,7 @@ namespace Microsoft.Data.Sql
                                                        nameof(SniNativeWrapper.SniServerEnumRead),
                                                        bufferSize, readLength);
 
-                throw ADP.ArgumentOutOfRange(StringsHelper.GetString(Strings.ADP_ParameterValueOutOfRange, readLength), nameof(readLength));
+                throw ADP.ArgumentOutOfRange(StringsHelper.Format(Strings.ADP_ParameterValueOutOfRange, readLength), nameof(readLength));
             }
             return ParseServerEnumString(strbldr.ToString());
         }

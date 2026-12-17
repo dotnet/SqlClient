@@ -15,7 +15,7 @@ namespace Microsoft.Data.Common
     {
         // ConnectionUtil
         internal static Exception IncorrectPhysicalConnectionType() =>
-            new ArgumentException(StringsHelper.GetString(Strings.SNI_IncorrectPhysicalConnectionType));
+            new ArgumentException(Strings.SNI_IncorrectPhysicalConnectionType);
     }
 }
 

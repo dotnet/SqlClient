@@ -57,7 +57,7 @@ internal static class SslProtocolsHelper
             #if !NETFRAMEWORK
             name = protocol.ToString();
             #else
-            throw new ArgumentException(StringsHelper.GetString(StringsHelper.net_invalid_enum, "NativeProtocols"), "NativeProtocols");
+            throw new ArgumentException(StringsHelper.Format(Strings.net_invalid_enum, "NativeProtocols"), "NativeProtocols");
             #endif
         }
 
@@ -87,11 +87,7 @@ internal static class SslProtocolsHelper
         #pragma warning restore SYSLIB0039 // Type or member is obsolete: SSL and TLS 1.0 & 1.1 is deprecated
         #endif
         {
-            #if !NETFRAMEWORK
-            message = StringsHelper.Format(Strings.SEC_ProtocolWarning, protocol.ToFriendlyName());
-            #else
-            message = StringsHelper.GetString(Strings.SEC_ProtocolWarning, protocol.ToFriendlyName());
-            #endif
+            message = string.Format(Strings.SEC_ProtocolWarning, protocol.ToFriendlyName());
         }
         return message;
     }

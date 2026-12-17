@@ -351,7 +351,7 @@ namespace Microsoft.Data.SqlClient
             }
             if (_commands is null) 
             {
-                throw ADP.InvalidOperation(StringsHelper.GetString(Strings.ADP_NoSqlBatchCommandList));
+                throw ADP.InvalidOperation(Strings.ADP_NoSqlBatchCommandList);
             }
             _batchCommand.Connection = Connection;
             _batchCommand.Transaction = Transaction;

@@ -358,7 +358,7 @@ namespace Microsoft.Data.SqlClient.ManagedSni
                 // message identifies the configured file path so operators can locate the
                 // misconfiguration.
                 SqlClientEventSource.Log.TrySNITraceEvent(nameof(SniCommon), EventType.ERR, "Connection Id {0}, Exception occurred loading specified ServerCertificate '{1}': {2}. Failing certificate validation.", args0: connectionId, args1: validationCertFileName, args2: e.Message);
-                throw ADP.SSLCertificateAuthenticationException(StringsHelper.GetString(Strings.SQL_ServerCertificateFileLoadFailed, validationCertFileName));
+                throw ADP.SSLCertificateAuthenticationException(StringsHelper.Format(Strings.SQL_ServerCertificateFileLoadFailed, validationCertFileName));
             }
         }
 
