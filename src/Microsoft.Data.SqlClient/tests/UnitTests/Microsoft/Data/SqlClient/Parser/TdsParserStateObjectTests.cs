@@ -8,14 +8,15 @@ using Microsoft.Data.SqlClient.Tests.Common;
 using Xunit;
 
 #if NET
-using Microsoft.Data.SqlClient.Internal;
+using System.Linq;
 using Microsoft.Data.SqlClient.ManagedSni;
+using Microsoft.Data.SqlClient.UnitTests.Utilities;
 #endif
 
 namespace Microsoft.Data.SqlClient.UnitTests;
 
 /// <summary>
-/// Verifies that every parser buffer is drained before the connection can upgrade to TLS.
+/// Verifies parser receive buffering, snapshot replay, and TLS transition checks.
 /// </summary>
 [Collection(AppContextSwitchTestCollection.Name)]
 public sealed class TdsParserStateObjectTests
@@ -156,6 +157,68 @@ public sealed class TdsParserStateObjectTests
         // Assert
         Assert.Null(error);
     }
+
+    /// <summary>Snapshot replay delivers both packets from a coalesced receive exactly once and in wire order.</summary>
+    [Fact]
+    public void ProcessSniPacket_CoalescedSnapshotReceive_ReplaysEachPacketOnce()
+    {
+        // Arrange
+        using ParserFixture fixture = new();
+        fixture.Switches.UseCompatibilityProcessSni = false;
+        byte[] second = TdsPacketTestData.CreateResponse(new byte[] { 0x21 }, packetId: 2, status: 0);
+        byte[] third = TdsPacketTestData.CreateResponse(new byte[] { 0x31 }, packetId: 3);
+
+        // Start the snapshot at the first packet so replay crosses the later receive boundary.
+        fixture.Receive(TdsPacketTestData.CreateResponse(new byte[] { 0x11 }, status: 0));
+        fixture.State.SetSnapshot();
+
+        // Act
+        fixture.Receive(second.Concat(third).ToArray());
+
+        // The next read can drain the queued packet without a new SNI receive.
+        Assert.True(fixture.State.MultiplexerHasCompletePacket);
+        fixture.State.ProcessSniPacket(default, TdsEnums.SNI_SUCCESS);
+
+        // A distinct later packet makes any duplicated coalesced packet observable in replay.
+        fixture.Receive(TdsPacketTestData.CreateResponse(new byte[] { 0x41 }));
+        fixture.State.PrepareReplaySnapshot();
+        byte[] actual = new byte[4];
+        TdsOperationStatus status = fixture.State.TryReadByteArray(actual, actual.Length);
+
+        // Assert
+        Assert.Equal(TdsOperationStatus.Done, status);
+        Assert.Equal(new byte[] { 0x11, 0x21, 0x31, 0x41 }, actual);
+    }
+
+    /// <summary>An attention acknowledgement stays readable in the active buffer and is also available on replay.</summary>
+    [Fact]
+    public void ProcessSniPacket_AttentionDuringSnapshot_RetainsActiveAndReplayData()
+    {
+        // Arrange
+        using ParserFixture fixture = new();
+        fixture.Switches.UseCompatibilityProcessSni = false;
+        fixture.Receive(TdsPacketTestData.CreateResponse(new byte[] { 0x11 }));
+        fixture.State.SetSnapshot();
+        byte[] attentionPayload = { TdsEnums.SQLDONE, TdsEnums.DONE_ATTN, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+        byte[] attention = TdsPacketTestData.CreateResponse(attentionPayload, status: TdsEnums.ST_EOM | TdsEnums.ST_AACK);
+
+        // Act
+        fixture.Receive(attention);
+        byte[] active = new byte[attentionPayload.Length];
+        TdsOperationStatus activeStatus = fixture.State.TryReadByteArray(active, active.Length);
+
+        // Append a later response so replay detects a duplicated acknowledgement.
+        fixture.Receive(TdsPacketTestData.CreateResponse(new byte[] { 0x31 }));
+        fixture.State.PrepareReplaySnapshot();
+        byte[] replay = new byte[attentionPayload.Length + 2];
+        TdsOperationStatus replayStatus = fixture.State.TryReadByteArray(replay, replay.Length);
+
+        // Assert
+        Assert.Equal(TdsOperationStatus.Done, activeStatus);
+        Assert.Equal(attentionPayload, active);
+        Assert.Equal(TdsOperationStatus.Done, replayStatus);
+        Assert.Equal(new byte[] { 0x11 }.Concat(attentionPayload).Append((byte)0x31), replay);
+    }
 #endif
 
     /// <summary>
@@ -198,16 +261,22 @@ public sealed class TdsParserStateObjectTests
                 preLoginPayload.Length);
             Buffer.BlockCopy(trailingPacket, 0, response, preLoginLength, trailingLength);
 
+            Receive(response);
+            byte[] payload = new byte[preLoginPayload.Length];
+            Assert.Equal(TdsOperationStatus.Done, State.TryReadByteArray(payload, payload.Length));
+            Assert.Equal(preLoginPayload, payload);
+        }
+
+        /// <summary>Feeds one receive into the managed SNI packet-processing path without a network read.</summary>
+        /// <param name="response">The bytes received together.</param>
+        public void Receive(byte[] response)
+        {
             SniPacket packet = new(owner: null, id: 1);
             packet.Allocate(headerLength: 0, dataLength: response.Length);
             try
             {
                 packet.AppendData(response, response.Length);
                 State.ProcessSniPacket(PacketHandle.FromManagedPacket(packet), TdsEnums.SNI_SUCCESS);
-                byte[] payload = new byte[preLoginPayload.Length];
-                Assert.Equal(TdsOperationStatus.Done,
-                    State.TryReadByteArray(payload, payload.Length));
-                Assert.Equal(preLoginPayload, payload);
             }
             finally
             {
