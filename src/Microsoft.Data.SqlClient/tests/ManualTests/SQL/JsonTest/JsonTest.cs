@@ -39,7 +39,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         public void GetFieldValue_NativeJson_ReturnsUtf8Bytes(CommandBehavior behavior)
         {
             // Arrange
-            using SqlConnection connection = DataTestUtility.CreateConnection();
+            using SqlConnection connection = new(DataTestUtility.TCPConnectionString);
             connection.Open();
             using var command = new SqlCommand("SELECT CAST(@json AS json)", connection);
             command.Parameters.Add("@json", SqlDbType.NVarChar, -1).Value = s_multibyteJson;
@@ -60,7 +60,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         public async Task GetFieldValueAsync_NativeJson_ReturnsUtf8Bytes(CommandBehavior behavior)
         {
             // Arrange
-            using SqlConnection connection = DataTestUtility.CreateConnection();
+            using SqlConnection connection = new(DataTestUtility.TCPConnectionString);
             await connection.OpenAsync();
             using var command = new SqlCommand("SELECT CAST(@json AS json)", connection);
             command.Parameters.Add("@json", SqlDbType.NVarChar, -1).Value = s_multibyteJson;
