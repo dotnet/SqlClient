@@ -211,6 +211,12 @@ See the [core release notes](release-notes/8.1/8.1.0-preview1.md) for platform a
   and public APIs are unchanged.
   ([#5230](https://github.com/dotnet/SqlClient/pull/5230))
 
+#### Removed Microsoft.Bcl.Cryptography dependency on .NET 10
+
+- The net10.0 package asset no longer depends on `Microsoft.Bcl.Cryptography`, because .NET 10
+  includes the APIs it supplies. The net462 and netstandard2.0 dependencies are unchanged.
+  ([#5304](https://github.com/dotnet/SqlClient/pull/5304))
+
 ### Fixed
 
 - Fixed intermittent SQL Browser (SSRP) timeouts when thread pool workers were busy.
@@ -299,6 +305,27 @@ See the [core release notes](release-notes/8.1/8.1.0-preview1.md) for platform a
   failure and cancellation release the setup/write guard.
   ([#5092](https://github.com/dotnet/SqlClient/issues/5092),
   [#5115](https://github.com/dotnet/SqlClient/pull/5115))
+
+- Fixed the opt-in V2 connection pool (`Switch.Microsoft.Data.SqlClient.UseConnectionPoolV2`)
+  remaining below `Min Pool Size` when a pool clear or connection removal raced the end of
+  background warmup. The pool now rechecks the minimum after warmup finishes and restarts
+  warmup when needed. The default connection pool is unchanged.
+  ([#5238](https://github.com/dotnet/SqlClient/issues/5238),
+  [#5239](https://github.com/dotnet/SqlClient/pull/5239))
+
+- Fixed configurable retry logic sharing one non-thread-safe `Random` instance across cloned
+  exponential, incremental, and fixed retry interval enumerators. Concurrent retries no longer
+  corrupt that shared state, which could produce repeated or zero random delay components.
+  ([#5246](https://github.com/dotnet/SqlClient/issues/5246),
+  [#5247](https://github.com/dotnet/SqlClient/pull/5247))
+
+- Fixed `X509Chain` instances not being disposed after managed SNI rebuilds a server certificate
+  chain for a chain-validation failure (net10.0 only) and after Virtualization-based Security
+  (VBS) enclave attestation verifies the health report certificate. Their native chain resources
+  are now released promptly. The managed SNI chain-error trace also reports the target server
+  name and policy errors in the correct fields.
+  ([#5248](https://github.com/dotnet/SqlClient/issues/5248),
+  [#5249](https://github.com/dotnet/SqlClient/pull/5249))
 
 ### Companion packages
 
