@@ -114,6 +114,14 @@ See the [release notes](release-notes/6.1/6.1.9.md) for current dependencies and
   ([#4941](https://github.com/dotnet/SqlClient/pull/4941),
   [#4981](https://github.com/dotnet/SqlClient/pull/4981))
 
+- Fixed `SqlTransaction.Dispose()` throwing `NullReferenceException` or
+  `InvalidOperationException` when it races the close of a connection broken by a network
+  failure or an unacknowledged command timeout. Transaction cleanup no longer masks the
+  original command failure in this race. Explicit rollback retains its existing error behavior.
+  ([#4971](https://github.com/dotnet/SqlClient/issues/4971),
+  [#4972](https://github.com/dotnet/SqlClient/pull/4972),
+  [#5227](https://github.com/dotnet/SqlClient/pull/5227))
+
 ## [Stable Release 7.0.5] - 2026-12-16
 
 See the [core release notes](release-notes/7.0/7.0.5.md) for platform and dependency details.
