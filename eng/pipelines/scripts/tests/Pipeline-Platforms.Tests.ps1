@@ -87,21 +87,24 @@ Describe 'Stress pipeline sync-verification dependency' {
         $stressTemplate = Get-Content -LiteralPath (Join-Path $pipelineRoot 'ci/stress/sqlclient-ci-stress-pipeline.yml') -Raw
         $coreCall = [regex]::Match($coreTemplate, '(?ms)^  - template: /eng/pipelines/stages/generate-secrets-ci-stage\.yml@self\r?\n(?<call>.*?)(?=^  - template:|\z)').Groups['call'].Value
         $stressCall = [regex]::Match($stressTemplate, '(?ms)^  - template: /eng/pipelines/stages/generate-secrets-ci-stage\.yml@self\r?\n(?<call>.*?)(?=^  - template:|\z)').Groups['call'].Value
+        $verifySyncBranch = [regex]::Match($stageTemplate, '(?ms)^[ ]{4}\$\{\{ if eq\(parameters\.verifySync, true\) \}\}:\r?\n(?<branch>.*?)(?=^[ ]{4}\$\{\{ else \}\}:)').Groups['branch'].Value
 
         # Act
-        $hasOptionalCondition = $stageTemplate -match '(?ms)^[ ]{4}\$\{\{ if eq\(parameters\.verifySync, true\) \}\}:\r?\n(?:[ ]{6}#.*\r?\n)*[ ]{6}condition: \|.*dependencies\.verify_sync\.outputs'
+        $hasConditionalDependency = $verifySyncBranch -match '(?m)^[ ]{6}dependsOn: verify_sync\s*$'
+        $hasOptionalCondition = $verifySyncBranch -match '(?ms)^[ ]{6}condition: \|.*dependencies\.verify_sync\.outputs'
         $verificationIsDisabledByDefault = $stageTemplate -match '(?ms)^[ ]{2}- name: verifySync\r?\n[ ]{4}type: boolean\r?\n[ ]{4}default: false'
-        $coreDependsOnVerifier = $coreCall -match '(?ms)^\s+dependsOn:\r?\n\s+- verify_sync'
+        $disabledBranchHasNoDependencies = $stageTemplate -match '(?ms)^[ ]{4}\$\{\{ else \}\}:\r?\n[ ]{6}#.*\r?\n[ ]{6}#.*\r?\n[ ]{6}dependsOn: \[\]'
         $coreEnablesVerification = $coreCall -match '(?m)^\s+verifySync: true\s*$'
-        $stressHasNoDependencies = $stressCall -match '(?m)^\s+dependsOn: \[\]\s*$'
+        $stressUsesDefaultDependencies = $stressCall -notmatch '(?m)^\s+dependsOn:'
         $stressDoesNotEnableVerification = $stressCall -notmatch '(?m)^\s+verifySync: true\s*$'
 
         # Assert
+        $hasConditionalDependency | Should -BeTrue
         $hasOptionalCondition | Should -BeTrue
         $verificationIsDisabledByDefault | Should -BeTrue
-        $coreDependsOnVerifier | Should -BeTrue
+        $disabledBranchHasNoDependencies | Should -BeTrue
         $coreEnablesVerification | Should -BeTrue
-        $stressHasNoDependencies | Should -BeTrue
+        $stressUsesDefaultDependencies | Should -BeTrue
         $stressDoesNotEnableVerification | Should -BeTrue
     }
 }
