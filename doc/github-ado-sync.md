@@ -102,12 +102,33 @@ After servicing branches migrate, retire the legacy pipeline. To roll back main,
 disable the new pipeline and queue the legacy pipeline using a servicing branch's
 definition, with `githubBranch=main` and `targetBranch=internal/main`.
 
+## ADO sync PR build validation
+
+Keep the automatic MDS CI branch policies enabled. Where those pipelines use
+the shared CI template, sync PRs for GitHub `main` and `release/*` still queue
+but run a verification job before allocating build or test agents. The job
+requires the exact source/target mapping shown above, including any nested
+release branch name. It checks that the PR merge tree is identical to its GitHub
+source tree and that one of the latest 100 completed `sqlclient-ci-github` builds
+on the corresponding GitHub branch passed (success or success with warnings) for
+the exact source SHA. It does not trust the PR title or assume that a manually
+queued sync passed upstream CI.
+
+Both pipelines' build-service identities need **View builds** on
+`sqlclient-ci-github` (2375) for the `System.AccessToken` lookup. If the job cannot
+verify the SHA or the merge tree has different content, MDS builds and tests run
+as usual. Other PRs, post-merge pushes, schedules, and manual MDS runs are
+unchanged. After rollout, verify that the required policies pass on qualifying
+main and servicing sync PRs with only the verification stage run, and that
+ordinary PRs still run full validation. Servicing branches need the gate in
+their CI YAML before they can short-circuit.
+
 ## Local validation
 
 From the repository root, with Pester available:
 
 ```console
-pwsh -NoProfile -Command 'Invoke-Pester ./eng/pipelines/scripts/tests/GitHub-Sync.Tests.ps1 -Output Detailed -CI'
+pwsh -NoProfile -Command 'Invoke-Pester -Path ./eng/pipelines/scripts/tests/GitHub-Sync.Tests.ps1,./eng/pipelines/scripts/tests/Verified-Sync.Tests.ps1 -Output Detailed -CI'
 ```
 
 These tests mock ADO REST calls. Mocked-git cases cover orchestration and failure
