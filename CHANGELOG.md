@@ -85,6 +85,13 @@ See the [core release notes](release-notes/8.0/8.0.1.md) for platform and depend
   ([#5230](https://github.com/dotnet/SqlClient/pull/5230),
   [#5232](https://github.com/dotnet/SqlClient/pull/5232))
 
+#### Removed Microsoft.Bcl.Cryptography dependency on .NET 10
+
+- The net10.0 package asset no longer depends on `Microsoft.Bcl.Cryptography`, because .NET 10
+  includes the APIs it supplies. The net462 and netstandard2.0 dependencies are unchanged.
+  ([#5304](https://github.com/dotnet/SqlClient/pull/5304),
+  [#5307](https://github.com/dotnet/SqlClient/pull/5307))
+
 ### Fixed
 
 - Fixed unread data carrying over from PRELOGIN into the TLS handshake. The driver now
@@ -159,6 +166,21 @@ See the [core release notes](release-notes/8.0/8.0.1.md) for platform and depend
   introduce incremental buffer growth or a smaller materialization limit.
   ([#5163](https://github.com/dotnet/SqlClient/pull/5163),
   [#5187](https://github.com/dotnet/SqlClient/pull/5187))
+
+- Fixed the opt-in V2 connection pool (`Switch.Microsoft.Data.SqlClient.UseConnectionPoolV2`)
+  remaining below `Min Pool Size` when a pool clear or connection removal raced the end of
+  background warmup. The pool now rechecks the minimum after warmup finishes and restarts
+  warmup when needed. The default connection pool is unchanged.
+  ([#5238](https://github.com/dotnet/SqlClient/issues/5238),
+  [#5239](https://github.com/dotnet/SqlClient/pull/5239),
+  [#5296](https://github.com/dotnet/SqlClient/pull/5296))
+
+- Fixed configurable retry logic sharing one non-thread-safe `Random` instance across cloned
+  exponential, incremental, and fixed retry interval enumerators. Concurrent retries no longer
+  corrupt that shared state, which could produce repeated or zero random delay components.
+  ([#5246](https://github.com/dotnet/SqlClient/issues/5246),
+  [#5247](https://github.com/dotnet/SqlClient/pull/5247),
+  [#5299](https://github.com/dotnet/SqlClient/pull/5299))
 
 ### Companion packages
 
