@@ -78,6 +78,34 @@ Describe 'CI platform selection in <RelativePath>' -ForEach @(
     }
 }
 
+Describe 'Stress pipeline sync-verification dependency' {
+    It 'opts the shared secrets stage into verification only from the MDS CI core' {
+        # Arrange
+        $pipelineRoot = Join-Path $PSScriptRoot '../..'
+        $stageTemplate = Get-Content -LiteralPath (Join-Path $pipelineRoot 'stages/generate-secrets-ci-stage.yml') -Raw
+        $coreTemplate = Get-Content -LiteralPath (Join-Path $pipelineRoot 'dotnet-sqlclient-ci-core.yml') -Raw
+        $stressTemplate = Get-Content -LiteralPath (Join-Path $pipelineRoot 'ci/stress/sqlclient-ci-stress-pipeline.yml') -Raw
+        $coreCall = [regex]::Match($coreTemplate, '(?ms)^  - template: /eng/pipelines/stages/generate-secrets-ci-stage\.yml@self\r?\n(?<call>.*?)(?=^  - template:|\z)').Groups['call'].Value
+        $stressCall = [regex]::Match($stressTemplate, '(?ms)^  - template: /eng/pipelines/stages/generate-secrets-ci-stage\.yml@self\r?\n(?<call>.*?)(?=^  - template:|\z)').Groups['call'].Value
+
+        # Act
+        $hasOptionalCondition = $stageTemplate -match '(?ms)^[ ]{4}\$\{\{ if eq\(parameters\.verifySync, true\) \}\}:\r?\n(?:[ ]{6}#.*\r?\n)*[ ]{6}condition: \|.*dependencies\.verify_sync\.outputs'
+        $verificationIsDisabledByDefault = $stageTemplate -match '(?ms)^[ ]{2}- name: verifySync\r?\n[ ]{4}type: boolean\r?\n[ ]{4}default: false'
+        $coreDependsOnVerifier = $coreCall -match '(?ms)^\s+dependsOn:\r?\n\s+- verify_sync'
+        $coreEnablesVerification = $coreCall -match '(?m)^\s+verifySync: true\s*$'
+        $stressHasNoDependencies = $stressCall -match '(?m)^\s+dependsOn: \[\]\s*$'
+        $stressDoesNotEnableVerification = $stressCall -notmatch '(?m)^\s+verifySync: true\s*$'
+
+        # Assert
+        $hasOptionalCondition | Should -BeTrue
+        $verificationIsDisabledByDefault | Should -BeTrue
+        $coreDependsOnVerifier | Should -BeTrue
+        $coreEnablesVerification | Should -BeTrue
+        $stressHasNoDependencies | Should -BeTrue
+        $stressDoesNotEnableVerification | Should -BeTrue
+    }
+}
+
 Describe 'Unified PR platform selection' {
     It 'runs only Windows and Linux tests' {
         $pipelineRoot = Join-Path $PSScriptRoot '../..'

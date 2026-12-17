@@ -109,6 +109,7 @@ stages:
       debug: ${{ parameters.debug }}
       poolName: $(general_purpose_pool_name)
       poolImage: ADO-UB24
+      dependsOn: []
 
   # Run the stress tests.
   - template: /eng/pipelines/ci/stress/sqlclient-ci-stress-stage.yml@self

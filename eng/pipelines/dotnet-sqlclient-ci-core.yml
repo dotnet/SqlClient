@@ -238,6 +238,9 @@ stages:
       poolName: ${{ parameters.defaultPoolName }}
       poolImage: ADO-UB24
       debug: ${{ parameters.debug }}
+      dependsOn:
+        - verify_sync
+      verifySync: true
 
   # Build the SqlServer package, and publish it to the pipeline artifacts
   # under the given artifact name.  This runs in parallel with the Secrets
