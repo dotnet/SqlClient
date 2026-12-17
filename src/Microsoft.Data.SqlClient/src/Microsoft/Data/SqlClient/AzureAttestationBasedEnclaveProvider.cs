@@ -347,27 +347,13 @@ namespace Microsoft.Data.SqlClient
             AzureAttestationTokenValidatorBinding validator = GetTokenValidator();
             string attestationInstanceUrl = GetAttestationInstanceUrl(attestationUrl);
 
-            bool forceRefreshSigningKeys = false;
-            while (true)
+            if (!TryValidateToken(validator, attestationToken, attestationInstanceUrl, forceRefreshSigningKeys: false))
             {
-                int status = validator.ValidateToken(attestationToken, attestationInstanceUrl, forceRefreshSigningKeys, out Exception error);
-                if (status == AzureAttestationTokenValidatorBinding.TokenValid)
-                {
-                    break;
-                }
-
-                string exceptionMessage = ThrowIfNotRetryable(status, error);
-
-                if (forceRefreshSigningKeys)
-                {
-                    throw SQL.AttestationFailed(string.Format(Strings.AttestationTokenSignatureValidationFailed, exceptionMessage));
-                }
-
                 // The cached signing keys may be stale. Wait, then download them again and
                 // re-validate the token, once. The synchronous path blocks the calling thread here.
                 Thread.Sleep(_signingKeyRetryDelay);
 
-                forceRefreshSigningKeys = true;
+                TryValidateToken(validator, attestationToken, attestationInstanceUrl, forceRefreshSigningKeys: true);
             }
 
             // Validate claims in the token
@@ -387,33 +373,44 @@ namespace Microsoft.Data.SqlClient
             AzureAttestationTokenValidatorBinding validator = GetTokenValidator();
             string attestationInstanceUrl = GetAttestationInstanceUrl(attestationUrl);
 
-            bool forceRefreshSigningKeys = false;
-            while (true)
+            if (!await TryValidateTokenAsync(validator, attestationToken, attestationInstanceUrl, forceRefreshSigningKeys: false, cancellationToken).ConfigureAwait(false))
             {
-                Tuple<int, Exception> result =
-                    await validator.ValidateTokenAsync(attestationToken, attestationInstanceUrl, forceRefreshSigningKeys, cancellationToken)
-                        .ConfigureAwait(false);
-                if (result.Item1 == AzureAttestationTokenValidatorBinding.TokenValid)
-                {
-                    break;
-                }
-
-                string exceptionMessage = ThrowIfNotRetryable(result.Item1, result.Item2);
-
-                if (forceRefreshSigningKeys)
-                {
-                    throw SQL.AttestationFailed(string.Format(Strings.AttestationTokenSignatureValidationFailed, exceptionMessage));
-                }
-
                 // The cached signing keys may be stale. Wait, then download them again and
                 // re-validate the token, once. The asynchronous path must not block a thread.
                 await Task.Delay(_signingKeyRetryDelay, cancellationToken).ConfigureAwait(false);
 
-                forceRefreshSigningKeys = true;
+                await TryValidateTokenAsync(validator, attestationToken, attestationInstanceUrl, forceRefreshSigningKeys: true, cancellationToken).ConfigureAwait(false);
             }
 
             // Validate claims in the token
             ValidateAttestationClaims(validator, enclaveType, attestationToken, enclavePublicKey, nonce);
+        }
+
+        // Validates the attestation token once. Returns true if valid, false if validation failed
+        // with cached keys and may be retried after refreshing signing keys, or throws on any
+        // non-retryable failure (including failure after refreshing signing keys).
+        private static bool TryValidateToken(
+            AzureAttestationTokenValidatorBinding validator,
+            string attestationToken,
+            string attestationInstanceUrl,
+            bool forceRefreshSigningKeys)
+        {
+            int status = validator.ValidateToken(attestationToken, attestationInstanceUrl, forceRefreshSigningKeys, out Exception error);
+            return HandleValidationResult(status, error, forceRefreshSigningKeys);
+        }
+
+        // Asynchronous counterpart of TryValidateToken.
+        private static async Task<bool> TryValidateTokenAsync(
+            AzureAttestationTokenValidatorBinding validator,
+            string attestationToken,
+            string attestationInstanceUrl,
+            bool forceRefreshSigningKeys,
+            CancellationToken cancellationToken)
+        {
+            Tuple<int, Exception> result =
+                await validator.ValidateTokenAsync(attestationToken, attestationInstanceUrl, forceRefreshSigningKeys, cancellationToken)
+                    .ConfigureAwait(false);
+            return HandleValidationResult(result.Item1, result.Item2, forceRefreshSigningKeys);
         }
 
         // Returns the Azure Attestation token validator, or throws if the Azure extension isn't available.
@@ -422,15 +419,25 @@ namespace Microsoft.Data.SqlClient
             return _validator ?? AzureAttestationTokenValidatorBinding.Instance ?? throw SQL.AzureAttestationExtensionNotFound();
         }
 
-        // Translates a token validation failure into the SqlClient exception for it. Returns the
-        // message to report if the failure is retryable with refreshed signing keys; throws otherwise.
-        private static string ThrowIfNotRetryable(int status, Exception error)
+        // Interprets a token validation result. Returns true if valid, false if retryable with
+        // refreshed signing keys, or throws the corresponding SqlClient exception.
+        private static bool HandleValidationResult(int status, Exception error, bool forceRefreshSigningKeys)
         {
+            if (status == AzureAttestationTokenValidatorBinding.TokenValid)
+            {
+                return true;
+            }
+
             string innerMostMessage = error is null ? string.Empty : GetInnerMostExceptionMessage(error);
             switch (status)
             {
                 case AzureAttestationTokenValidatorBinding.TokenValidationFailed:
-                    return innerMostMessage;
+                    if (forceRefreshSigningKeys)
+                    {
+                        throw SQL.AttestationFailed(string.Format(Strings.AttestationTokenSignatureValidationFailed, innerMostMessage));
+                    }
+
+                    return false;
 
                 case AzureAttestationTokenValidatorBinding.TokenExpired:
                     throw SQL.AttestationFailed(Strings.ExpiredAttestationToken, error);
