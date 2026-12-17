@@ -106,6 +106,27 @@ Describe 'Stress pipeline sync-verification dependency' {
     }
 }
 
+Describe 'CI sync-verification stage execution' {
+    It 'does not skip the verifier stage on ordinary pipeline runs' {
+        # Arrange
+        $pipelineRoot = Join-Path $PSScriptRoot '../..'
+        $coreTemplate = Get-Content -LiteralPath (Join-Path $pipelineRoot 'dotnet-sqlclient-ci-core.yml') -Raw
+        $verifyStage = [regex]::Match($coreTemplate, '(?ms)^  - stage: verify_sync\r?\n(?<stage>.*?)(?=^  - template:|\z)').Groups['stage'].Value
+
+        # Act
+        $hasNoDependencies = $verifyStage -match '(?m)^    dependsOn: \[\]\s*$'
+        $hasNoStageCondition = $verifyStage -notmatch '(?m)^    condition:'
+        $hasStepCondition = $verifyStage -match '(?ms)pwsh: ./eng/pipelines/scripts/Check-VerifiedSync\.ps1.*?condition: \|'
+        $filtersForAdoSyncPullRequests = $verifyStage -match "(?ms)^\s+condition: \|.*System\.TeamProject.*System\.PullRequest\.SourceBranch.*System\.PullRequest\.TargetBranch"
+
+        # Assert
+        $hasNoDependencies | Should -BeTrue
+        $hasNoStageCondition | Should -BeTrue
+        $hasStepCondition | Should -BeTrue
+        $filtersForAdoSyncPullRequests | Should -BeTrue
+    }
+}
+
 Describe 'Unified PR platform selection' {
     It 'runs only Windows and Linux tests' {
         $pipelineRoot = Join-Path $PSScriptRoot '../..'

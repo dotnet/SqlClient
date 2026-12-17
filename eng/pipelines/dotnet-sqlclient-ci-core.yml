@@ -170,29 +170,14 @@ stages:
   # MDS build validation is required on ADO sync PRs, but GitHub CI has already
   # built and tested their source SHA. This small gate lets verified sync PRs
   # satisfy both required MDS policies without repeating the expensive jobs.
+  # Keep the stage successful on every invocation: skipping this dependency on
+  # ordinary runs makes downstream succeeded() conditions skip normal CI too.
   - stage: verify_sync
     displayName: Verify GitHub sync CI
     dependsOn: []
-    # Run the verifier only for PRs in the ADO mirror whose source resembles an
-    # autosync branch and whose target is main or a servicing branch. The script
-    # checks the exact source-to-target mapping; skipped gates leave normal CI
-    # enabled through the downstream stages' explicit skipped-gate handling.
-    condition: |
-      and(
-        succeeded(),
-        eq(variables['System.TeamProject'], 'ADO.Net'),
-        eq(variables['Build.Repository.Provider'], 'TfsGit'),
-        eq(variables['Build.Repository.Name'], 'dotnet-sqlclient'),
-        eq(variables['Build.Reason'], 'PullRequest'),
-        startsWith(variables['System.PullRequest.SourceBranch'], 'refs/heads/dev/autosync/github-'),
-        or(
-          eq(variables['System.PullRequest.TargetBranch'], 'refs/heads/internal/main'),
-          startsWith(variables['System.PullRequest.TargetBranch'], 'refs/heads/internal/release/')
-        )
-      )
     jobs:
       - job: verify_sync_job
-        displayName: Check merge tree and upstream CI
+        displayName: Check sync eligibility and upstream CI
         # If verification fails unexpectedly, do not block the ordinary MDS
         # stages. Their output-variable condition skips them only on explicit
         # verification success; a missing output therefore runs full CI.
@@ -202,17 +187,32 @@ stages:
           demands:
             - imageOverride -equals ADO-UB24
         steps:
-          # Check out the PR merge commit. Its second parent is the exact source
-          # iteration being validated, so two commits are sufficient; the merge
-          # and source trees can then be compared without fetching all history.
+          # Candidate sync PRs use the merge commit's second parent as the exact
+          # source iteration. Two commits are sufficient to compare their trees.
+          # Non-candidate events skip the verifier step and do no Git inspection.
           - checkout: self
             fetchDepth: 2 # The source commit is a parent of the PR merge commit.
             fetchTags: false
-          # Confirm source/target branch mapping, source SHA, and unchanged merge
-          # tree, then query completed sqlclient-ci-github runs for that branch.
-          # The script emits skipCi=true only for a matching successful run.
+          # For eligible ADO sync PRs, confirm the source/target mapping and
+          # merge tree, then query upstream CI. Emit skipCi=true only when the
+          # exact source SHA has a successful run.
           - pwsh: ./eng/pipelines/scripts/Check-VerifiedSync.ps1
-            displayName: Verify upstream result for the PR source SHA
+            displayName: Check eligibility and verify upstream result
+            # Filter at the step, not the stage. A skipped step leaves the stage
+            # successful, so downstream stages still run on ordinary CI events.
+            condition: |
+              and(
+                succeeded(),
+                eq(variables['System.TeamProject'], 'ADO.Net'),
+                eq(variables['Build.Repository.Provider'], 'TfsGit'),
+                eq(variables['Build.Repository.Name'], 'dotnet-sqlclient'),
+                eq(variables['Build.Reason'], 'PullRequest'),
+                startsWith(variables['System.PullRequest.SourceBranch'], 'refs/heads/dev/autosync/github-'),
+                or(
+                  eq(variables['System.PullRequest.TargetBranch'], 'refs/heads/internal/main'),
+                  startsWith(variables['System.PullRequest.TargetBranch'], 'refs/heads/internal/release/')
+                )
+              )
             name: upstream
             env:
               # Used only to read upstream build records; grant the pipeline
@@ -221,8 +221,8 @@ stages:
 
   # Gate the two independent roots. Every build, verification and test stage
   # depends on one or both roots (directly or transitively), so they all skip
-  # only when the gate explicitly verifies upstream CI. Normal PRs and any
-  # unverified sync continue through the existing stage dependency graph.
+  # only when the gate explicitly verifies upstream CI. Ineligible events skip
+  # the verifier step, leave no success output, and proceed through full CI.
 
   # Compute all package versions up front. Build and test stages consume the
   # compute_versions_ci outputs directly, so no version parameters are passed here.
