@@ -145,6 +145,32 @@ public sealed class TdsPacketMultiplexerTests
         Assert.Null(multiplexer.PartialPacket);
     }
 
+    /// <summary>A split packet at the ID wrap retains its header and payload between the neighboring packets.</summary>
+    [Fact]
+    public void MultiplexPackets_SplitPacketWithIdZero_PreservesBytesAndOrder()
+    {
+        // Arrange
+        TdsPacketMultiplexer multiplexer = new();
+        byte[] beforeWrap = TdsPacketTestData.CreateResponse(new byte[] { 0x21 }, packetId: byte.MaxValue, status: 0);
+        byte[] atWrap = TdsPacketTestData.CreateResponse(new byte[] { 0x31, 0x32 }, packetId: 0, status: 0);
+        byte[] afterWrap = TdsPacketTestData.CreateResponse(new byte[] { 0x41 }, packetId: 1);
+
+        // Split the header of packet 0 across reads. The second read also contains all of packet 1.
+        const int split = 3;
+        byte[] firstRead = beforeWrap.Concat(atWrap.Take(split)).ToArray();
+        byte[] secondRead = atWrap.Skip(split).Concat(afterWrap).ToArray();
+        List<byte[]> delivered = new();
+
+        // Act
+        Deliver(multiplexer, firstRead, firstRead.Length, delivered);
+        Deliver(multiplexer, secondRead, secondRead.Length, delivered);
+        Deliver(multiplexer, Array.Empty<byte>(), 0, delivered);
+
+        // Assert
+        Assert.Equal(new[] { beforeWrap, atWrap, afterWrap }, delivered.ToArray());
+        Assert.Null(multiplexer.PartialPacket);
+    }
+
     /// <summary>Replacing retained bytes would lose the first packet, so the multiplexer rejects the replacement.</summary>
     [Fact]
     public void SetPartialPacket_AlreadyHasRetainedPacket_RejectsReplacement()
