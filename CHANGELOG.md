@@ -132,6 +132,21 @@ See the [core release notes](release-notes/7.1/7.1.3.md) for platform and depend
   ([#5163](https://github.com/dotnet/SqlClient/pull/5163),
   [#5186](https://github.com/dotnet/SqlClient/pull/5186))
 
+- Fixed the opt-in V2 connection pool (`Switch.Microsoft.Data.SqlClient.UseConnectionPoolV2`)
+  remaining below `Min Pool Size` when a pool clear or connection removal raced the end of
+  background warmup. The pool now rechecks the minimum after warmup finishes and restarts
+  warmup when needed. The default connection pool is unchanged.
+  ([#5238](https://github.com/dotnet/SqlClient/issues/5238),
+  [#5239](https://github.com/dotnet/SqlClient/pull/5239),
+  [#5297](https://github.com/dotnet/SqlClient/pull/5297))
+
+- Fixed configurable retry logic sharing one non-thread-safe `Random` instance across cloned
+  exponential, incremental, and fixed retry interval enumerators. Concurrent retries no longer
+  corrupt that shared state, which could produce repeated or zero random delay components.
+  ([#5246](https://github.com/dotnet/SqlClient/issues/5246),
+  [#5247](https://github.com/dotnet/SqlClient/pull/5247),
+  [#5300](https://github.com/dotnet/SqlClient/pull/5300))
+
 ### Companion packages
 
 - Released Microsoft.Data.SqlClient.AlwaysEncrypted.AzureKeyVaultProvider 7.1.3. See [release notes](release-notes/add-ons/AzureKeyVaultProvider/7.1/7.1.3.md).
