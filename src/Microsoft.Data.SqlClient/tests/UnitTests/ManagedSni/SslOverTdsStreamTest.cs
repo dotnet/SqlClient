@@ -15,11 +15,18 @@ namespace Microsoft.Data.SqlClient.UnitTests.ManagedSni
 {
     public class SslOverTdsStreamTest
     {
-        [Fact]
-        public async Task WriteAsync_ForwardsCancellationTokenToFlushAsync()
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task WriteAsync_ForwardsCancellationTokenToFlushAsync(bool encapsulate)
         {
             using var inner = new TokenCapturingStream();
             using var stream = new SslOverTdsStream(inner);
+            if (!encapsulate)
+            {
+                stream.FinishHandshake();
+            }
+
             using var cts = new CancellationTokenSource();
 
             await stream.WriteAsync(new ReadOnlyMemory<byte>(new byte[] { 1, 2, 3, 4 }), cts.Token);
@@ -27,8 +34,33 @@ namespace Microsoft.Data.SqlClient.UnitTests.ManagedSni
             Assert.Equal(cts.Token, inner.ObservedFlushToken);
         }
 
+        [Fact]
+        public async Task WriteAsync_Passthrough_AwaitsIncompleteFlushAsync()
+        {
+            var flushCompletion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var inner = new TokenCapturingStream(flushCompletion.Task);
+            using var stream = new SslOverTdsStream(inner);
+            stream.FinishHandshake();
+
+            using var cts = new CancellationTokenSource();
+            ValueTask writeTask = stream.WriteAsync(new ReadOnlyMemory<byte>(new byte[] { 1, 2, 3, 4 }), cts.Token);
+
+            Assert.False(writeTask.IsCompleted);
+            Assert.Equal(cts.Token, inner.ObservedFlushToken);
+
+            flushCompletion.SetResult();
+            await writeTask;
+        }
+
         private sealed class TokenCapturingStream : Stream
         {
+            private readonly Task _flushTask;
+
+            public TokenCapturingStream(Task? flushTask = null)
+            {
+                _flushTask = flushTask ?? Task.CompletedTask;
+            }
+
             public CancellationToken ObservedFlushToken { get; private set; }
             public override bool CanRead => false;
             public override bool CanSeek => false;
@@ -45,7 +77,7 @@ namespace Microsoft.Data.SqlClient.UnitTests.ManagedSni
             public override Task FlushAsync(CancellationToken cancellationToken)
             {
                 ObservedFlushToken = cancellationToken;
-                return Task.CompletedTask;
+                return _flushTask;
             }
         }
     }

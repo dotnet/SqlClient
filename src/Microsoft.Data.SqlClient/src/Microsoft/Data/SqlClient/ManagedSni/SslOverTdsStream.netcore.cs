@@ -354,8 +354,8 @@ namespace Microsoft.Data.SqlClient.ManagedSni
                             await valueTask.ConfigureAwait(false);
                         }
                     }
-                    Task flushTask = _stream.FlushAsync();
-                    if (flushTask.IsCompletedSuccessfully)
+                    Task flushTask = _stream.FlushAsync(cancellationToken);
+                    if (!flushTask.IsCompletedSuccessfully)
                     {
                         await flushTask.ConfigureAwait(false);
                     }
