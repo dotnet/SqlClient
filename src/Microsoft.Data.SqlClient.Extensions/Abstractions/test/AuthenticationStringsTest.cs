@@ -6,12 +6,17 @@ using System.Collections.Concurrent;
 using System.Configuration;
 using System.Diagnostics.Tracing;
 using System.Globalization;
+using System.Resources;
 
 namespace Microsoft.Data.SqlClient.Extensions.Abstractions.Test;
 
 /// <summary>Verifies authentication exception factories, resource lookup and safe formatting.</summary>
 public class AuthenticationStringsTest
 {
+    /// <summary>Looks up expected messages without using the production formatter's fallback.</summary>
+    private static readonly ResourceManager s_resources = new(
+        "Microsoft.Data.SqlClient.Authentication.Strings", typeof(AuthenticationStrings).Assembly);
+
     /// <summary>Invalid provider collections produce a localized configuration error.</summary>
     [Fact]
     public void InvalidAuthenticationProviderCollection_InvalidCollection_ReturnsConfigurationError()
@@ -21,7 +26,7 @@ public class AuthenticationStringsTest
 
         // Assert
         Assert.IsType<ConfigurationErrorsException>(error);
-        Assert.Equal(AuthenticationStrings.Format("SQL_InvalidAuthenticationProviderCollection"),
+        Assert.Equal(GetExpectedMessage("SQL_InvalidAuthenticationProviderCollection"),
             error.Message);
         Assert.Null(error.InnerException);
     }
@@ -35,7 +40,7 @@ public class AuthenticationStringsTest
 
         // Assert
         Assert.IsType<ConfigurationErrorsException>(error);
-        Assert.Equal(AuthenticationStrings.Format(
+        Assert.Equal(GetExpectedMessage(
             "SQL_InvalidAuthenticationBrokerValue", "invalid-value"), error.Message);
         Assert.Null(error.InnerException);
     }
@@ -49,7 +54,7 @@ public class AuthenticationStringsTest
 
         // Assert
         Assert.IsType<ConfigurationErrorsException>(error);
-        Assert.Equal(AuthenticationStrings.Format(
+        Assert.Equal(GetExpectedMessage(
             "SQL_MissingAuthenticationConfigurationProperty", "property-name"), error.Message);
         Assert.Null(error.InnerException);
     }
@@ -64,7 +69,7 @@ public class AuthenticationStringsTest
 
         // Assert
         Assert.IsType<ConfigurationErrorsException>(error);
-        Assert.Equal(AuthenticationStrings.Format(
+        Assert.Equal(GetExpectedMessage(
             "SQL_InvalidAuthenticationConfigurationPropertyType", "property-name"), error.Message);
         Assert.Null(error.InnerException);
     }
@@ -79,7 +84,7 @@ public class AuthenticationStringsTest
 
         // Assert
         Assert.IsType<ConfigurationErrorsException>(error);
-        Assert.Equal(AuthenticationStrings.Format("SQL_InvalidAuthenticationConfigurationHandler",
+        Assert.Equal(GetExpectedMessage("SQL_InvalidAuthenticationConfigurationHandler",
             "section-name", "expected-type", "actual-type"), error.Message);
         Assert.Null(error.InnerException);
     }
@@ -93,7 +98,7 @@ public class AuthenticationStringsTest
 
         // Assert
         Assert.IsType<InvalidOperationException>(error);
-        Assert.Equal(AuthenticationStrings.Format("SQL_InvalidAuthenticationInitializerInstance"),
+        Assert.Equal(GetExpectedMessage("SQL_InvalidAuthenticationInitializerInstance"),
             error.Message);
         Assert.Null(error.InnerException);
     }
@@ -107,7 +112,7 @@ public class AuthenticationStringsTest
 
         // Assert
         Assert.IsType<InvalidOperationException>(error);
-        Assert.Equal(AuthenticationStrings.Format("SQL_InvalidAuthenticationProviderInstance"),
+        Assert.Equal(GetExpectedMessage("SQL_InvalidAuthenticationProviderInstance"),
             error.Message);
         Assert.Null(error.InnerException);
     }
@@ -121,7 +126,7 @@ public class AuthenticationStringsTest
 
         // Assert
         Assert.IsType<InvalidOperationException>(error);
-        Assert.Equal(AuthenticationStrings.Format(
+        Assert.Equal(GetExpectedMessage(
             "SQL_CannotRegisterAuthProvider", "authentication", "provider-type"), error.Message);
         Assert.Null(error.InnerException);
     }
@@ -139,7 +144,7 @@ public class AuthenticationStringsTest
 
         // Assert
         Assert.IsType<ArgumentException>(error);
-        Assert.Equal(AuthenticationStrings.Format(
+        Assert.Equal(GetExpectedMessage(
             "SQL_CannotCreateAuthProvider", "authentication", "provider-type"), error.Message);
         Assert.Same(cause, error.InnerException);
     }
@@ -156,7 +161,7 @@ public class AuthenticationStringsTest
 
         // Assert
         Assert.IsType<ArgumentException>(error);
-        Assert.Equal(AuthenticationStrings.Format(
+        Assert.Equal(GetExpectedMessage(
             "SQL_CannotCreateAuthInitializer", "initializer-type"), error.Message);
         Assert.Same(cause, error.InnerException);
     }
@@ -171,7 +176,7 @@ public class AuthenticationStringsTest
 
         // Assert
         Assert.IsType<NotSupportedException>(error);
-        Assert.Equal(AuthenticationStrings.Format(
+        Assert.Equal(GetExpectedMessage(
             "SQL_UnsupportedAuthenticationByProvider", "provider-type", "authentication"),
             error.Message);
         Assert.Null(error.InnerException);
@@ -186,7 +191,7 @@ public class AuthenticationStringsTest
 
         // Assert
         Assert.IsType<NotSupportedException>(error);
-        Assert.Equal(AuthenticationStrings.Format(
+        Assert.Equal(GetExpectedMessage(
             "SQL_UnsupportedAuthentication", "authentication"), error.Message);
         Assert.Null(error.InnerException);
     }
@@ -370,6 +375,20 @@ public class AuthenticationStringsTest
 
         Assert.Same(cause, Assert.Throws<OutOfMemoryException>(() =>
             AuthenticationStrings.FormatArgument(new ThrowingArgument(cause))));
+    }
+
+    /// <summary>
+    /// Formats an expected message from the resources directly, so a missing key cannot pass
+    /// through the production formatter's diagnostic fallback and make an assertion self-fulfilling.
+    /// </summary>
+    /// <param name="key">The expected authentication resource key.</param>
+    /// <param name="args">Values substituted into the resource format string.</param>
+    /// <returns>The localized resource message.</returns>
+    private static string GetExpectedMessage(string key, params object?[] args)
+    {
+        string format = s_resources.GetString(key, CultureInfo.CurrentUICulture)
+            ?? throw new InvalidOperationException($"Expected authentication resource '{key}' was not found.");
+        return string.Format(CultureInfo.CurrentCulture, format, args);
     }
 
     private sealed class ThrowingArgument(Exception? exception = null)
