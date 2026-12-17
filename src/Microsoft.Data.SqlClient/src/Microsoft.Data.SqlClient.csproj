@@ -240,21 +240,42 @@
       <LogicalName>Microsoft.Data.SqlClient.SqlMetaData.xml</LogicalName>
     </EmbeddedResource>
 
-    <!-- Base strings in English; the strongly typed accessors are maintained by hand. -->
+    <!-- Generate accessors from the neutral resources without an IDE custom tool. -->
     <EmbeddedResource Update="Resources\Strings.resx">
       <LogicalName>Microsoft.Data.SqlClient.Resources.Strings.resources</LogicalName>
+      <StronglyTypedLanguage>C#</StronglyTypedLanguage>
+      <StronglyTypedNamespace>System</StronglyTypedNamespace>
+      <StronglyTypedClassName>Strings</StronglyTypedClassName>
+      <StronglyTypedManifestPrefix>Microsoft.Data.SqlClient.Resources</StronglyTypedManifestPrefix>
+      <StronglyTypedFileName>$(IntermediateOutputPath)Strings.Designer.cs</StronglyTypedFileName>
     </EmbeddedResource>
 
     <!-- Include all strings that have been translated -->
     <EmbeddedResource Update="Resources\Strings.*.resx">
       <LogicalName>Microsoft.Data.SqlClient.Resources.%(Filename).resources</LogicalName>
     </EmbeddedResource>
-
-    <!-- Keep the manually maintained accessors grouped with their resource file in the IDE. -->
-    <Compile Update="Resources\Strings.Designer.cs">
-      <DependentUpon>Strings.resx</DependentUpon>
-    </Compile>
   </ItemGroup>
+
+  <!-- Design-time compilation can skip resource preparation entirely. -->
+  <Target Name="GenerateStringsDesignTime"
+          BeforeTargets="CoreCompile"
+          Condition="'$(DesignTimeBuild)' == 'true'">
+    <ItemGroup>
+      <_StringsDesignTimeResource Include="@(EmbeddedResource)" Condition="'%(EmbeddedResource.StronglyTypedClassName)' == 'Strings'" />
+      <Compile Remove="@(_StringsDesignTimeResource->'%(StronglyTypedFileName)')" />
+    </ItemGroup>
+    <MakeDir Directories="$(IntermediateOutputPath)design-time" />
+    <GenerateResource Sources="@(_StringsDesignTimeResource)"
+                      ExecuteAsTool="false"
+                      OutputResources="$(IntermediateOutputPath)design-time\%(_StringsDesignTimeResource.LogicalName)"
+                      StronglyTypedFileName="$(IntermediateOutputPath)design-time\Strings.Designer.cs"
+                      StronglyTypedLanguage="%(_StringsDesignTimeResource.StronglyTypedLanguage)"
+                      StronglyTypedNamespace="%(_StringsDesignTimeResource.StronglyTypedNamespace)"
+                      StronglyTypedClassName="%(_StringsDesignTimeResource.StronglyTypedClassName)"
+                      StronglyTypedManifestPrefix="%(_StringsDesignTimeResource.StronglyTypedManifestPrefix)">
+      <Output TaskParameter="StronglyTypedFileName" ItemName="Compile" />
+    </GenerateResource>
+  </Target>
 
   <!-- References ====================================================== -->
   <!-- Build-time tooling -->

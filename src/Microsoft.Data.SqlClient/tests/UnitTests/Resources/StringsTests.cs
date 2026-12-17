@@ -12,7 +12,7 @@ using Xunit;
 
 namespace Microsoft.Data.SqlClient.UnitTests;
 
-/// <summary>Verifies the driver's hand-maintained string resource accessors.</summary>
+/// <summary>Verifies that the generated accessors can read the driver's embedded resources.</summary>
 public class StringsTests
 {
     /// <summary>
