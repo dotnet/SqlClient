@@ -4,6 +4,7 @@
 
 using System;
 using System.Data;
+using System.Diagnostics;
 using System.IO;
 using System.Text;
 using System.Threading;
@@ -193,11 +194,7 @@ public class SqlDataReaderTests
             await middleWritten.Task;
 
             // Wait for replay to consume the second packet and pend again before allowing continuation.
-            Assert.True(SpinWait.SpinUntil(() =>
-                state.GetSnapshotStatuses().CanContinue &&
-                state._networkPacketTaskSource != null &&
-                state._networkPacketTaskSource != firstPendingRead &&
-                !state._networkPacketTaskSource.Task.IsCompleted, TimeSpan.FromSeconds(3)));
+            await WaitForReplayPendAsync(state, firstPendingRead, read);
             releaseRemainder.Set();
 
             // Assert
@@ -313,6 +310,46 @@ public class SqlDataReaderTests
             bytes[i] = (byte)('A' + i % 26);
         }
         return bytes;
+    }
+
+    /// <summary>
+    /// Waits for replay to consume the second packet and pend on a new network read. The replay
+    /// runs as a thread-pool continuation, so the wait yields its worker instead of spinning.
+    /// </summary>
+    /// <param name="state">Session state of the pending reader.</param>
+    /// <param name="firstPendingRead">Network read pended before the second packet arrived.</param>
+    /// <param name="read">The pending read; an early completion or fault is reported.</param>
+    /// <returns>A task that completes once replay has pended again.</returns>
+    private static async Task WaitForReplayPendAsync(
+        TdsParserStateObject state, TaskCompletionSource<object> firstPendingRead, Task<bool> read)
+    {
+        Stopwatch elapsed = Stopwatch.StartNew();
+        while (!HasReplayPended(state, firstPendingRead))
+        {
+            if (read.IsCompleted)
+            {
+                // Rethrow a fault from the read rather than reporting only a missing pend.
+                await read;
+                Assert.Fail("The read completed before the payload remainder was released.");
+            }
+            Assert.True(elapsed.Elapsed < TimeSpan.FromSeconds(3),
+                $"Replay did not pend on a new network read. Read status: {read.Status}.");
+            await Task.Delay(10);
+        }
+    }
+
+    /// <summary>Checks that continuable replay waits on a network read after the first.</summary>
+    /// <param name="state">Session state of the pending reader.</param>
+    /// <param name="firstPendingRead">Network read pended before the second packet arrived.</param>
+    /// <returns>True once replay has pended on a later, incomplete network read.</returns>
+    private static bool HasReplayPended(
+        TdsParserStateObject state, TaskCompletionSource<object> firstPendingRead)
+    {
+        TaskCompletionSource<object> pendingRead = state._networkPacketTaskSource;
+        return state.GetSnapshotStatuses().CanContinue &&
+            pendingRead != null &&
+            pendingRead != firstPendingRead &&
+            !pendingRead.Task.IsCompleted;
     }
 
     /// <summary>Starts no resources; the caller starts and owns the returned simulator.</summary>
