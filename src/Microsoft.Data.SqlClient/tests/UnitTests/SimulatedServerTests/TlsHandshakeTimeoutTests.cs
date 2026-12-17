@@ -60,6 +60,7 @@ public sealed class TlsHandshakeTimeoutTests
     [InlineData(true)]
     // CI server cleanup threw InvalidOperationException: the stream does not support reading.
     [Trait("category", "flaky")]
+    [Trait("category", "probation")]
     public void Open_ServerStallsTlsHandshake_ThrowsTimeoutAtConnectTimeout(bool multiSubnetFailover)
     {
         // Arrange
