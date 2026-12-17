@@ -504,7 +504,11 @@ requests to complete.
 
 MSBuild generates the driver's strongly typed string accessors in the intermediate
 build directory from the neutral [Strings.resx](src/Microsoft.Data.SqlClient/src/Resources/Strings.resx).
-Add, rename, or remove keys there; there is no checked-in designer file or IDE custom tool.
+Add, rename, or remove keys there; there is no checked-in designer file. For IntelliSense,
+IDEs run the `ResXFileCodeGenerator` custom tool, which writes an untracked
+`Resources/Strings.Designer.cs` beside the `.resx`. Only design-time builds compile that copy;
+regular builds always use the MSBuild-generated accessors. If IntelliSense reports missing
+`Strings` members, run the custom tool or save `Strings.resx` to regenerate the IDE copy.
 The [driver unit test](src/Microsoft.Data.SqlClient/tests/UnitTests/Resources/StringsTests.cs)
 compares the accessor names and returned values against the embedded neutral resources.
 
