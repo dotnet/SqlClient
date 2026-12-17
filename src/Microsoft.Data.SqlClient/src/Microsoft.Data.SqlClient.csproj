@@ -246,7 +246,7 @@
     <EmbeddedResource Update="Resources\Strings.resx">
       <LogicalName>Microsoft.Data.SqlClient.Resources.Strings.resources</LogicalName>
       <StronglyTypedLanguage>C#</StronglyTypedLanguage>
-      <StronglyTypedNamespace>System</StronglyTypedNamespace>
+      <StronglyTypedNamespace>Microsoft.Data.SqlClient</StronglyTypedNamespace>
       <StronglyTypedClassName>Strings</StronglyTypedClassName>
       <StronglyTypedManifestPrefix>Microsoft.Data.SqlClient.Resources</StronglyTypedManifestPrefix>
       <StronglyTypedFileName>$(IntermediateOutputPath)Strings.Designer.cs</StronglyTypedFileName>

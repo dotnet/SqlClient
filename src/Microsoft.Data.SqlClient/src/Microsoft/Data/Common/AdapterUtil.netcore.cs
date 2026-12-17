@@ -7,6 +7,7 @@
 using System;
 using System.Data;
 using System.Diagnostics;
+using Microsoft.Data.SqlClient;
 using IsolationLevel = System.Data.IsolationLevel;
 
 namespace Microsoft.Data.Common

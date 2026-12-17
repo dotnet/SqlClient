@@ -4,6 +4,7 @@
 
 using System;
 using System.Globalization;
+using Microsoft.Data.SqlClient;
 
 namespace Microsoft.Data
 {
