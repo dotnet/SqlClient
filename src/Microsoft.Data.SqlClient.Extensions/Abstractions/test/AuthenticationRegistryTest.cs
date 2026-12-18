@@ -71,6 +71,53 @@ public class AuthenticationRegistryTest
         }
     }
 
+    /// <summary>A concurrent caller waits for bootstrap rather than seeing an empty registry.</summary>
+    [Fact]
+    public void EnsureBootstrapped_ConcurrentCaller_WaitsForBootstrap()
+    {
+        // Arrange: hold bootstrap open inside Azure discovery.
+        var registry = new SqlAuthenticationProviderRegistry();
+        using var started = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        Task first = Task.Run(() => registry.EnsureBootstrapped(
+            _ => null,
+            () =>
+            {
+                started.Set();
+                release.Wait(TimeSpan.FromSeconds(30));
+                return null;
+            }));
+        Assert.True(started.Wait(TimeSpan.FromSeconds(10)));
+
+        // Act: a second thread requests bootstrap while the first is still running.
+        Task second = Task.Run(() => registry.EnsureBootstrapped());
+
+        // Assert: the second caller blocks until the first finishes.
+        Assert.False(second.Wait(TimeSpan.FromMilliseconds(300)), "Concurrent caller did not wait.");
+        release.Set();
+        Assert.True(Task.WhenAll(first, second).Wait(TimeSpan.FromSeconds(10)));
+    }
+
+    /// <summary>The bootstrapping thread can reenter the registry without waiting for itself.</summary>
+    [Fact]
+    public void EnsureBootstrapped_ReentrantCaller_DoesNotWait()
+    {
+        // Arrange
+        var registry = new SqlAuthenticationProviderRegistry();
+
+        // Act: reenter from inside Azure discovery on the bootstrapping thread.
+        Task bootstrap = Task.Run(() => registry.EnsureBootstrapped(
+            _ => null,
+            () =>
+            {
+                registry.EnsureBootstrapped();
+                return null;
+            }));
+
+        // Assert
+        Assert.True(bootstrap.Wait(TimeSpan.FromSeconds(10)), "Reentrant bootstrap access blocked.");
+    }
+
     /// <summary>An installed legacy Azure contract reports the required upgrade rather than a missing package.</summary>
     [Fact]
     public void LegacyAzureContractIsTracedWithUpgradeGuidance()
