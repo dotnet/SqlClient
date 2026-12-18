@@ -1567,7 +1567,7 @@ namespace Microsoft.Data.SqlClient.Parser
                         int remainingData = _inBytesRead - _inBytesUsed;
                         if ((temp.Length < _inBytesUsed + remainingData) || (size < remainingData))
                         {
-                            string errormessage = StringsHelper.GetString(Strings.SQL_InvalidInternalPacketSize) + ' ' + temp.Length + ", " + _inBytesUsed + ", " + remainingData + ", " + size;
+                            string errormessage = Strings.SQL_InvalidInternalPacketSize + ' ' + temp.Length + ", " + _inBytesUsed + ", " + remainingData + ", " + size;
                             throw SQL.InvalidInternalPacketSize(errormessage);
                         }
 
@@ -3522,7 +3522,7 @@ namespace Microsoft.Data.SqlClient.Parser
 #if DEBUG
             if (s_failAsyncPends)
             {
-                throw new InvalidOperationException(StringsHelper.GetString(Strings.SQL_FailAsyncPendsEnabled));
+                throw new InvalidOperationException(Strings.SQL_FailAsyncPendsEnabled);
             }
             if (s_forceSyncOverAsyncAfterFirstPend)
             {
@@ -4942,7 +4942,7 @@ namespace Microsoft.Data.SqlClient.Parser
                     {
                         if (Buffer != null && Read > 0)
                         {
-                            throw new InvalidOperationException(StringsHelper.GetString(Strings.SQL_PacketHashNullWithNonNullBuffer));
+                            throw new InvalidOperationException(Strings.SQL_PacketHashNullWithNonNullBuffer);
                         }
                     }
                     else
@@ -4957,7 +4957,7 @@ namespace Microsoft.Data.SqlClient.Parser
                         {
                             if (Hash[index] != checkHash[index])
                             {
-                                throw new InvalidOperationException(StringsHelper.GetString(Strings.SQL_PacketHashMismatch));
+                                throw new InvalidOperationException(Strings.SQL_PacketHashMismatch);
                             }
                         }
                     }

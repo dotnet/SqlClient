@@ -255,7 +255,7 @@ namespace Microsoft.Data.SqlClient.UnitTests.ManagedSni
             // Assert
             Assert.IsType<AuthenticationException>(exception);
             Assert.Equal(
-                StringsHelper.GetString(Strings.SQL_ServerCertificateFileLoadFailed, missingPath),
+                StringsHelper.Format(Strings.SQL_ServerCertificateFileLoadFailed, missingPath),
                 exception!.Message);
             Assert.Null(verdict.ValidationErrors);
             Assert.Null(verdict.ChainStatus);

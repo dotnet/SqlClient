@@ -447,7 +447,7 @@ public sealed class NativeSerializationTest : IDisposable
         };
 
         var ex = Assert.Throws<Exception>(() => SerializationHelperSql9.Serialize(_stream, invalidWrapper));
-        string expectedException = StringsHelper.GetString(Strings.SQL_CannotCreateNormalizer, invalidWrapper.Field2.GetType().FullName);
+        string expectedException = StringsHelper.Format(Strings.SQL_CannotCreateNormalizer, invalidWrapper.Field2.GetType().FullName);
 
         Assert.Equal(expectedException, ex.Message);
     }
@@ -466,7 +466,7 @@ public sealed class NativeSerializationTest : IDisposable
         };
 
         var ex = Assert.Throws<Exception>(() => SerializationHelperSql9.Serialize(_stream, invalidWrapper));
-        string expectedException = StringsHelper.GetString(Strings.SQL_CannotCreateNormalizer, invalidWrapper.Field2.GetType().FullName);
+        string expectedException = StringsHelper.Format(Strings.SQL_CannotCreateNormalizer, invalidWrapper.Field2.GetType().FullName);
 
         Assert.Equal(expectedException, ex.Message);
     }

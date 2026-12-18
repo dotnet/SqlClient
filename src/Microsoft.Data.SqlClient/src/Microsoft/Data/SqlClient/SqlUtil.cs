@@ -29,20 +29,20 @@ namespace Microsoft.Data.SqlClient
     internal static class SqlReliabilityUtil
     {
         internal static AggregateException ConfigurableRetryFail(IList<Exception> exceptions, SqlRetryLogicBase retryLogic, bool canceled)
-            => canceled ? new AggregateException(StringsHelper.GetString(Strings.SqlRetryLogic_RetryCanceled, retryLogic.Current), exceptions)
-                : new AggregateException(StringsHelper.GetString(Strings.SqlRetryLogic_RetryExceeded, retryLogic.NumberOfTries), exceptions);
+            => canceled ? new AggregateException(StringsHelper.Format(Strings.SqlRetryLogic_RetryCanceled, retryLogic.Current), exceptions)
+                : new AggregateException(StringsHelper.Format(Strings.SqlRetryLogic_RetryExceeded, retryLogic.NumberOfTries), exceptions);
 
         internal static ArgumentOutOfRangeException ArgumentOutOfRange(string paramName, int value, int minValue, int MaxValue)
-            => new ArgumentOutOfRangeException(paramName, StringsHelper.GetString(Strings.SqlRetryLogic_InvalidRange, value, minValue, MaxValue));
+            => new ArgumentOutOfRangeException(paramName, StringsHelper.Format(Strings.SqlRetryLogic_InvalidRange, value, minValue, MaxValue));
 
         internal static ArgumentOutOfRangeException ArgumentOutOfRange(string paramName, TimeSpan value, TimeSpan minValue, TimeSpan MaxValue)
-            => new ArgumentOutOfRangeException(paramName, StringsHelper.GetString(Strings.SqlRetryLogic_InvalidRange, value, minValue, MaxValue));
+            => new ArgumentOutOfRangeException(paramName, StringsHelper.Format(Strings.SqlRetryLogic_InvalidRange, value, minValue, MaxValue));
 
         internal static ArgumentNullException ArgumentNull(string paramName)
             => new ArgumentNullException(paramName);
 
         internal static ArgumentOutOfRangeException InvalidMinAndMaxPair(string minParamName, TimeSpan minValue, string maxParamName, TimeSpan maxValue)
-            => new ArgumentOutOfRangeException(minParamName, StringsHelper.GetString(Strings.SqlRetryLogic_InvalidMinMaxPair, minValue, maxValue, minParamName, maxParamName));
+            => new ArgumentOutOfRangeException(minParamName, StringsHelper.Format(Strings.SqlRetryLogic_InvalidMinMaxPair, minValue, maxValue, minParamName, maxParamName));
     }
 
     internal static class SQL
@@ -65,7 +65,7 @@ namespace Microsoft.Data.SqlClient
         //
         internal static Exception CannotGetDTCAddress()
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.SQL_CannotGetDTCAddress));
+            return ADP.InvalidOperation(Strings.SQL_CannotGetDTCAddress);
         }
 
         internal static Exception InvalidInternalPacketSize(string str)
@@ -74,142 +74,142 @@ namespace Microsoft.Data.SqlClient
         }
         internal static Exception InvalidPacketSize()
         {
-            return ADP.ArgumentOutOfRange(StringsHelper.GetString(Strings.SQL_InvalidTDSPacketSize));
+            return ADP.ArgumentOutOfRange(Strings.SQL_InvalidTDSPacketSize);
         }
         internal static Exception InvalidPacketSizeValue()
         {
-            return ADP.Argument(StringsHelper.GetString(Strings.SQL_InvalidPacketSizeValue));
+            return ADP.Argument(Strings.SQL_InvalidPacketSizeValue);
         }
         internal static Exception InvalidSSPIPacketSize()
         {
-            return ADP.Argument(StringsHelper.GetString(Strings.SQL_InvalidSSPIPacketSize));
+            return ADP.Argument(Strings.SQL_InvalidSSPIPacketSize);
         }
         internal static Exception NullEmptyTransactionName()
         {
-            return ADP.Argument(StringsHelper.GetString(Strings.SQL_NullEmptyTransactionName));
+            return ADP.Argument(Strings.SQL_NullEmptyTransactionName);
         }
 
         internal static Exception UserInstanceFailoverNotCompatible()
         {
-            return ADP.Argument(StringsHelper.GetString(Strings.SQL_UserInstanceFailoverNotCompatible));
+            return ADP.Argument(Strings.SQL_UserInstanceFailoverNotCompatible);
         }
         internal static Exception CredentialsNotProvided(SqlAuthenticationMethod auth)
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.SQL_CredentialsNotProvided, DbConnectionStringUtilities.AuthenticationTypeToString(auth)));
+            return ADP.InvalidOperation(StringsHelper.Format(Strings.SQL_CredentialsNotProvided, DbConnectionStringUtilities.AuthenticationTypeToString(auth)));
         }
         internal static Exception AuthenticationAndIntegratedSecurity()
         {
-            return ADP.Argument(StringsHelper.GetString(Strings.SQL_AuthenticationAndIntegratedSecurity));
+            return ADP.Argument(Strings.SQL_AuthenticationAndIntegratedSecurity);
         }
         internal static Exception IntegratedWithPassword()
         {
-            return ADP.Argument(StringsHelper.GetString(Strings.SQL_IntegratedWithPassword));
+            return ADP.Argument(Strings.SQL_IntegratedWithPassword);
         }
         internal static Exception InteractiveWithPassword()
         {
-            return ADP.Argument(StringsHelper.GetString(Strings.SQL_InteractiveWithPassword));
+            return ADP.Argument(Strings.SQL_InteractiveWithPassword);
         }
         internal static Exception DeviceFlowWithUsernamePassword()
         {
-            return ADP.Argument(StringsHelper.GetString(Strings.SQL_DeviceFlowWithUsernamePassword));
+            return ADP.Argument(Strings.SQL_DeviceFlowWithUsernamePassword);
         }
         internal static Exception NonInteractiveWithPassword(string authenticationMode)
         {
-            return ADP.Argument(StringsHelper.GetString(Strings.SQL_NonInteractiveWithPassword, authenticationMode));
+            return ADP.Argument(StringsHelper.Format(Strings.SQL_NonInteractiveWithPassword, authenticationMode));
         }
         internal static Exception SettingIntegratedWithCredential()
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.SQL_SettingIntegratedWithCredential));
+            return ADP.InvalidOperation(Strings.SQL_SettingIntegratedWithCredential);
         }
         internal static Exception SettingInteractiveWithCredential()
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.SQL_SettingInteractiveWithCredential));
+            return ADP.InvalidOperation(Strings.SQL_SettingInteractiveWithCredential);
         }
         internal static Exception SettingDeviceFlowWithCredential()
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.SQL_SettingDeviceFlowWithCredential));
+            return ADP.InvalidOperation(Strings.SQL_SettingDeviceFlowWithCredential);
         }
         internal static Exception SettingNonInteractiveWithCredential(string authenticationMode)
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.SQL_SettingNonInteractiveWithCredential, authenticationMode));
+            return ADP.InvalidOperation(StringsHelper.Format(Strings.SQL_SettingNonInteractiveWithCredential, authenticationMode));
         }
         internal static Exception SettingCredentialWithIntegratedArgument()
         {
-            return ADP.Argument(StringsHelper.GetString(Strings.SQL_SettingCredentialWithIntegrated));
+            return ADP.Argument(Strings.SQL_SettingCredentialWithIntegrated);
         }
         internal static Exception SettingCredentialWithInteractiveArgument()
         {
-            return ADP.Argument(StringsHelper.GetString(Strings.SQL_SettingCredentialWithInteractive));
+            return ADP.Argument(Strings.SQL_SettingCredentialWithInteractive);
         }
         internal static Exception SettingCredentialWithDeviceFlowArgument()
         {
-            return ADP.Argument(StringsHelper.GetString(Strings.SQL_SettingCredentialWithDeviceFlow));
+            return ADP.Argument(Strings.SQL_SettingCredentialWithDeviceFlow);
         }
         internal static Exception SettingCredentialWithNonInteractiveArgument(string authenticationMode)
         {
-            return ADP.Argument(StringsHelper.GetString(Strings.SQL_SettingCredentialWithNonInteractive, authenticationMode));
+            return ADP.Argument(StringsHelper.Format(Strings.SQL_SettingCredentialWithNonInteractive, authenticationMode));
         }
         internal static Exception SettingCredentialWithIntegratedInvalid()
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.SQL_SettingCredentialWithIntegrated));
+            return ADP.InvalidOperation(Strings.SQL_SettingCredentialWithIntegrated);
         }
         internal static Exception SettingCredentialWithInteractiveInvalid()
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.SQL_SettingCredentialWithInteractive));
+            return ADP.InvalidOperation(Strings.SQL_SettingCredentialWithInteractive);
         }
         internal static Exception SettingCredentialWithDeviceFlowInvalid()
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.SQL_SettingCredentialWithDeviceFlow));
+            return ADP.InvalidOperation(Strings.SQL_SettingCredentialWithDeviceFlow);
         }
         internal static Exception SettingCredentialWithNonInteractiveInvalid(string authenticationMode)
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.SQL_SettingCredentialWithNonInteractive, authenticationMode));
+            return ADP.InvalidOperation(StringsHelper.Format(Strings.SQL_SettingCredentialWithNonInteractive, authenticationMode));
         }
 
         internal static Exception ParsingErrorLibraryType(ParsingErrorState state, int libraryType)
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.SQL_ParsingErrorAuthLibraryType, ((int)state).ToString(CultureInfo.InvariantCulture), libraryType));
+            return ADP.InvalidOperation(StringsHelper.Format(Strings.SQL_ParsingErrorAuthLibraryType, ((int)state).ToString(CultureInfo.InvariantCulture), libraryType));
         }
         internal static Exception InvalidSQLServerVersionUnknown()
         {
-            return ADP.DataAdapter(StringsHelper.GetString(Strings.SQL_InvalidSQLServerVersionUnknown));
+            return ADP.DataAdapter(Strings.SQL_InvalidSQLServerVersionUnknown);
         }
         internal static Exception SynchronousCallMayNotPend()
         {
-            return new Exception(StringsHelper.GetString(Strings.Sql_InternalError));
+            return new Exception(Strings.Sql_InternalError);
         }
 
         internal static Exception ConnectionLockedForBcpEvent()
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.SQL_ConnectionLockedForBcpEvent));
+            return ADP.InvalidOperation(Strings.SQL_ConnectionLockedForBcpEvent);
         }
         internal static Exception InstanceFailure()
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.SQL_InstanceFailure));
+            return ADP.InvalidOperation(Strings.SQL_InstanceFailure);
         }
         internal static Exception ChangePasswordArgumentMissing(string argumentName)
         {
-            return ADP.ArgumentNull(StringsHelper.GetString(Strings.SQL_ChangePasswordArgumentMissing, argumentName));
+            return ADP.ArgumentNull(StringsHelper.Format(Strings.SQL_ChangePasswordArgumentMissing, argumentName));
         }
         internal static Exception ChangePasswordConflictsWithSSPI()
         {
-            return ADP.Argument(StringsHelper.GetString(Strings.SQL_ChangePasswordConflictsWithSSPI));
+            return ADP.Argument(Strings.SQL_ChangePasswordConflictsWithSSPI);
         }
         internal static Exception UnknownSysTxIsolationLevel(System.Transactions.IsolationLevel isolationLevel)
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.SQL_UnknownSysTxIsolationLevel, isolationLevel.ToString()));
+            return ADP.InvalidOperation(StringsHelper.Format(Strings.SQL_UnknownSysTxIsolationLevel, isolationLevel.ToString()));
         }
         internal static Exception ChangePasswordUseOfUnallowedKey(string key)
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.SQL_ChangePasswordUseOfUnallowedKey, key));
+            return ADP.InvalidOperation(StringsHelper.Format(Strings.SQL_ChangePasswordUseOfUnallowedKey, key));
         }
         internal static Exception GlobalizationInvariantModeRequiresLcid()
         {
-            return ADP.NotSupported(StringsHelper.GetString(Strings.SQL_GlobalizationInvariantModeRequiresLcid));
+            return ADP.NotSupported(Strings.SQL_GlobalizationInvariantModeRequiresLcid);
         }
         internal static Exception GlobalizationInvariantModeNotSupported()
         {
-            return ADP.NotSupported(StringsHelper.GetString(Strings.SQL_GlobalizationInvariantModeNotSupported));
+            return ADP.NotSupported(Strings.SQL_GlobalizationInvariantModeNotSupported);
         }
 
         //
@@ -217,37 +217,37 @@ namespace Microsoft.Data.SqlClient
         //
         internal static Exception GlobalTransactionsNotEnabled()
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.GT_Disabled));
+            return ADP.InvalidOperation(Strings.GT_Disabled);
         }
 
         internal static Exception InvalidPartnerConfiguration(string server, string database)
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.SQL_InvalidPartnerConfiguration, server, database));
+            return ADP.InvalidOperation(StringsHelper.Format(Strings.SQL_InvalidPartnerConfiguration, server, database));
         }
 
         internal static Exception BatchedUpdateColumnEncryptionSettingMismatch()
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.TCE_BatchedUpdateColumnEncryptionSettingMismatch, "SqlCommandColumnEncryptionSetting", "SelectCommand", "InsertCommand", "UpdateCommand", "DeleteCommand"));
+            return ADP.InvalidOperation(StringsHelper.Format(Strings.TCE_BatchedUpdateColumnEncryptionSettingMismatch, "SqlCommandColumnEncryptionSetting", "SelectCommand", "InsertCommand", "UpdateCommand", "DeleteCommand"));
         }
         internal static Exception MARSUnsupportedOnConnection()
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.SQL_MarsUnsupportedOnConnection));
+            return ADP.InvalidOperation(Strings.SQL_MarsUnsupportedOnConnection);
         }
 
         internal static Exception CannotModifyPropertyAsyncOperationInProgress([CallerMemberName] string property = "")
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.SQL_CannotModifyPropertyAsyncOperationInProgress, property));
+            return ADP.InvalidOperation(StringsHelper.Format(Strings.SQL_CannotModifyPropertyAsyncOperationInProgress, property));
         }
         internal static Exception NonLocalSSEInstance()
         {
-            return ADP.NotSupported(StringsHelper.GetString(Strings.SQL_NonLocalSSEInstance));
+            return ADP.NotSupported(Strings.SQL_NonLocalSSEInstance);
         }
 
         // SQL.ActiveDirectoryAuth
         //
         internal static Exception UnsupportedAuthenticationSpecified(SqlAuthenticationMethod authentication)
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.SQL_UnsupportedAuthenticationSpecified, authentication));
+            return ADP.InvalidOperation(StringsHelper.Format(Strings.SQL_UnsupportedAuthenticationSpecified, authentication));
         }
 
         internal static SqlException CannotFindAuthProvider(
@@ -268,8 +268,8 @@ namespace Microsoft.Data.SqlClient
                 SqlAuthenticationMethod.ActiveDirectoryMSI or
                 SqlAuthenticationMethod.ActiveDirectoryDefault or
                 SqlAuthenticationMethod.ActiveDirectoryWorkloadIdentity
-                    => StringsHelper.GetString(Strings.SQL_CannotFindActiveDirectoryAuthProvider, authName),
-                _ => StringsHelper.GetString(Strings.SQL_CannotFindAuthProvider, authName),
+                    => StringsHelper.Format(Strings.SQL_CannotFindActiveDirectoryAuthProvider, authName),
+                _ => StringsHelper.Format(Strings.SQL_CannotFindAuthProvider, authName),
             };
             SqlErrorCollection errors = new();
             errors.Add(new SqlError(0, 0, TdsEnums.MIN_ERROR_CLASS,
@@ -280,7 +280,7 @@ namespace Microsoft.Data.SqlClient
 
         internal static Exception ParameterDirectionInvalidForOptimizedBinding(string paramName)
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.SQL_ParameterDirectionInvalidForOptimizedBinding, paramName));
+            return ADP.InvalidOperation(StringsHelper.Format(Strings.SQL_ParameterDirectionInvalidForOptimizedBinding, paramName));
         }
 
         internal static Exception PrepareNotSupportedForOptimizedBinding()
@@ -290,7 +290,7 @@ namespace Microsoft.Data.SqlClient
 
         internal static Exception ActiveDirectoryTokenRetrievingTimeout(string authenticaton, string errorCode, Exception exception)
         {
-            return ADP.TimeoutException(StringsHelper.GetString(Strings.AAD_Token_Retrieving_Timeout, authenticaton, errorCode, exception?.Message), exception);
+            return ADP.TimeoutException(StringsHelper.Format(Strings.AAD_Token_Retrieving_Timeout, authenticaton, errorCode, exception?.Message), exception);
         }
 
         //
@@ -298,7 +298,7 @@ namespace Microsoft.Data.SqlClient
         //
         internal static ArgumentOutOfRangeException NotSupportedEnumerationValue(Type type, int value)
         {
-            return ADP.ArgumentOutOfRange(StringsHelper.GetString(Strings.SQL_NotSupportedEnumerationValue, type.Name, value.ToString(System.Globalization.CultureInfo.InvariantCulture)), type.Name);
+            return ADP.ArgumentOutOfRange(StringsHelper.Format(Strings.SQL_NotSupportedEnumerationValue, type.Name, value.ToString(System.Globalization.CultureInfo.InvariantCulture)), type.Name);
         }
 
         internal static ArgumentOutOfRangeException NotSupportedCommandType(CommandType value)
@@ -344,24 +344,24 @@ namespace Microsoft.Data.SqlClient
 
         internal static Exception OperationCancelled()
         {
-            Exception exception = ADP.InvalidOperation(StringsHelper.GetString(Strings.SQL_OperationCancelled));
+            Exception exception = ADP.InvalidOperation(Strings.SQL_OperationCancelled);
             return exception;
         }
 
         // @TODO: Rename....
         internal static Exception PendingBeginXXXExists()
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.SQL_PendingBeginXXXExists));
+            return ADP.InvalidOperation(Strings.SQL_PendingBeginXXXExists);
         }
 
         internal static ArgumentOutOfRangeException InvalidSqlDependencyTimeout(string param)
         {
-            return ADP.ArgumentOutOfRange(StringsHelper.GetString(Strings.SqlDependency_InvalidTimeout), param);
+            return ADP.ArgumentOutOfRange(Strings.SqlDependency_InvalidTimeout, param);
         }
 
         internal static Exception NonXmlResult()
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.SQL_NonXmlResult));
+            return ADP.InvalidOperation(Strings.SQL_NonXmlResult);
         }
 
         //
@@ -369,27 +369,27 @@ namespace Microsoft.Data.SqlClient
         //
         internal static Exception InvalidUdt3PartNameFormat()
         {
-            return ADP.Argument(StringsHelper.GetString(Strings.SQL_InvalidUdt3PartNameFormat));
+            return ADP.Argument(Strings.SQL_InvalidUdt3PartNameFormat);
         }
         internal static Exception InvalidParameterTypeNameFormat()
         {
-            return ADP.Argument(StringsHelper.GetString(Strings.SQL_InvalidParameterTypeNameFormat));
+            return ADP.Argument(Strings.SQL_InvalidParameterTypeNameFormat);
         }
         internal static Exception InvalidParameterNameLength(string value)
         {
-            return ADP.Argument(StringsHelper.GetString(Strings.SQL_InvalidParameterNameLength, value));
+            return ADP.Argument(StringsHelper.Format(Strings.SQL_InvalidParameterNameLength, value));
         }
         internal static Exception PrecisionValueOutOfRange(byte precision)
         {
-            return ADP.Argument(StringsHelper.GetString(Strings.SQL_PrecisionValueOutOfRange, precision.ToString(CultureInfo.InvariantCulture)));
+            return ADP.Argument(StringsHelper.Format(Strings.SQL_PrecisionValueOutOfRange, precision.ToString(CultureInfo.InvariantCulture)));
         }
         internal static Exception ScaleValueOutOfRange(byte scale)
         {
-            return ADP.Argument(StringsHelper.GetString(Strings.SQL_ScaleValueOutOfRange, scale.ToString(CultureInfo.InvariantCulture)));
+            return ADP.Argument(StringsHelper.Format(Strings.SQL_ScaleValueOutOfRange, scale.ToString(CultureInfo.InvariantCulture)));
         }
         internal static Exception TimeScaleValueOutOfRange(byte scale)
         {
-            return ADP.Argument(StringsHelper.GetString(Strings.SQL_TimeScaleValueOutOfRange, scale.ToString(CultureInfo.InvariantCulture)));
+            return ADP.Argument(StringsHelper.Format(Strings.SQL_TimeScaleValueOutOfRange, scale.ToString(CultureInfo.InvariantCulture)));
         }
         internal static Exception InvalidSqlDbType(SqlDbType value)
         {
@@ -397,45 +397,45 @@ namespace Microsoft.Data.SqlClient
         }
         internal static Exception UnsupportedTVPOutputParameter(ParameterDirection direction, string paramName)
         {
-            return ADP.NotSupported(StringsHelper.GetString(Strings.SqlParameter_UnsupportedTVPOutputParameter,
+            return ADP.NotSupported(StringsHelper.Format(Strings.SqlParameter_UnsupportedTVPOutputParameter,
                         direction.ToString(), paramName));
         }
         internal static Exception DBNullNotSupportedForTVPValues(string paramName)
         {
-            return ADP.NotSupported(StringsHelper.GetString(Strings.SqlParameter_DBNullNotSupportedForTVP, paramName));
+            return ADP.NotSupported(StringsHelper.Format(Strings.SqlParameter_DBNullNotSupportedForTVP, paramName));
         }
         internal static Exception InvalidTableDerivedPrecisionForTvp(string columnName, byte precision)
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.SqlParameter_InvalidTableDerivedPrecisionForTvp, precision, columnName, System.Data.SqlTypes.SqlDecimal.MaxPrecision));
+            return ADP.InvalidOperation(StringsHelper.Format(Strings.SqlParameter_InvalidTableDerivedPrecisionForTvp, precision, columnName, System.Data.SqlTypes.SqlDecimal.MaxPrecision));
         }
         internal static Exception UnexpectedTypeNameForNonStructParams(string paramName)
         {
-            return ADP.NotSupported(StringsHelper.GetString(Strings.SqlParameter_UnexpectedTypeNameForNonStruct, paramName));
+            return ADP.NotSupported(StringsHelper.Format(Strings.SqlParameter_UnexpectedTypeNameForNonStruct, paramName));
         }
         internal static Exception ParameterInvalidVariant(string paramName)
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.SQL_ParameterInvalidVariant, paramName));
+            return ADP.InvalidOperation(StringsHelper.Format(Strings.SQL_ParameterInvalidVariant, paramName));
         }
 
         internal static Exception MustSetTypeNameForParam(string paramType, string paramName)
         {
-            return ADP.Argument(StringsHelper.GetString(Strings.SQL_ParameterTypeNameRequired, paramType, paramName));
+            return ADP.Argument(StringsHelper.Format(Strings.SQL_ParameterTypeNameRequired, paramType, paramName));
         }
         internal static Exception NullSchemaTableDataTypeNotSupported(string columnName)
         {
-            return ADP.Argument(StringsHelper.GetString(Strings.NullSchemaTableDataTypeNotSupported, columnName));
+            return ADP.Argument(StringsHelper.Format(Strings.NullSchemaTableDataTypeNotSupported, columnName));
         }
         internal static Exception InvalidSchemaTableOrdinals()
         {
-            return ADP.Argument(StringsHelper.GetString(Strings.InvalidSchemaTableOrdinals));
+            return ADP.Argument(Strings.InvalidSchemaTableOrdinals);
         }
         internal static Exception EnumeratedRecordMetaDataChanged(string fieldName, int recordNumber)
         {
-            return ADP.Argument(StringsHelper.GetString(Strings.SQL_EnumeratedRecordMetaDataChanged, fieldName, recordNumber));
+            return ADP.Argument(StringsHelper.Format(Strings.SQL_EnumeratedRecordMetaDataChanged, fieldName, recordNumber));
         }
         internal static Exception EnumeratedRecordFieldCountChanged(int recordNumber)
         {
-            return ADP.Argument(StringsHelper.GetString(Strings.SQL_EnumeratedRecordFieldCountChanged, recordNumber));
+            return ADP.Argument(StringsHelper.Format(Strings.SQL_EnumeratedRecordFieldCountChanged, recordNumber));
         }
 
         //
@@ -447,63 +447,63 @@ namespace Microsoft.Data.SqlClient
         //
         internal static Exception InvalidTDSVersion()
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.SQL_InvalidTDSVersion));
+            return ADP.InvalidOperation(Strings.SQL_InvalidTDSVersion);
         }
         internal static Exception ParsingError()
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.SQL_ParsingError));
+            return ADP.InvalidOperation(Strings.SQL_ParsingError);
         }
         internal static Exception ParsingError(ParsingErrorState state)
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.SQL_ParsingErrorWithState, ((int)state).ToString(CultureInfo.InvariantCulture)));
+            return ADP.InvalidOperation(StringsHelper.Format(Strings.SQL_ParsingErrorWithState, ((int)state).ToString(CultureInfo.InvariantCulture)));
         }
         internal static Exception ParsingError(ParsingErrorState state, Exception innerException)
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.SQL_ParsingErrorWithState, ((int)state).ToString(CultureInfo.InvariantCulture)), innerException);
+            return ADP.InvalidOperation(StringsHelper.Format(Strings.SQL_ParsingErrorWithState, ((int)state).ToString(CultureInfo.InvariantCulture)), innerException);
         }
         internal static Exception ParsingErrorValue(ParsingErrorState state, int value)
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.SQL_ParsingErrorValue, ((int)state).ToString(CultureInfo.InvariantCulture), value));
+            return ADP.InvalidOperation(StringsHelper.Format(Strings.SQL_ParsingErrorValue, ((int)state).ToString(CultureInfo.InvariantCulture), value));
         }
         internal static Exception ParsingErrorOffset(ParsingErrorState state, int offset)
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.SQL_ParsingErrorOffset, ((int)state).ToString(CultureInfo.InvariantCulture), offset));
+            return ADP.InvalidOperation(StringsHelper.Format(Strings.SQL_ParsingErrorOffset, ((int)state).ToString(CultureInfo.InvariantCulture), offset));
         }
         internal static Exception ParsingErrorFeatureId(ParsingErrorState state, int featureId)
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.SQL_ParsingErrorFeatureId, ((int)state).ToString(CultureInfo.InvariantCulture), featureId));
+            return ADP.InvalidOperation(StringsHelper.Format(Strings.SQL_ParsingErrorFeatureId, ((int)state).ToString(CultureInfo.InvariantCulture), featureId));
         }
         internal static Exception ParsingErrorToken(ParsingErrorState state, int token)
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.SQL_ParsingErrorToken, ((int)state).ToString(CultureInfo.InvariantCulture), token));
+            return ADP.InvalidOperation(StringsHelper.Format(Strings.SQL_ParsingErrorToken, ((int)state).ToString(CultureInfo.InvariantCulture), token));
         }
         internal static Exception ParsingErrorLength(ParsingErrorState state, int length)
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.SQL_ParsingErrorLength, ((int)state).ToString(CultureInfo.InvariantCulture), length));
+            return ADP.InvalidOperation(StringsHelper.Format(Strings.SQL_ParsingErrorLength, ((int)state).ToString(CultureInfo.InvariantCulture), length));
         }
         internal static Exception ParsingErrorLength(ParsingErrorState state, uint length)
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.SQL_ParsingErrorLength, ((int)state).ToString(CultureInfo.InvariantCulture), length));
+            return ADP.InvalidOperation(StringsHelper.Format(Strings.SQL_ParsingErrorLength, ((int)state).ToString(CultureInfo.InvariantCulture), length));
         }
         internal static Exception ParsingErrorStatus(ParsingErrorState state, int status)
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.SQL_ParsingErrorStatus, ((int)state).ToString(CultureInfo.InvariantCulture), status));
+            return ADP.InvalidOperation(StringsHelper.Format(Strings.SQL_ParsingErrorStatus, ((int)state).ToString(CultureInfo.InvariantCulture), status));
         }
         internal static Exception MoneyOverflow(string moneyValue)
         {
-            return ADP.Overflow(StringsHelper.GetString(Strings.SQL_MoneyOverflow, moneyValue));
+            return ADP.Overflow(StringsHelper.Format(Strings.SQL_MoneyOverflow, moneyValue));
         }
         internal static Exception SmallDateTimeOverflow(string datetime)
         {
-            return ADP.Overflow(StringsHelper.GetString(Strings.SQL_SmallDateTimeOverflow, datetime));
+            return ADP.Overflow(StringsHelper.Format(Strings.SQL_SmallDateTimeOverflow, datetime));
         }
         internal static Exception SNIPacketAllocationFailure()
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.SQL_SNIPacketAllocationFailure));
+            return ADP.InvalidOperation(Strings.SQL_SNIPacketAllocationFailure);
         }
         internal static Exception TimeOverflow(string time)
         {
-            return ADP.Overflow(StringsHelper.GetString(Strings.SQL_TimeOverflow, time));
+            return ADP.Overflow(StringsHelper.Format(Strings.SQL_TimeOverflow, time));
         }
 
         //
@@ -511,72 +511,72 @@ namespace Microsoft.Data.SqlClient
         //
         internal static Exception InvalidRead()
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.SQL_InvalidRead));
+            return ADP.InvalidOperation(Strings.SQL_InvalidRead);
         }
 
         internal static Exception NonBlobColumn(string columnName)
         {
-            return ADP.InvalidCast(StringsHelper.GetString(Strings.SQL_NonBlobColumn, columnName));
+            return ADP.InvalidCast(StringsHelper.Format(Strings.SQL_NonBlobColumn, columnName));
         }
 
         internal static Exception NonCharColumn(string columnName)
         {
-            return ADP.InvalidCast(StringsHelper.GetString(Strings.SQL_NonCharColumn, columnName));
+            return ADP.InvalidCast(StringsHelper.Format(Strings.SQL_NonCharColumn, columnName));
         }
 
         internal static Exception StreamNotSupportOnColumnType(string columnName)
         {
-            return ADP.InvalidCast(StringsHelper.GetString(Strings.SQL_StreamNotSupportOnColumnType, columnName));
+            return ADP.InvalidCast(StringsHelper.Format(Strings.SQL_StreamNotSupportOnColumnType, columnName));
         }
 
         internal static Exception JsonDocumentNotSupportedOnColumnType(string columnName)
         {
-            return ADP.InvalidCast(StringsHelper.GetString(Strings.SQL_JsonDocumentNotSupportedOnColumnType, columnName));
+            return ADP.InvalidCast(StringsHelper.Format(Strings.SQL_JsonDocumentNotSupportedOnColumnType, columnName));
         }
 
         internal static Exception StreamNotSupportOnEncryptedColumn(string columnName)
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.TCE_StreamNotSupportOnEncryptedColumn, columnName, "Stream"));
+            return ADP.InvalidOperation(StringsHelper.Format(Strings.TCE_StreamNotSupportOnEncryptedColumn, columnName, "Stream"));
         }
 
         internal static Exception SequentialAccessNotSupportedOnEncryptedColumn(string columnName)
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.TCE_SequentialAccessNotSupportedOnEncryptedColumn, columnName, "CommandBehavior=SequentialAccess"));
+            return ADP.InvalidOperation(StringsHelper.Format(Strings.TCE_SequentialAccessNotSupportedOnEncryptedColumn, columnName, "CommandBehavior=SequentialAccess"));
         }
 
         internal static Exception TextReaderNotSupportOnColumnType(string columnName)
         {
-            return ADP.InvalidCast(StringsHelper.GetString(Strings.SQL_TextReaderNotSupportOnColumnType, columnName));
+            return ADP.InvalidCast(StringsHelper.Format(Strings.SQL_TextReaderNotSupportOnColumnType, columnName));
         }
 
         internal static Exception VectorNotSupportedOnColumnType(string columnName)
         {
-            return ADP.InvalidCast(StringsHelper.GetString(Strings.SQL_VectorNotSupportedOnColumnType, columnName));
+            return ADP.InvalidCast(StringsHelper.Format(Strings.SQL_VectorNotSupportedOnColumnType, columnName));
         }
 
         internal static Exception VectorTypeNotSupported(string value)
         {
-            return ADP.NotSupported(StringsHelper.GetString(Strings.SQL_VectorTypeNotSupported, value));
+            return ADP.NotSupported(StringsHelper.Format(Strings.SQL_VectorTypeNotSupported, value));
         }
 
         internal static Exception XmlReaderNotSupportOnColumnType(string columnName)
         {
-            return ADP.InvalidCast(StringsHelper.GetString(Strings.SQL_XmlReaderNotSupportOnColumnType, columnName));
+            return ADP.InvalidCast(StringsHelper.Format(Strings.SQL_XmlReaderNotSupportOnColumnType, columnName));
         }
 
         internal static Exception UDTUnexpectedResult(string exceptionText)
         {
-            return ADP.TypeLoad(StringsHelper.GetString(Strings.SQLUDT_Unexpected, exceptionText));
+            return ADP.TypeLoad(StringsHelper.Format(Strings.SQLUDT_Unexpected, exceptionText));
         }
 
         internal static Exception ConversionOverflow()
         {
-            return new OverflowException(StringsHelper.GetString(Strings.SqlMisc_ConversionOverflowMessage));
+            return new OverflowException(Strings.SqlMisc_ConversionOverflowMessage);
         }
 
         internal static Exception DateTimeOverflow()
         {
-            return new OverflowException(StringsHelper.GetString(Strings.SqlMisc_DateTimeOverflowMessage));
+            return new OverflowException(Strings.SqlMisc_DateTimeOverflowMessage);
         }
 
         //
@@ -584,42 +584,42 @@ namespace Microsoft.Data.SqlClient
         //
         internal static Exception SqlCommandHasExistingSqlNotificationRequest()
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.SQLNotify_AlreadyHasCommand));
+            return ADP.InvalidOperation(Strings.SQLNotify_AlreadyHasCommand);
         }
 
         internal static Exception SqlDepDefaultOptionsButNoStart()
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.SqlDependency_DefaultOptionsButNoStart));
+            return ADP.InvalidOperation(Strings.SqlDependency_DefaultOptionsButNoStart);
         }
 
         internal static Exception SqlDependencyDatabaseBrokerDisabled()
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.SqlDependency_DatabaseBrokerDisabled));
+            return ADP.InvalidOperation(Strings.SqlDependency_DatabaseBrokerDisabled);
         }
 
         internal static Exception SqlDependencyEventNoDuplicate()
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.SqlDependency_EventNoDuplicate));
+            return ADP.InvalidOperation(Strings.SqlDependency_EventNoDuplicate);
         }
 
         internal static Exception SqlDependencyDuplicateStart()
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.SqlDependency_DuplicateStart));
+            return ADP.InvalidOperation(Strings.SqlDependency_DuplicateStart);
         }
 
         internal static Exception SqlDependencyIdMismatch()
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.SqlDependency_IdMismatch));
+            return ADP.InvalidOperation(Strings.SqlDependency_IdMismatch);
         }
 
         internal static Exception SqlDependencyNoMatchingServerStart()
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.SqlDependency_NoMatchingServerStart));
+            return ADP.InvalidOperation(Strings.SqlDependency_NoMatchingServerStart);
         }
 
         internal static Exception SqlDependencyNoMatchingServerDatabaseStart()
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.SqlDependency_NoMatchingServerDatabaseStart));
+            return ADP.InvalidOperation(Strings.SqlDependency_NoMatchingServerDatabaseStart);
         }
 
         //
@@ -630,13 +630,13 @@ namespace Microsoft.Data.SqlClient
             bool marsOn)
         {
             SqlErrorCollection errors = new SqlErrorCollection();
-            errors.Add(new SqlError(TdsEnums.TIMEOUT_EXPIRED, (byte)0x00, TdsEnums.MIN_ERROR_CLASS, null, (StringsHelper.GetString(Strings.ADP_OpenReaderExists, marsOn ? ADP.Command : ADP.Connection)), "", 0, TdsEnums.SNI_WAIT_TIMEOUT));
+            errors.Add(new SqlError(TdsEnums.TIMEOUT_EXPIRED, (byte)0x00, TdsEnums.MIN_ERROR_CLASS, null, (StringsHelper.Format(Strings.ADP_OpenReaderExists, marsOn ? ADP.Command : ADP.Connection)), "", 0, TdsEnums.SNI_WAIT_TIMEOUT));
             return SqlException.CreateException(errors, null, internalConnection, innerException: null, batchCommand: null);
         }
 
         internal static TransactionPromotionException PromotionFailed(Exception inner)
         {
-            TransactionPromotionException e = new TransactionPromotionException(StringsHelper.GetString(Strings.SqlDelegatedTransaction_PromotionFailed), inner);
+            TransactionPromotionException e = new TransactionPromotionException(Strings.SqlDelegatedTransaction_PromotionFailed, inner);
             ADP.TraceExceptionAsReturnValue(e);
             return e;
         }
@@ -646,30 +646,30 @@ namespace Microsoft.Data.SqlClient
         //
         internal static Exception UnexpectedUdtTypeNameForNonUdtParams()
         {
-            return ADP.Argument(StringsHelper.GetString(Strings.SQLUDT_UnexpectedUdtTypeName));
+            return ADP.Argument(Strings.SQLUDT_UnexpectedUdtTypeName);
         }
         internal static Exception MustSetUdtTypeNameForUdtParams()
         {
-            return ADP.Argument(StringsHelper.GetString(Strings.SQLUDT_InvalidUdtTypeName));
+            return ADP.Argument(Strings.SQLUDT_InvalidUdtTypeName);
         }
         internal static Exception UDTInvalidSqlType(string typeName)
         {
-            return ADP.Argument(StringsHelper.GetString(Strings.SQLUDT_InvalidSqlType, typeName));
+            return ADP.Argument(StringsHelper.Format(Strings.SQLUDT_InvalidSqlType, typeName));
         }
 
         internal static Exception UDTInvalidSize(int maxSize, int maxSupportedSize)
         {
-            throw ADP.ArgumentOutOfRange(StringsHelper.GetString(Strings.SQLUDT_InvalidSize, maxSize, maxSupportedSize));
+            throw ADP.ArgumentOutOfRange(StringsHelper.Format(Strings.SQLUDT_InvalidSize, maxSize, maxSupportedSize));
         }
 
         internal static Exception InvalidSqlDbTypeForConstructor(SqlDbType type)
         {
-            return ADP.Argument(StringsHelper.GetString(Strings.SqlMetaData_InvalidSqlDbTypeForConstructorFormat, type.ToString()));
+            return ADP.Argument(StringsHelper.Format(Strings.SqlMetaData_InvalidSqlDbTypeForConstructorFormat, type.ToString()));
         }
 
         internal static Exception NameTooLong(string parameterName)
         {
-            return ADP.Argument(StringsHelper.GetString(Strings.SqlMetaData_NameTooLong), parameterName);
+            return ADP.Argument(Strings.SqlMetaData_NameTooLong, parameterName);
         }
 
         internal static Exception InvalidSortOrder(SortOrder order)
@@ -679,40 +679,40 @@ namespace Microsoft.Data.SqlClient
 
         internal static Exception MustSpecifyBothSortOrderAndOrdinal(SortOrder order, int ordinal)
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.SqlMetaData_SpecifyBothSortOrderAndOrdinal, order.ToString(), ordinal));
+            return ADP.InvalidOperation(StringsHelper.Format(Strings.SqlMetaData_SpecifyBothSortOrderAndOrdinal, order.ToString(), ordinal));
         }
 
         internal static Exception UnsupportedColumnTypeForSqlProvider(string columnName, string typeName)
         {
-            return ADP.Argument(StringsHelper.GetString(Strings.SqlProvider_InvalidDataColumnType, columnName, typeName));
+            return ADP.Argument(StringsHelper.Format(Strings.SqlProvider_InvalidDataColumnType, columnName, typeName));
         }
         internal static Exception InvalidColumnMaxLength(string columnName, long maxLength)
         {
-            return ADP.Argument(StringsHelper.GetString(Strings.SqlProvider_InvalidDataColumnMaxLength, columnName, maxLength));
+            return ADP.Argument(StringsHelper.Format(Strings.SqlProvider_InvalidDataColumnMaxLength, columnName, maxLength));
         }
         internal static Exception InvalidColumnPrecScale()
         {
-            return ADP.Argument(StringsHelper.GetString(Strings.SqlMisc_InvalidPrecScaleMessage));
+            return ADP.Argument(Strings.SqlMisc_InvalidPrecScaleMessage);
         }
         internal static Exception NotEnoughColumnsInStructuredType()
         {
-            return ADP.Argument(StringsHelper.GetString(Strings.SqlProvider_NotEnoughColumnsInStructuredType));
+            return ADP.Argument(Strings.SqlProvider_NotEnoughColumnsInStructuredType);
         }
         internal static Exception DuplicateSortOrdinal(int sortOrdinal)
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.SqlProvider_DuplicateSortOrdinal, sortOrdinal));
+            return ADP.InvalidOperation(StringsHelper.Format(Strings.SqlProvider_DuplicateSortOrdinal, sortOrdinal));
         }
         internal static Exception MissingSortOrdinal(int sortOrdinal)
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.SqlProvider_MissingSortOrdinal, sortOrdinal));
+            return ADP.InvalidOperation(StringsHelper.Format(Strings.SqlProvider_MissingSortOrdinal, sortOrdinal));
         }
         internal static Exception SortOrdinalGreaterThanFieldCount(int columnOrdinal, int sortOrdinal)
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.SqlProvider_SortOrdinalGreaterThanFieldCount, sortOrdinal, columnOrdinal));
+            return ADP.InvalidOperation(StringsHelper.Format(Strings.SqlProvider_SortOrdinalGreaterThanFieldCount, sortOrdinal, columnOrdinal));
         }
         internal static Exception IEnumerableOfSqlDataRecordHasNoRows()
         {
-            return ADP.Argument(StringsHelper.GetString(Strings.IEnumerableOfSqlDataRecordHasNoRows));
+            return ADP.Argument(Strings.IEnumerableOfSqlDataRecordHasNoRows);
         }
 
         //
@@ -720,11 +720,11 @@ namespace Microsoft.Data.SqlClient
         //
         internal static Exception BulkLoadMappingInaccessible()
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.SQL_BulkLoadMappingInaccessible));
+            return ADP.InvalidOperation(Strings.SQL_BulkLoadMappingInaccessible);
         }
         internal static Exception BulkLoadMappingsNamesOrOrdinalsOnly()
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.SQL_BulkLoadMappingsNamesOrOrdinalsOnly));
+            return ADP.InvalidOperation(Strings.SQL_BulkLoadMappingsNamesOrOrdinalsOnly);
         }
         internal static Exception BulkLoadCannotConvertValue(Type sourcetype, MetaType metatype, int ordinal, int rowNumber, bool isEncrypted, string columnName, string value, Exception e)
         {
@@ -735,16 +735,16 @@ namespace Microsoft.Data.SqlClient
             }
             if (rowNumber == -1)
             {
-                return ADP.InvalidOperation(StringsHelper.GetString(Strings.SQL_BulkLoadCannotConvertValueWithoutRowNo, quotedValue, sourcetype.Name, metatype.TypeName, ordinal, columnName), e);
+                return ADP.InvalidOperation(StringsHelper.Format(Strings.SQL_BulkLoadCannotConvertValueWithoutRowNo, quotedValue, sourcetype.Name, metatype.TypeName, ordinal, columnName), e);
             }
             else
             {
-                return ADP.InvalidOperation(StringsHelper.GetString(Strings.SQL_BulkLoadCannotConvertValue, quotedValue, sourcetype.Name, metatype.TypeName, ordinal, columnName, rowNumber), e);
+                return ADP.InvalidOperation(StringsHelper.Format(Strings.SQL_BulkLoadCannotConvertValue, quotedValue, sourcetype.Name, metatype.TypeName, ordinal, columnName, rowNumber), e);
             }
         }
         internal static Exception BulkLoadNonMatchingColumnMapping()
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.SQL_BulkLoadNonMatchingColumnMapping));
+            return ADP.InvalidOperation(Strings.SQL_BulkLoadNonMatchingColumnMapping);
         }
         internal static Exception BulkLoadNonMatchingColumnName(string columnName)
         {
@@ -756,75 +756,75 @@ namespace Microsoft.Data.SqlClient
         }
         internal static Exception BulkLoadNonMatchingColumnName(string columnName, Exception e)
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.SQL_BulkLoadNonMatchingColumnName, columnName), e);
+            return ADP.InvalidOperation(StringsHelper.Format(Strings.SQL_BulkLoadNonMatchingColumnName, columnName), e);
         }
         internal static Exception BulkLoadNullEmptyColumnName(string paramName)
         {
-            return ADP.Argument(string.Format(StringsHelper.GetString(Strings.SQL_ParameterCannotBeEmpty), paramName));
+            return ADP.Argument(string.Format(Strings.SQL_ParameterCannotBeEmpty, paramName));
         }
         internal static Exception BulkLoadUnspecifiedSortOrder()
         {
-            return ADP.Argument(StringsHelper.GetString(Strings.SQL_BulkLoadUnspecifiedSortOrder));
+            return ADP.Argument(Strings.SQL_BulkLoadUnspecifiedSortOrder);
         }
         internal static Exception BulkLoadInvalidOrderHint()
         {
-            return ADP.Argument(StringsHelper.GetString(Strings.SQL_BulkLoadInvalidOrderHint));
+            return ADP.Argument(Strings.SQL_BulkLoadInvalidOrderHint);
         }
         internal static Exception BulkLoadOrderHintInvalidColumn(string columnName)
         {
-            return ADP.InvalidOperation(string.Format(StringsHelper.GetString(Strings.SQL_BulkLoadOrderHintInvalidColumn), columnName));
+            return ADP.InvalidOperation(string.Format(Strings.SQL_BulkLoadOrderHintInvalidColumn, columnName));
         }
         internal static Exception BulkLoadOrderHintDuplicateColumn(string columnName)
         {
-            return ADP.InvalidOperation(string.Format(StringsHelper.GetString(Strings.SQL_BulkLoadOrderHintDuplicateColumn), columnName));
+            return ADP.InvalidOperation(string.Format(Strings.SQL_BulkLoadOrderHintDuplicateColumn, columnName));
         }
         internal static Exception BulkLoadStringTooLong(string tableName, string columnName, string truncatedValue)
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.SQL_BulkLoadStringTooLong, tableName, columnName, truncatedValue));
+            return ADP.InvalidOperation(StringsHelper.Format(Strings.SQL_BulkLoadStringTooLong, tableName, columnName, truncatedValue));
         }
         internal static Exception BulkLoadInvalidVariantValue()
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.SQL_BulkLoadInvalidVariantValue));
+            return ADP.InvalidOperation(Strings.SQL_BulkLoadInvalidVariantValue);
         }
         internal static Exception BulkLoadInvalidTimeout(int timeout)
         {
-            return ADP.Argument(StringsHelper.GetString(Strings.SQL_BulkLoadInvalidTimeout, timeout.ToString(CultureInfo.InvariantCulture)));
+            return ADP.Argument(StringsHelper.Format(Strings.SQL_BulkLoadInvalidTimeout, timeout.ToString(CultureInfo.InvariantCulture)));
         }
         internal static Exception BulkLoadExistingTransaction()
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.SQL_BulkLoadExistingTransaction));
+            return ADP.InvalidOperation(Strings.SQL_BulkLoadExistingTransaction);
         }
         internal static Exception BulkLoadNoCollation()
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.SQL_BulkLoadNoCollation));
+            return ADP.InvalidOperation(Strings.SQL_BulkLoadNoCollation);
         }
         internal static Exception BulkLoadConflictingTransactionOption()
         {
-            return ADP.Argument(StringsHelper.GetString(Strings.SQL_BulkLoadConflictingTransactionOption));
+            return ADP.Argument(Strings.SQL_BulkLoadConflictingTransactionOption);
         }
         internal static Exception BulkLoadLcidMismatch(int sourceLcid, string sourceColumnName, int destinationLcid, string destinationColumnName)
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.Sql_BulkLoadLcidMismatch, sourceLcid, sourceColumnName, destinationLcid, destinationColumnName));
+            return ADP.InvalidOperation(StringsHelper.Format(Strings.Sql_BulkLoadLcidMismatch, sourceLcid, sourceColumnName, destinationLcid, destinationColumnName));
         }
         internal static Exception InvalidOperationInsideEvent()
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.SQL_BulkLoadInvalidOperationInsideEvent));
+            return ADP.InvalidOperation(Strings.SQL_BulkLoadInvalidOperationInsideEvent);
         }
         internal static Exception BulkLoadMissingDestinationTable()
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.SQL_BulkLoadMissingDestinationTable));
+            return ADP.InvalidOperation(Strings.SQL_BulkLoadMissingDestinationTable);
         }
         internal static Exception BulkLoadInvalidDestinationTable(string tableName, Exception inner)
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.SQL_BulkLoadInvalidDestinationTable, tableName), inner);
+            return ADP.InvalidOperation(StringsHelper.Format(Strings.SQL_BulkLoadInvalidDestinationTable, tableName), inner);
         }
         internal static Exception BulkLoadBulkLoadNotAllowDBNull(string columnName)
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.SQL_BulkLoadNotAllowDBNull, columnName));
+            return ADP.InvalidOperation(StringsHelper.Format(Strings.SQL_BulkLoadNotAllowDBNull, columnName));
         }
         internal static Exception BulkLoadPendingOperation()
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.SQL_BulkLoadPendingOperation));
+            return ADP.InvalidOperation(Strings.SQL_BulkLoadPendingOperation);
         }
 
         //
@@ -832,21 +832,20 @@ namespace Microsoft.Data.SqlClient
         //
         internal static Exception ConnectionDoomed()
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.SQL_ConnectionDoomed));
+            return ADP.InvalidOperation(Strings.SQL_ConnectionDoomed);
         }
 
         internal static Exception OpenResultCountExceeded()
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.SQL_OpenResultCountExceeded));
+            return ADP.InvalidOperation(Strings.SQL_OpenResultCountExceeded);
         }
 
         internal static Exception UnsupportedSysTxForGlobalTransactions()
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.
 #if NET
-                SQL_UnsupportedSysTxVersion));
+            return ADP.InvalidOperation(Strings.SQL_UnsupportedSysTxVersion);
 #else
-                GT_UnsupportedSysTxVersion));
+            return ADP.InvalidOperation(Strings.GT_UnsupportedSysTxVersion);
 #endif
         }
 
@@ -874,7 +873,7 @@ namespace Microsoft.Data.SqlClient
             bool serverProvidedFailoverPartner,
             SqlConnectionInternal internalConnection)
         {
-            string msg = StringsHelper.GetString(Strings.SQLMSF_FailoverPartnerNotSupported);
+            string msg = Strings.SQLMSF_FailoverPartnerNotSupported;
             if (serverProvidedFailoverPartner)
             {
                 // Replacing InvalidOperation with SQL exception
@@ -913,13 +912,13 @@ namespace Microsoft.Data.SqlClient
         //
         internal static Exception ROR_FailoverNotSupportedConnString()
         {
-            return ADP.Argument(StringsHelper.GetString(Strings.SQLROR_FailoverNotSupported));
+            return ADP.Argument(Strings.SQLROR_FailoverNotSupported);
         }
 
         internal static Exception ROR_FailoverNotSupportedServer(SqlConnectionInternal internalConnection)
         {
             SqlErrorCollection errors = new SqlErrorCollection();
-            errors.Add(new SqlError(0, (byte)0x00, TdsEnums.FATAL_ERROR_CLASS, null, (StringsHelper.GetString(Strings.SQLROR_FailoverNotSupported)), "", 0));
+            errors.Add(new SqlError(0, (byte)0x00, TdsEnums.FATAL_ERROR_CLASS, null, (Strings.SQLROR_FailoverNotSupported), "", 0));
             SqlException exc = SqlException.CreateException(errors, null, internalConnection, innerException: null, batchCommand: null);
             exc._doNotReconnect = true;
             return exc;
@@ -928,7 +927,7 @@ namespace Microsoft.Data.SqlClient
         internal static Exception ROR_RecursiveRoutingNotSupported(SqlConnectionInternal internalConnection, int maxNumberOfRedirectRoute)
         {
             SqlErrorCollection errors = new SqlErrorCollection();
-            errors.Add(new SqlError(0, (byte)0x00, TdsEnums.FATAL_ERROR_CLASS, null, (StringsHelper.GetString(Strings.SQLROR_RecursiveRoutingNotSupported, maxNumberOfRedirectRoute)), "", 0));
+            errors.Add(new SqlError(0, (byte)0x00, TdsEnums.FATAL_ERROR_CLASS, null, (StringsHelper.Format(Strings.SQLROR_RecursiveRoutingNotSupported, maxNumberOfRedirectRoute)), "", 0));
             SqlException exc = SqlException.CreateException(errors, null, internalConnection, innerException: null, batchCommand: null);
             exc._doNotReconnect = true;
             return exc;
@@ -937,7 +936,7 @@ namespace Microsoft.Data.SqlClient
         internal static Exception ROR_InvalidRoutingInfo(SqlConnectionInternal internalConnection)
         {
             SqlErrorCollection errors = new SqlErrorCollection();
-            errors.Add(new SqlError(0, (byte)0x00, TdsEnums.FATAL_ERROR_CLASS, null, (StringsHelper.GetString(Strings.SQLROR_InvalidRoutingInfo)), "", 0));
+            errors.Add(new SqlError(0, (byte)0x00, TdsEnums.FATAL_ERROR_CLASS, null, (Strings.SQLROR_InvalidRoutingInfo), "", 0));
             SqlException exc = SqlException.CreateException(errors, null, internalConnection, innerException: null, batchCommand: null);
             exc._doNotReconnect = true;
             return exc;
@@ -946,7 +945,7 @@ namespace Microsoft.Data.SqlClient
         internal static Exception ROR_InvalidEnhancedRoutingInfo(SqlConnectionInternal internalConnection)
         {
             SqlErrorCollection errors = new SqlErrorCollection();
-            errors.Add(new SqlError(0, (byte)0x00, TdsEnums.FATAL_ERROR_CLASS, null, (StringsHelper.GetString(Strings.SQLROR_InvalidEnhancedRoutingInfo)), "", 0));
+            errors.Add(new SqlError(0, (byte)0x00, TdsEnums.FATAL_ERROR_CLASS, null, (Strings.SQLROR_InvalidEnhancedRoutingInfo), "", 0));
             SqlException exc = SqlException.CreateException(errors, null, internalConnection, innerException: null, batchCommand: null);
             exc._doNotReconnect = true;
             return exc;
@@ -955,7 +954,7 @@ namespace Microsoft.Data.SqlClient
         internal static Exception ROR_TimeoutAfterRoutingInfo(SqlConnectionInternal internalConnection)
         {
             SqlErrorCollection errors = new SqlErrorCollection();
-            errors.Add(new SqlError(0, (byte)0x00, TdsEnums.FATAL_ERROR_CLASS, null, (StringsHelper.GetString(Strings.SQLROR_TimeoutAfterRoutingInfo)), "", 0));
+            errors.Add(new SqlError(0, (byte)0x00, TdsEnums.FATAL_ERROR_CLASS, null, (Strings.SQLROR_TimeoutAfterRoutingInfo), "", 0));
             SqlException exc = SqlException.CreateException(errors, null, internalConnection, innerException: null, batchCommand: null);
             exc._doNotReconnect = true;
             return exc;
@@ -983,7 +982,7 @@ namespace Microsoft.Data.SqlClient
         internal static Exception CR_NextAttemptWillExceedQueryTimeout(SqlException innerException, Guid connectionId)
         {
             SqlErrorCollection errors = new SqlErrorCollection();
-            errors.Add(new SqlError(0, 0, TdsEnums.MIN_ERROR_CLASS, null, StringsHelper.GetString(Strings.SQLCR_NextAttemptWillExceedQueryTimeout), "", 0));
+            errors.Add(new SqlError(0, 0, TdsEnums.MIN_ERROR_CLASS, null, Strings.SQLCR_NextAttemptWillExceedQueryTimeout, "", 0));
             SqlException exc = SqlException.CreateException(errors, "", connectionId, innerException
 #if NETFRAMEWORK
                 , batchCommand: null
@@ -995,7 +994,7 @@ namespace Microsoft.Data.SqlClient
         internal static Exception CR_EncryptionChanged(SqlConnectionInternal internalConnection)
         {
             SqlErrorCollection errors = new SqlErrorCollection();
-            errors.Add(new SqlError(0, 0, TdsEnums.FATAL_ERROR_CLASS, null, StringsHelper.GetString(Strings.SQLCR_EncryptionChanged), "", 0));
+            errors.Add(new SqlError(0, 0, TdsEnums.FATAL_ERROR_CLASS, null, Strings.SQLCR_EncryptionChanged, "", 0));
             SqlException exc = SqlException.CreateException(errors, "", internalConnection, innerException: null, batchCommand: null);
             return exc;
         }
@@ -1003,7 +1002,7 @@ namespace Microsoft.Data.SqlClient
         internal static SqlException CR_AllAttemptsFailed(SqlException innerException, Guid connectionId)
         {
             SqlErrorCollection errors = new SqlErrorCollection();
-            errors.Add(new SqlError(0, 0, TdsEnums.MIN_ERROR_CLASS, null, StringsHelper.GetString(Strings.SQLCR_AllAttemptsFailed), "", 0));
+            errors.Add(new SqlError(0, 0, TdsEnums.MIN_ERROR_CLASS, null, Strings.SQLCR_AllAttemptsFailed, "", 0));
             SqlException exc = SqlException.CreateException(errors, "", connectionId, innerException, batchCommand: null);
             return exc;
         }
@@ -1011,7 +1010,7 @@ namespace Microsoft.Data.SqlClient
         internal static SqlException CR_NoCRAckAtReconnection(SqlConnectionInternal internalConnection)
         {
             SqlErrorCollection errors = new SqlErrorCollection();
-            errors.Add(new SqlError(0, 0, TdsEnums.FATAL_ERROR_CLASS, null, StringsHelper.GetString(Strings.SQLCR_NoCRAckAtReconnection), "", 0));
+            errors.Add(new SqlError(0, 0, TdsEnums.FATAL_ERROR_CLASS, null, Strings.SQLCR_NoCRAckAtReconnection, "", 0));
             SqlException exc = SqlException.CreateException(errors, "", internalConnection, innerException: null, batchCommand: null);
             return exc;
         }
@@ -1019,7 +1018,7 @@ namespace Microsoft.Data.SqlClient
         internal static SqlException CR_TDSVersionNotPreserved(SqlConnectionInternal internalConnection)
         {
             SqlErrorCollection errors = new SqlErrorCollection();
-            errors.Add(new SqlError(0, 0, TdsEnums.FATAL_ERROR_CLASS, null, StringsHelper.GetString(Strings.SQLCR_TDSVersionNotPreserved), "", 0));
+            errors.Add(new SqlError(0, 0, TdsEnums.FATAL_ERROR_CLASS, null, Strings.SQLCR_TDSVersionNotPreserved, "", 0));
             SqlException exc = SqlException.CreateException(errors, "", internalConnection, innerException: null, batchCommand: null);
             return exc;
         }
@@ -1027,7 +1026,7 @@ namespace Microsoft.Data.SqlClient
         internal static SqlException CR_UnrecoverableServer(Guid connectionId)
         {
             SqlErrorCollection errors = new SqlErrorCollection();
-            errors.Add(new SqlError(0, 0, TdsEnums.FATAL_ERROR_CLASS, null, StringsHelper.GetString(Strings.SQLCR_UnrecoverableServer), "", 0));
+            errors.Add(new SqlError(0, 0, TdsEnums.FATAL_ERROR_CLASS, null, Strings.SQLCR_UnrecoverableServer, "", 0));
             SqlException exc = SqlException.CreateException(errors, "", connectionId, innerException: null, batchCommand: null);
             return exc;
         }
@@ -1035,22 +1034,22 @@ namespace Microsoft.Data.SqlClient
         internal static SqlException CR_UnrecoverableClient(Guid connectionId)
         {
             SqlErrorCollection errors = new SqlErrorCollection();
-            errors.Add(new SqlError(0, 0, TdsEnums.FATAL_ERROR_CLASS, null, StringsHelper.GetString(Strings.SQLCR_UnrecoverableClient), "", 0));
+            errors.Add(new SqlError(0, 0, TdsEnums.FATAL_ERROR_CLASS, null, Strings.SQLCR_UnrecoverableClient, "", 0));
             SqlException exc = SqlException.CreateException(errors, "", connectionId, innerException: null, batchCommand: null);
             return exc;
         }
 
         internal static Exception StreamWriteNotSupported()
         {
-            return ADP.NotSupported(StringsHelper.GetString(Strings.SQL_StreamWriteNotSupported));
+            return ADP.NotSupported(Strings.SQL_StreamWriteNotSupported);
         }
         internal static Exception StreamReadNotSupported()
         {
-            return ADP.NotSupported(StringsHelper.GetString(Strings.SQL_StreamReadNotSupported));
+            return ADP.NotSupported(Strings.SQL_StreamReadNotSupported);
         }
         internal static Exception StreamSeekNotSupported()
         {
-            return ADP.NotSupported(StringsHelper.GetString(Strings.SQL_StreamSeekNotSupported));
+            return ADP.NotSupported(Strings.SQL_StreamSeekNotSupported);
         }
         internal static System.Data.SqlTypes.SqlNullValueException SqlNullValue()
         {
@@ -1062,11 +1061,11 @@ namespace Microsoft.Data.SqlClient
         // ProjectK\CoreCLR specific errors
         internal static Exception UnsupportedKeyword(string keyword)
         {
-            return ADP.NotSupported(StringsHelper.GetString(Strings.SQL_UnsupportedKeyword, keyword));
+            return ADP.NotSupported(StringsHelper.Format(Strings.SQL_UnsupportedKeyword, keyword));
         }
         internal static Exception NetworkLibraryKeywordNotSupported()
         {
-            return ADP.NotSupported(StringsHelper.GetString(Strings.SQL_NetworkLibraryNotSupported));
+            return ADP.NotSupported(Strings.SQL_NetworkLibraryNotSupported);
         }
 
         #region Always Encrypted Errors
@@ -1076,11 +1075,11 @@ namespace Microsoft.Data.SqlClient
         {
             if (isSystemOp)
             {
-                return ADP.Argument(StringsHelper.GetString(Strings.TCE_InvalidKeyEncryptionAlgorithmSysErr, encryptionAlgorithm, validEncryptionAlgorithm), TdsEnums.TCE_PARAM_ENCRYPTION_ALGORITHM);
+                return ADP.Argument(StringsHelper.Format(Strings.TCE_InvalidKeyEncryptionAlgorithmSysErr, encryptionAlgorithm, validEncryptionAlgorithm), TdsEnums.TCE_PARAM_ENCRYPTION_ALGORITHM);
             }
             else
             {
-                return ADP.Argument(StringsHelper.GetString(Strings.TCE_InvalidKeyEncryptionAlgorithm, encryptionAlgorithm, validEncryptionAlgorithm), TdsEnums.TCE_PARAM_ENCRYPTION_ALGORITHM);
+                return ADP.Argument(StringsHelper.Format(Strings.TCE_InvalidKeyEncryptionAlgorithm, encryptionAlgorithm, validEncryptionAlgorithm), TdsEnums.TCE_PARAM_ENCRYPTION_ALGORITHM);
             }
         }
 
@@ -1088,43 +1087,43 @@ namespace Microsoft.Data.SqlClient
         {
             if (isSystemOp)
             {
-                return ADP.ArgumentNull(TdsEnums.TCE_PARAM_ENCRYPTION_ALGORITHM, StringsHelper.GetString(Strings.TCE_NullKeyEncryptionAlgorithmSysErr));
+                return ADP.ArgumentNull(TdsEnums.TCE_PARAM_ENCRYPTION_ALGORITHM, Strings.TCE_NullKeyEncryptionAlgorithmSysErr);
             }
             else
             {
-                return ADP.ArgumentNull(TdsEnums.TCE_PARAM_ENCRYPTION_ALGORITHM, StringsHelper.GetString(Strings.TCE_NullKeyEncryptionAlgorithm));
+                return ADP.ArgumentNull(TdsEnums.TCE_PARAM_ENCRYPTION_ALGORITHM, Strings.TCE_NullKeyEncryptionAlgorithm);
             }
         }
 
         internal static Exception EmptyColumnEncryptionKey()
         {
-            return ADP.Argument(StringsHelper.GetString(Strings.TCE_EmptyColumnEncryptionKey), TdsEnums.TCE_PARAM_COLUMNENCRYPTION_KEY);
+            return ADP.Argument(Strings.TCE_EmptyColumnEncryptionKey, TdsEnums.TCE_PARAM_COLUMNENCRYPTION_KEY);
         }
 
         internal static Exception NullColumnEncryptionKey()
         {
-            return ADP.ArgumentNull(TdsEnums.TCE_PARAM_COLUMNENCRYPTION_KEY, StringsHelper.GetString(Strings.TCE_NullColumnEncryptionKey));
+            return ADP.ArgumentNull(TdsEnums.TCE_PARAM_COLUMNENCRYPTION_KEY, Strings.TCE_NullColumnEncryptionKey);
         }
 
         internal static Exception EmptyEncryptedColumnEncryptionKey()
         {
-            return ADP.Argument(StringsHelper.GetString(Strings.TCE_EmptyEncryptedColumnEncryptionKey), TdsEnums.TCE_PARAM_ENCRYPTED_CEK);
+            return ADP.Argument(Strings.TCE_EmptyEncryptedColumnEncryptionKey, TdsEnums.TCE_PARAM_ENCRYPTED_CEK);
         }
 
         internal static Exception NullEncryptedColumnEncryptionKey()
         {
-            return ADP.ArgumentNull(TdsEnums.TCE_PARAM_ENCRYPTED_CEK, StringsHelper.GetString(Strings.TCE_NullEncryptedColumnEncryptionKey));
+            return ADP.ArgumentNull(TdsEnums.TCE_PARAM_ENCRYPTED_CEK, Strings.TCE_NullEncryptedColumnEncryptionKey);
         }
 
         internal static Exception LargeCertificatePathLength(int actualLength, int maxLength, bool isSystemOp)
         {
             if (isSystemOp)
             {
-                return ADP.Argument(StringsHelper.GetString(Strings.TCE_LargeCertificatePathLengthSysErr, actualLength, maxLength), TdsEnums.TCE_PARAM_MASTERKEY_PATH);
+                return ADP.Argument(StringsHelper.Format(Strings.TCE_LargeCertificatePathLengthSysErr, actualLength, maxLength), TdsEnums.TCE_PARAM_MASTERKEY_PATH);
             }
             else
             {
-                return ADP.Argument(StringsHelper.GetString(Strings.TCE_LargeCertificatePathLength, actualLength, maxLength), TdsEnums.TCE_PARAM_MASTERKEY_PATH);
+                return ADP.Argument(StringsHelper.Format(Strings.TCE_LargeCertificatePathLength, actualLength, maxLength), TdsEnums.TCE_PARAM_MASTERKEY_PATH);
             }
         }
 
@@ -1135,11 +1134,11 @@ namespace Microsoft.Data.SqlClient
                 Debug.Assert(validLocations.Length == 2);
                 if (isSystemOp)
                 {
-                    return ADP.ArgumentNull(TdsEnums.TCE_PARAM_MASTERKEY_PATH, StringsHelper.GetString(Strings.TCE_NullCertificatePathSysErr, validLocations[0], validLocations[1], @"/"));
+                    return ADP.ArgumentNull(TdsEnums.TCE_PARAM_MASTERKEY_PATH, StringsHelper.Format(Strings.TCE_NullCertificatePathSysErr, validLocations[0], validLocations[1], @"/"));
                 }
                 else
                 {
-                    return ADP.ArgumentNull(TdsEnums.TCE_PARAM_MASTERKEY_PATH, StringsHelper.GetString(Strings.TCE_NullCertificatePath, validLocations[0], validLocations[1], @"/"));
+                    return ADP.ArgumentNull(TdsEnums.TCE_PARAM_MASTERKEY_PATH, StringsHelper.Format(Strings.TCE_NullCertificatePath, validLocations[0], validLocations[1], @"/"));
                 }
             }
             else
@@ -1147,11 +1146,11 @@ namespace Microsoft.Data.SqlClient
                 Debug.Assert(validLocations.Length == 1);
                 if (isSystemOp)
                 {
-                    return ADP.ArgumentNull(TdsEnums.TCE_PARAM_MASTERKEY_PATH, StringsHelper.GetString(Strings.TCE_NullCertificatePathSysErr_Unix, validLocations[0], @"/"));
+                    return ADP.ArgumentNull(TdsEnums.TCE_PARAM_MASTERKEY_PATH, StringsHelper.Format(Strings.TCE_NullCertificatePathSysErr_Unix, validLocations[0], @"/"));
                 }
                 else
                 {
-                    return ADP.ArgumentNull(TdsEnums.TCE_PARAM_MASTERKEY_PATH, StringsHelper.GetString(Strings.TCE_NullCertificatePath_Unix, validLocations[0], @"/"));
+                    return ADP.ArgumentNull(TdsEnums.TCE_PARAM_MASTERKEY_PATH, StringsHelper.Format(Strings.TCE_NullCertificatePath_Unix, validLocations[0], @"/"));
                 }
             }
         }
@@ -1160,11 +1159,11 @@ namespace Microsoft.Data.SqlClient
         {
             if (isSystemOp)
             {
-                return ADP.ArgumentNull(TdsEnums.TCE_PARAM_MASTERKEY_PATH, StringsHelper.GetString(Strings.TCE_NullCspPathSysErr, @"/"));
+                return ADP.ArgumentNull(TdsEnums.TCE_PARAM_MASTERKEY_PATH, StringsHelper.Format(Strings.TCE_NullCspPathSysErr, @"/"));
             }
             else
             {
-                return ADP.ArgumentNull(TdsEnums.TCE_PARAM_MASTERKEY_PATH, StringsHelper.GetString(Strings.TCE_NullCspPath, @"/"));
+                return ADP.ArgumentNull(TdsEnums.TCE_PARAM_MASTERKEY_PATH, StringsHelper.Format(Strings.TCE_NullCspPath, @"/"));
             }
         }
 
@@ -1172,11 +1171,11 @@ namespace Microsoft.Data.SqlClient
         {
             if (isSystemOp)
             {
-                return ADP.ArgumentNull(TdsEnums.TCE_PARAM_MASTERKEY_PATH, StringsHelper.GetString(Strings.TCE_NullCngPathSysErr, @"/"));
+                return ADP.ArgumentNull(TdsEnums.TCE_PARAM_MASTERKEY_PATH, StringsHelper.Format(Strings.TCE_NullCngPathSysErr, @"/"));
             }
             else
             {
-                return ADP.ArgumentNull(TdsEnums.TCE_PARAM_MASTERKEY_PATH, StringsHelper.GetString(Strings.TCE_NullCngPath, @"/"));
+                return ADP.ArgumentNull(TdsEnums.TCE_PARAM_MASTERKEY_PATH, StringsHelper.Format(Strings.TCE_NullCngPath, @"/"));
             }
         }
 
@@ -1187,11 +1186,11 @@ namespace Microsoft.Data.SqlClient
                 Debug.Assert(validLocations.Length == 2);
                 if (isSystemOp)
                 {
-                    return ADP.Argument(StringsHelper.GetString(Strings.TCE_InvalidCertificatePathSysErr, actualCertificatePath, validLocations[0], validLocations[1], @"/"), TdsEnums.TCE_PARAM_MASTERKEY_PATH);
+                    return ADP.Argument(StringsHelper.Format(Strings.TCE_InvalidCertificatePathSysErr, actualCertificatePath, validLocations[0], validLocations[1], @"/"), TdsEnums.TCE_PARAM_MASTERKEY_PATH);
                 }
                 else
                 {
-                    return ADP.Argument(StringsHelper.GetString(Strings.TCE_InvalidCertificatePath, actualCertificatePath, validLocations[0], validLocations[1], @"/"), TdsEnums.TCE_PARAM_MASTERKEY_PATH);
+                    return ADP.Argument(StringsHelper.Format(Strings.TCE_InvalidCertificatePath, actualCertificatePath, validLocations[0], validLocations[1], @"/"), TdsEnums.TCE_PARAM_MASTERKEY_PATH);
                 }
             }
             else
@@ -1199,11 +1198,11 @@ namespace Microsoft.Data.SqlClient
                 Debug.Assert(validLocations.Length == 1);
                 if (isSystemOp)
                 {
-                    return ADP.Argument(StringsHelper.GetString(Strings.TCE_InvalidCertificatePathSysErr_Unix, actualCertificatePath, validLocations[0], @"/"), TdsEnums.TCE_PARAM_MASTERKEY_PATH);
+                    return ADP.Argument(StringsHelper.Format(Strings.TCE_InvalidCertificatePathSysErr_Unix, actualCertificatePath, validLocations[0], @"/"), TdsEnums.TCE_PARAM_MASTERKEY_PATH);
                 }
                 else
                 {
-                    return ADP.Argument(StringsHelper.GetString(Strings.TCE_InvalidCertificatePath_Unix, actualCertificatePath, validLocations[0], @"/"), TdsEnums.TCE_PARAM_MASTERKEY_PATH);
+                    return ADP.Argument(StringsHelper.Format(Strings.TCE_InvalidCertificatePath_Unix, actualCertificatePath, validLocations[0], @"/"), TdsEnums.TCE_PARAM_MASTERKEY_PATH);
                 }
             }
         }
@@ -1212,11 +1211,11 @@ namespace Microsoft.Data.SqlClient
         {
             if (isSystemOp)
             {
-                return ADP.Argument(StringsHelper.GetString(Strings.TCE_InvalidCspPathSysErr, masterKeyPath, @"/"), TdsEnums.TCE_PARAM_MASTERKEY_PATH);
+                return ADP.Argument(StringsHelper.Format(Strings.TCE_InvalidCspPathSysErr, masterKeyPath, @"/"), TdsEnums.TCE_PARAM_MASTERKEY_PATH);
             }
             else
             {
-                return ADP.Argument(StringsHelper.GetString(Strings.TCE_InvalidCspPath, masterKeyPath, @"/"), TdsEnums.TCE_PARAM_MASTERKEY_PATH);
+                return ADP.Argument(StringsHelper.Format(Strings.TCE_InvalidCspPath, masterKeyPath, @"/"), TdsEnums.TCE_PARAM_MASTERKEY_PATH);
             }
         }
 
@@ -1224,11 +1223,11 @@ namespace Microsoft.Data.SqlClient
         {
             if (isSystemOp)
             {
-                return ADP.Argument(StringsHelper.GetString(Strings.TCE_InvalidCngPathSysErr, masterKeyPath, @"/"), TdsEnums.TCE_PARAM_MASTERKEY_PATH);
+                return ADP.Argument(StringsHelper.Format(Strings.TCE_InvalidCngPathSysErr, masterKeyPath, @"/"), TdsEnums.TCE_PARAM_MASTERKEY_PATH);
             }
             else
             {
-                return ADP.Argument(StringsHelper.GetString(Strings.TCE_InvalidCngPath, masterKeyPath, @"/"), TdsEnums.TCE_PARAM_MASTERKEY_PATH);
+                return ADP.Argument(StringsHelper.Format(Strings.TCE_InvalidCngPath, masterKeyPath, @"/"), TdsEnums.TCE_PARAM_MASTERKEY_PATH);
             }
         }
 
@@ -1236,11 +1235,11 @@ namespace Microsoft.Data.SqlClient
         {
             if (isSystemOp)
             {
-                return ADP.Argument(StringsHelper.GetString(Strings.TCE_EmptyCspNameSysErr, masterKeyPath, @"/"), TdsEnums.TCE_PARAM_MASTERKEY_PATH);
+                return ADP.Argument(StringsHelper.Format(Strings.TCE_EmptyCspNameSysErr, masterKeyPath, @"/"), TdsEnums.TCE_PARAM_MASTERKEY_PATH);
             }
             else
             {
-                return ADP.Argument(StringsHelper.GetString(Strings.TCE_EmptyCspName, masterKeyPath, @"/"), TdsEnums.TCE_PARAM_MASTERKEY_PATH);
+                return ADP.Argument(StringsHelper.Format(Strings.TCE_EmptyCspName, masterKeyPath, @"/"), TdsEnums.TCE_PARAM_MASTERKEY_PATH);
             }
         }
 
@@ -1248,11 +1247,11 @@ namespace Microsoft.Data.SqlClient
         {
             if (isSystemOp)
             {
-                return ADP.Argument(StringsHelper.GetString(Strings.TCE_EmptyCngNameSysErr, masterKeyPath, @"/"), TdsEnums.TCE_PARAM_MASTERKEY_PATH);
+                return ADP.Argument(StringsHelper.Format(Strings.TCE_EmptyCngNameSysErr, masterKeyPath, @"/"), TdsEnums.TCE_PARAM_MASTERKEY_PATH);
             }
             else
             {
-                return ADP.Argument(StringsHelper.GetString(Strings.TCE_EmptyCngName, masterKeyPath, @"/"), TdsEnums.TCE_PARAM_MASTERKEY_PATH);
+                return ADP.Argument(StringsHelper.Format(Strings.TCE_EmptyCngName, masterKeyPath, @"/"), TdsEnums.TCE_PARAM_MASTERKEY_PATH);
             }
         }
 
@@ -1260,11 +1259,11 @@ namespace Microsoft.Data.SqlClient
         {
             if (isSystemOp)
             {
-                return ADP.Argument(StringsHelper.GetString(Strings.TCE_EmptyCspKeyIdSysErr, masterKeyPath, @"/"), TdsEnums.TCE_PARAM_MASTERKEY_PATH);
+                return ADP.Argument(StringsHelper.Format(Strings.TCE_EmptyCspKeyIdSysErr, masterKeyPath, @"/"), TdsEnums.TCE_PARAM_MASTERKEY_PATH);
             }
             else
             {
-                return ADP.Argument(StringsHelper.GetString(Strings.TCE_EmptyCspKeyId, masterKeyPath, @"/"), TdsEnums.TCE_PARAM_MASTERKEY_PATH);
+                return ADP.Argument(StringsHelper.Format(Strings.TCE_EmptyCspKeyId, masterKeyPath, @"/"), TdsEnums.TCE_PARAM_MASTERKEY_PATH);
             }
         }
 
@@ -1272,11 +1271,11 @@ namespace Microsoft.Data.SqlClient
         {
             if (isSystemOp)
             {
-                return ADP.Argument(StringsHelper.GetString(Strings.TCE_EmptyCngKeyIdSysErr, masterKeyPath, @"/"), TdsEnums.TCE_PARAM_MASTERKEY_PATH);
+                return ADP.Argument(StringsHelper.Format(Strings.TCE_EmptyCngKeyIdSysErr, masterKeyPath, @"/"), TdsEnums.TCE_PARAM_MASTERKEY_PATH);
             }
             else
             {
-                return ADP.Argument(StringsHelper.GetString(Strings.TCE_EmptyCngKeyId, masterKeyPath, @"/"), TdsEnums.TCE_PARAM_MASTERKEY_PATH);
+                return ADP.Argument(StringsHelper.Format(Strings.TCE_EmptyCngKeyId, masterKeyPath, @"/"), TdsEnums.TCE_PARAM_MASTERKEY_PATH);
             }
         }
 
@@ -1284,11 +1283,11 @@ namespace Microsoft.Data.SqlClient
         {
             if (isSystemOp)
             {
-                return ADP.Argument(StringsHelper.GetString(Strings.TCE_InvalidCspNameSysErr, cspName, masterKeyPath), TdsEnums.TCE_PARAM_MASTERKEY_PATH);
+                return ADP.Argument(StringsHelper.Format(Strings.TCE_InvalidCspNameSysErr, cspName, masterKeyPath), TdsEnums.TCE_PARAM_MASTERKEY_PATH);
             }
             else
             {
-                return ADP.Argument(StringsHelper.GetString(Strings.TCE_InvalidCspName, cspName, masterKeyPath), TdsEnums.TCE_PARAM_MASTERKEY_PATH);
+                return ADP.Argument(StringsHelper.Format(Strings.TCE_InvalidCspName, cspName, masterKeyPath), TdsEnums.TCE_PARAM_MASTERKEY_PATH);
             }
         }
 
@@ -1296,11 +1295,11 @@ namespace Microsoft.Data.SqlClient
         {
             if (isSystemOp)
             {
-                return ADP.Argument(StringsHelper.GetString(Strings.TCE_InvalidCspKeyIdSysErr, keyIdentifier, masterKeyPath), TdsEnums.TCE_PARAM_MASTERKEY_PATH);
+                return ADP.Argument(StringsHelper.Format(Strings.TCE_InvalidCspKeyIdSysErr, keyIdentifier, masterKeyPath), TdsEnums.TCE_PARAM_MASTERKEY_PATH);
             }
             else
             {
-                return ADP.Argument(StringsHelper.GetString(Strings.TCE_InvalidCspKeyId, keyIdentifier, masterKeyPath), TdsEnums.TCE_PARAM_MASTERKEY_PATH);
+                return ADP.Argument(StringsHelper.Format(Strings.TCE_InvalidCspKeyId, keyIdentifier, masterKeyPath), TdsEnums.TCE_PARAM_MASTERKEY_PATH);
             }
         }
 
@@ -1308,11 +1307,11 @@ namespace Microsoft.Data.SqlClient
         {
             if (isSystemOp)
             {
-                return ADP.Argument(StringsHelper.GetString(Strings.TCE_InvalidCngKeySysErr, masterKeyPath, cngProviderName, keyIdentifier), TdsEnums.TCE_PARAM_MASTERKEY_PATH);
+                return ADP.Argument(StringsHelper.Format(Strings.TCE_InvalidCngKeySysErr, masterKeyPath, cngProviderName, keyIdentifier), TdsEnums.TCE_PARAM_MASTERKEY_PATH);
             }
             else
             {
-                return ADP.Argument(StringsHelper.GetString(Strings.TCE_InvalidCngKey, masterKeyPath, cngProviderName, keyIdentifier), TdsEnums.TCE_PARAM_MASTERKEY_PATH);
+                return ADP.Argument(StringsHelper.Format(Strings.TCE_InvalidCngKey, masterKeyPath, cngProviderName, keyIdentifier), TdsEnums.TCE_PARAM_MASTERKEY_PATH);
             }
         }
 
@@ -1323,11 +1322,11 @@ namespace Microsoft.Data.SqlClient
                 Debug.Assert(validLocations.Length == 2);
                 if (isSystemOp)
                 {
-                    return ADP.Argument(StringsHelper.GetString(Strings.TCE_InvalidCertificateLocationSysErr, certificateLocation, certificatePath, validLocations[0], validLocations[1], @"/"), TdsEnums.TCE_PARAM_MASTERKEY_PATH);
+                    return ADP.Argument(StringsHelper.Format(Strings.TCE_InvalidCertificateLocationSysErr, certificateLocation, certificatePath, validLocations[0], validLocations[1], @"/"), TdsEnums.TCE_PARAM_MASTERKEY_PATH);
                 }
                 else
                 {
-                    return ADP.Argument(StringsHelper.GetString(Strings.TCE_InvalidCertificateLocation, certificateLocation, certificatePath, validLocations[0], validLocations[1], @"/"), TdsEnums.TCE_PARAM_MASTERKEY_PATH);
+                    return ADP.Argument(StringsHelper.Format(Strings.TCE_InvalidCertificateLocation, certificateLocation, certificatePath, validLocations[0], validLocations[1], @"/"), TdsEnums.TCE_PARAM_MASTERKEY_PATH);
                 }
             }
             else
@@ -1335,11 +1334,11 @@ namespace Microsoft.Data.SqlClient
                 Debug.Assert(validLocations.Length == 1);
                 if (isSystemOp)
                 {
-                    return ADP.Argument(StringsHelper.GetString(Strings.TCE_InvalidCertificateLocationSysErr_Unix, certificateLocation, certificatePath, validLocations[0], @"/"), TdsEnums.TCE_PARAM_MASTERKEY_PATH);
+                    return ADP.Argument(StringsHelper.Format(Strings.TCE_InvalidCertificateLocationSysErr_Unix, certificateLocation, certificatePath, validLocations[0], @"/"), TdsEnums.TCE_PARAM_MASTERKEY_PATH);
                 }
                 else
                 {
-                    return ADP.Argument(StringsHelper.GetString(Strings.TCE_InvalidCertificateLocation_Unix, certificateLocation, certificatePath, validLocations[0], @"/"), TdsEnums.TCE_PARAM_MASTERKEY_PATH);
+                    return ADP.Argument(StringsHelper.Format(Strings.TCE_InvalidCertificateLocation_Unix, certificateLocation, certificatePath, validLocations[0], @"/"), TdsEnums.TCE_PARAM_MASTERKEY_PATH);
                 }
             }
         }
@@ -1348,11 +1347,11 @@ namespace Microsoft.Data.SqlClient
         {
             if (isSystemOp)
             {
-                return ADP.Argument(StringsHelper.GetString(Strings.TCE_InvalidCertificateStoreSysErr, certificateStore, certificatePath, validCertificateStore), TdsEnums.TCE_PARAM_MASTERKEY_PATH);
+                return ADP.Argument(StringsHelper.Format(Strings.TCE_InvalidCertificateStoreSysErr, certificateStore, certificatePath, validCertificateStore), TdsEnums.TCE_PARAM_MASTERKEY_PATH);
             }
             else
             {
-                return ADP.Argument(StringsHelper.GetString(Strings.TCE_InvalidCertificateStore, certificateStore, certificatePath, validCertificateStore), TdsEnums.TCE_PARAM_MASTERKEY_PATH);
+                return ADP.Argument(StringsHelper.Format(Strings.TCE_InvalidCertificateStore, certificateStore, certificatePath, validCertificateStore), TdsEnums.TCE_PARAM_MASTERKEY_PATH);
             }
         }
 
@@ -1360,11 +1359,11 @@ namespace Microsoft.Data.SqlClient
         {
             if (isSystemOp)
             {
-                return ADP.Argument(StringsHelper.GetString(Strings.TCE_EmptyCertificateThumbprintSysErr, certificatePath), TdsEnums.TCE_PARAM_MASTERKEY_PATH);
+                return ADP.Argument(StringsHelper.Format(Strings.TCE_EmptyCertificateThumbprintSysErr, certificatePath), TdsEnums.TCE_PARAM_MASTERKEY_PATH);
             }
             else
             {
-                return ADP.Argument(StringsHelper.GetString(Strings.TCE_EmptyCertificateThumbprint, certificatePath), TdsEnums.TCE_PARAM_MASTERKEY_PATH);
+                return ADP.Argument(StringsHelper.Format(Strings.TCE_EmptyCertificateThumbprint, certificatePath), TdsEnums.TCE_PARAM_MASTERKEY_PATH);
             }
         }
 
@@ -1372,43 +1371,43 @@ namespace Microsoft.Data.SqlClient
         {
             if (isSystemOp)
             {
-                return ADP.Argument(StringsHelper.GetString(Strings.TCE_CertificateNotFoundSysErr, thumbprint, certificateLocation, certificateStore), TdsEnums.TCE_PARAM_MASTERKEY_PATH);
+                return ADP.Argument(StringsHelper.Format(Strings.TCE_CertificateNotFoundSysErr, thumbprint, certificateLocation, certificateStore), TdsEnums.TCE_PARAM_MASTERKEY_PATH);
             }
             else
             {
-                return ADP.Argument(StringsHelper.GetString(Strings.TCE_CertificateNotFound, thumbprint, certificateLocation, certificateStore), TdsEnums.TCE_PARAM_MASTERKEY_PATH);
+                return ADP.Argument(StringsHelper.Format(Strings.TCE_CertificateNotFound, thumbprint, certificateLocation, certificateStore), TdsEnums.TCE_PARAM_MASTERKEY_PATH);
             }
         }
 
         internal static Exception InvalidAlgorithmVersionInEncryptedCEK(byte actual, byte expected)
         {
-            return ADP.Argument(StringsHelper.GetString(Strings.TCE_InvalidAlgorithmVersionInEncryptedCEK, actual.ToString(@"X2"), expected.ToString(@"X2")), TdsEnums.TCE_PARAM_ENCRYPTED_CEK);
+            return ADP.Argument(StringsHelper.Format(Strings.TCE_InvalidAlgorithmVersionInEncryptedCEK, actual.ToString(@"X2"), expected.ToString(@"X2")), TdsEnums.TCE_PARAM_ENCRYPTED_CEK);
         }
 
         internal static Exception InvalidCiphertextLengthInEncryptedCEK(string keyType, string keyPathReference, int actual, int expected, string masterKeyPath)
         {
-            return ADP.Argument(StringsHelper.GetString(Strings.TCE_InvalidCiphertextLengthInEncryptedCEK, actual, expected, keyType, masterKeyPath, keyPathReference), TdsEnums.TCE_PARAM_ENCRYPTED_CEK);
+            return ADP.Argument(StringsHelper.Format(Strings.TCE_InvalidCiphertextLengthInEncryptedCEK, actual, expected, keyType, masterKeyPath, keyPathReference), TdsEnums.TCE_PARAM_ENCRYPTED_CEK);
         }
 
         internal static Exception InvalidSignatureInEncryptedCEK(string keyType, string keyPathReference, int actual, int expected, string masterKeyPath)
         {
-            return ADP.Argument(StringsHelper.GetString(Strings.TCE_InvalidSignatureInEncryptedCEK, actual, expected, keyType, masterKeyPath, keyPathReference), TdsEnums.TCE_PARAM_ENCRYPTED_CEK);
+            return ADP.Argument(StringsHelper.Format(Strings.TCE_InvalidSignatureInEncryptedCEK, actual, expected, keyType, masterKeyPath, keyPathReference), TdsEnums.TCE_PARAM_ENCRYPTED_CEK);
         }
 
         internal static Exception InvalidSignature(string masterKeyPath, string keyType)
         {
-            return ADP.Argument(StringsHelper.GetString(Strings.TCE_InvalidSignature, keyType, masterKeyPath), TdsEnums.TCE_PARAM_ENCRYPTED_CEK);
+            return ADP.Argument(StringsHelper.Format(Strings.TCE_InvalidSignature, keyType, masterKeyPath), TdsEnums.TCE_PARAM_ENCRYPTED_CEK);
         }
 
         internal static Exception CertificateWithNoPrivateKey(string keyPath, bool isSystemOp)
         {
             if (isSystemOp)
             {
-                return ADP.Argument(StringsHelper.GetString(Strings.TCE_CertificateWithNoPrivateKeySysErr, keyPath), TdsEnums.TCE_PARAM_MASTERKEY_PATH);
+                return ADP.Argument(StringsHelper.Format(Strings.TCE_CertificateWithNoPrivateKeySysErr, keyPath), TdsEnums.TCE_PARAM_MASTERKEY_PATH);
             }
             else
             {
-                return ADP.Argument(StringsHelper.GetString(Strings.TCE_CertificateWithNoPrivateKey, keyPath), TdsEnums.TCE_PARAM_MASTERKEY_PATH);
+                return ADP.Argument(StringsHelper.Format(Strings.TCE_CertificateWithNoPrivateKey, keyPath), TdsEnums.TCE_PARAM_MASTERKEY_PATH);
             }
         }
         #endregion Always Encrypted - Certificate Store Provider Errors
@@ -1416,27 +1415,27 @@ namespace Microsoft.Data.SqlClient
         #region Always Encrypted - Cryptographic Algorithms Error messages
         internal static Exception NullPlainText()
         {
-            return ADP.ArgumentNull(StringsHelper.GetString(Strings.TCE_NullPlainText));
+            return ADP.ArgumentNull(Strings.TCE_NullPlainText);
         }
 
         internal static Exception NullCipherText()
         {
-            return ADP.ArgumentNull(StringsHelper.GetString(Strings.TCE_NullCipherText));
+            return ADP.ArgumentNull(Strings.TCE_NullCipherText);
         }
 
         internal static Exception NullColumnEncryptionAlgorithm(string supportedAlgorithms)
         {
-            return ADP.ArgumentNull(TdsEnums.TCE_PARAM_ENCRYPTION_ALGORITHM, StringsHelper.GetString(Strings.TCE_NullColumnEncryptionAlgorithm, supportedAlgorithms));
+            return ADP.ArgumentNull(TdsEnums.TCE_PARAM_ENCRYPTION_ALGORITHM, StringsHelper.Format(Strings.TCE_NullColumnEncryptionAlgorithm, supportedAlgorithms));
         }
 
         internal static Exception NullColumnEncryptionKeySysErr()
         {
-            return ADP.ArgumentNull(TdsEnums.TCE_PARAM_ENCRYPTIONKEY, StringsHelper.GetString(Strings.TCE_NullColumnEncryptionKeySysErr));
+            return ADP.ArgumentNull(TdsEnums.TCE_PARAM_ENCRYPTIONKEY, Strings.TCE_NullColumnEncryptionKeySysErr);
         }
 
         internal static Exception InvalidKeySize(string algorithmName, int actualKeylength, int expectedLength)
         {
-            return ADP.Argument(StringsHelper.GetString(
+            return ADP.Argument(StringsHelper.Format(
                                 Strings.TCE_InvalidKeySize,
                                 algorithmName,
                                 actualKeylength,
@@ -1447,7 +1446,7 @@ namespace Microsoft.Data.SqlClient
         {
             const string valueSeparator = @", ";
             return ADP.Argument(
-                StringsHelper.GetString(
+                StringsHelper.Format(
                     Strings.TCE_InvalidEncryptionType,
                     algorithmName,
                     encryptionType.ToString(),
@@ -1459,64 +1458,64 @@ namespace Microsoft.Data.SqlClient
 
         internal static Exception InvalidCipherTextSize(int actualSize, int minimumSize)
         {
-            return ADP.Argument(StringsHelper.GetString(Strings.TCE_InvalidCipherTextSize, actualSize, minimumSize), TdsEnums.TCE_PARAM_CIPHERTEXT);
+            return ADP.Argument(StringsHelper.Format(Strings.TCE_InvalidCipherTextSize, actualSize, minimumSize), TdsEnums.TCE_PARAM_CIPHERTEXT);
         }
 
         internal static Exception InvalidAlgorithmVersion(byte actual, byte expected)
         {
-            return ADP.Argument(StringsHelper.GetString(Strings.TCE_InvalidAlgorithmVersion, actual.ToString(@"X2"), expected.ToString(@"X2")), TdsEnums.TCE_PARAM_CIPHERTEXT);
+            return ADP.Argument(StringsHelper.Format(Strings.TCE_InvalidAlgorithmVersion, actual.ToString(@"X2"), expected.ToString(@"X2")), TdsEnums.TCE_PARAM_CIPHERTEXT);
         }
 
         internal static Exception InvalidAuthenticationTag()
         {
-            return ADP.Argument(StringsHelper.GetString(Strings.TCE_InvalidAuthenticationTag), TdsEnums.TCE_PARAM_CIPHERTEXT);
+            return ADP.Argument(Strings.TCE_InvalidAuthenticationTag, TdsEnums.TCE_PARAM_CIPHERTEXT);
         }
         #endregion Always Encrypted - Cryptographic Algorithms Error messages
 
         #region Always Encrypted - Errors from sp_describe_parameter_encryption
         internal static Exception UnexpectedDescribeParamFormatParameterMetadata()
         {
-            return ADP.Argument(StringsHelper.GetString(Strings.TCE_UnexpectedDescribeParamFormatParameterMetadata, "sp_describe_parameter_encryption"));
+            return ADP.Argument(StringsHelper.Format(Strings.TCE_UnexpectedDescribeParamFormatParameterMetadata, "sp_describe_parameter_encryption"));
         }
 
         internal static Exception UnexpectedDescribeParamFormatAttestationInfo(string enclaveType)
         {
-            return ADP.Argument(StringsHelper.GetString(Strings.TCE_UnexpectedDescribeParamFormatAttestationInfo, "sp_describe_parameter_encryption", enclaveType));
+            return ADP.Argument(StringsHelper.Format(Strings.TCE_UnexpectedDescribeParamFormatAttestationInfo, "sp_describe_parameter_encryption", enclaveType));
         }
 
         internal static Exception InvalidEncryptionKeyOrdinalEnclaveMetadata(int ordinal, int maxOrdinal)
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.TCE_InvalidEncryptionKeyOrdinalEnclaveMetadata, ordinal, maxOrdinal));
+            return ADP.InvalidOperation(StringsHelper.Format(Strings.TCE_InvalidEncryptionKeyOrdinalEnclaveMetadata, ordinal, maxOrdinal));
         }
 
         internal static Exception InvalidEncryptionKeyOrdinalParameterMetadata(int ordinal, int maxOrdinal)
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.TCE_InvalidEncryptionKeyOrdinalParameterMetadata, ordinal, maxOrdinal));
+            return ADP.InvalidOperation(StringsHelper.Format(Strings.TCE_InvalidEncryptionKeyOrdinalParameterMetadata, ordinal, maxOrdinal));
         }
 
         public static Exception MultipleRowsReturnedForAttestationInfo()
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.TCE_MultipleRowsReturnedForAttestationInfo, "sp_describe_parameter_encryption"));
+            return ADP.InvalidOperation(StringsHelper.Format(Strings.TCE_MultipleRowsReturnedForAttestationInfo, "sp_describe_parameter_encryption"));
         }
 
         internal static Exception ParamEncryptionMetadataMissing(string paramName, string procedureName)
         {
-            return ADP.Argument(StringsHelper.GetString(Strings.TCE_ParamEncryptionMetaDataMissing, "sp_describe_parameter_encryption", paramName, procedureName));
+            return ADP.Argument(StringsHelper.Format(Strings.TCE_ParamEncryptionMetaDataMissing, "sp_describe_parameter_encryption", paramName, procedureName));
         }
 
         internal static Exception ProcEncryptionMetadataMissing(string procedureName)
         {
-            return ADP.Argument(StringsHelper.GetString(Strings.TCE_ProcEncryptionMetaDataMissing, "sp_describe_parameter_encryption", procedureName));
+            return ADP.Argument(StringsHelper.Format(Strings.TCE_ProcEncryptionMetaDataMissing, "sp_describe_parameter_encryption", procedureName));
         }
 
         internal static Exception UnableToVerifyColumnMasterKeySignature(Exception innerException)
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.TCE_UnableToVerifyColumnMasterKeySignature, innerException.Message), innerException);
+            return ADP.InvalidOperation(StringsHelper.Format(Strings.TCE_UnableToVerifyColumnMasterKeySignature, innerException.Message), innerException);
         }
 
         internal static Exception ColumnMasterKeySignatureVerificationFailed(string cmkPath)
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.TCE_ColumnMasterKeySignatureVerificationFailed, cmkPath));
+            return ADP.InvalidOperation(StringsHelper.Format(Strings.TCE_ColumnMasterKeySignatureVerificationFailed, cmkPath));
         }
 
         internal static Exception InvalidKeyStoreProviderName(string providerName, List<string> systemProviders, List<string> customProviders)
@@ -1524,22 +1523,22 @@ namespace Microsoft.Data.SqlClient
             const string valueSeparator = @", ";
             string systemProviderStr = string.Join(valueSeparator, Map(systemProviders, static provider => $"'{provider}'"));
             string customProviderStr = string.Join(valueSeparator, Map(customProviders, static provider => $"'{provider}'"));
-            return ADP.Argument(StringsHelper.GetString(Strings.TCE_InvalidKeyStoreProviderName, providerName, systemProviderStr, customProviderStr));
+            return ADP.Argument(StringsHelper.Format(Strings.TCE_InvalidKeyStoreProviderName, providerName, systemProviderStr, customProviderStr));
         }
 
         internal static Exception ParamInvalidForceColumnEncryptionSetting(string paramName, string procedureName)
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.TCE_ParamInvalidForceColumnEncryptionSetting, TdsEnums.TCE_PARAM_FORCE_COLUMN_ENCRYPTION, paramName, procedureName, "SqlParameter"));
+            return ADP.InvalidOperation(StringsHelper.Format(Strings.TCE_ParamInvalidForceColumnEncryptionSetting, TdsEnums.TCE_PARAM_FORCE_COLUMN_ENCRYPTION, paramName, procedureName, "SqlParameter"));
         }
 
         internal static Exception ParamUnExpectedEncryptionMetadata(string paramName, string procedureName)
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.TCE_ParamUnExpectedEncryptionMetadata, paramName, procedureName, TdsEnums.TCE_PARAM_FORCE_COLUMN_ENCRYPTION, "SqlParameter"));
+            return ADP.InvalidOperation(StringsHelper.Format(Strings.TCE_ParamUnExpectedEncryptionMetadata, paramName, procedureName, TdsEnums.TCE_PARAM_FORCE_COLUMN_ENCRYPTION, "SqlParameter"));
         }
 
         internal static Exception ColumnMasterKeySignatureNotFound(string cmkPath)
         {
-            return ADP.Argument(StringsHelper.GetString(Strings.TCE_ColumnMasterKeySignatureNotFound, cmkPath));
+            return ADP.Argument(StringsHelper.Format(Strings.TCE_ColumnMasterKeySignatureNotFound, cmkPath));
         }
         #endregion Always Encrypted - Errors from sp_describe_parameter_encryption
 
@@ -1547,42 +1546,42 @@ namespace Microsoft.Data.SqlClient
 
         internal static Exception ExceptionWhenGeneratingEnclavePackage(Exception innerException)
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.TCE_ExceptionWhenGeneratingEnclavePackage, innerException.Message), innerException);
+            return ADP.InvalidOperation(StringsHelper.Format(Strings.TCE_ExceptionWhenGeneratingEnclavePackage, innerException.Message), innerException);
         }
 
         internal static Exception FailedToEncryptRegisterRulesBytePackage(Exception innerException)
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.TCE_FailedToEncryptRegisterRulesBytePackage, innerException.Message), innerException);
+            return ADP.InvalidOperation(StringsHelper.Format(Strings.TCE_FailedToEncryptRegisterRulesBytePackage, innerException.Message), innerException);
         }
 
         internal static Exception InvalidKeyIdUnableToCastToUnsignedShort(int keyId, Exception innerException)
         {
-            return ADP.Argument(StringsHelper.GetString(Strings.TCE_InvalidKeyIdUnableToCastToUnsignedShort, keyId, innerException.Message), innerException);
+            return ADP.Argument(StringsHelper.Format(Strings.TCE_InvalidKeyIdUnableToCastToUnsignedShort, keyId, innerException.Message), innerException);
         }
 
         internal static Exception InvalidDatabaseIdUnableToCastToUnsignedInt(int databaseId, Exception innerException)
         {
-            return ADP.Argument(StringsHelper.GetString(Strings.TCE_InvalidDatabaseIdUnableToCastToUnsignedInt, databaseId, innerException.Message), innerException);
+            return ADP.Argument(StringsHelper.Format(Strings.TCE_InvalidDatabaseIdUnableToCastToUnsignedInt, databaseId, innerException.Message), innerException);
         }
 
         internal static Exception InvalidAttestationParameterUnableToConvertToUnsignedInt(string variableName, int intValue, string enclaveType, Exception innerException)
         {
-            return ADP.Argument(StringsHelper.GetString(Strings.TCE_InvalidAttestationParameterUnableToConvertToUnsignedInt, enclaveType, intValue, variableName, innerException.Message), innerException);
+            return ADP.Argument(StringsHelper.Format(Strings.TCE_InvalidAttestationParameterUnableToConvertToUnsignedInt, enclaveType, intValue, variableName, innerException.Message), innerException);
         }
 
         internal static Exception OffsetOutOfBounds(string argument, string type, string method)
         {
-            return ADP.Argument(StringsHelper.GetString(Strings.TCE_OffsetOutOfBounds, type, method));
+            return ADP.Argument(StringsHelper.Format(Strings.TCE_OffsetOutOfBounds, type, method));
         }
 
         internal static Exception InsufficientBuffer(string argument, string type, string method)
         {
-            return ADP.Argument(StringsHelper.GetString(Strings.TCE_InsufficientBuffer, argument, type, method));
+            return ADP.Argument(StringsHelper.Format(Strings.TCE_InsufficientBuffer, argument, type, method));
         }
 
         internal static Exception ColumnEncryptionKeysNotFound()
         {
-            return ADP.Argument(StringsHelper.GetString(Strings.TCE_ColumnEncryptionKeysNotFound));
+            return ADP.Argument(Strings.TCE_ColumnEncryptionKeysNotFound);
         }
 
         #endregion Always Encrypted - Errors from secure channel Communication
@@ -1590,7 +1589,7 @@ namespace Microsoft.Data.SqlClient
         #region Always Encrypted - Errors when performing attestation
         internal static Exception AttestationInfoNotReturnedFromSqlServer(string enclaveType, string enclaveAttestationUrl)
         {
-            return ADP.Argument(StringsHelper.GetString(Strings.TCE_AttestationInfoNotReturnedFromSQLServer, enclaveType, enclaveAttestationUrl));
+            return ADP.Argument(StringsHelper.Format(Strings.TCE_AttestationInfoNotReturnedFromSQLServer, enclaveType, enclaveAttestationUrl));
         }
 
         internal static SqlException AttestationFailed(string errorMessage, Exception innerException = null)
@@ -1612,22 +1611,22 @@ namespace Microsoft.Data.SqlClient
         #region Always Encrypted - Errors when establishing secure channel
         internal static Exception NullArgumentInConstructorInternal(string argumentName, string objectUnderConstruction)
         {
-            return ADP.ArgumentNull(argumentName, StringsHelper.GetString(Strings.TCE_NullArgumentInConstructorInternal, argumentName, objectUnderConstruction));
+            return ADP.ArgumentNull(argumentName, StringsHelper.Format(Strings.TCE_NullArgumentInConstructorInternal, argumentName, objectUnderConstruction));
         }
 
         internal static Exception EmptyArgumentInConstructorInternal(string argumentName, string objectUnderConstruction)
         {
-            return ADP.Argument(StringsHelper.GetString(Strings.TCE_EmptyArgumentInConstructorInternal, argumentName, objectUnderConstruction));
+            return ADP.Argument(StringsHelper.Format(Strings.TCE_EmptyArgumentInConstructorInternal, argumentName, objectUnderConstruction));
         }
 
         internal static Exception NullArgumentInternal(string argumentName, string type, string method)
         {
-            return ADP.ArgumentNull(argumentName, StringsHelper.GetString(Strings.TCE_NullArgumentInternal, argumentName, type, method));
+            return ADP.ArgumentNull(argumentName, StringsHelper.Format(Strings.TCE_NullArgumentInternal, argumentName, type, method));
         }
 
         internal static Exception EmptyArgumentInternal(string argumentName, string type, string method)
         {
-            return ADP.Argument(StringsHelper.GetString(Strings.TCE_EmptyArgumentInternal, argumentName, type, method));
+            return ADP.Argument(StringsHelper.Format(Strings.TCE_EmptyArgumentInternal, argumentName, type, method));
         }
         #endregion Always Encrypted - Errors when establishing secure channel
 
@@ -1635,33 +1634,33 @@ namespace Microsoft.Data.SqlClient
 
         internal static Exception NoAttestationUrlSpecifiedForEnclaveBasedQuerySpDescribe(string enclaveType)
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.TCE_NoAttestationUrlSpecifiedForEnclaveBasedQuerySpDescribe, "sp_describe_parameter_encryption", enclaveType));
+            return ADP.InvalidOperation(StringsHelper.Format(Strings.TCE_NoAttestationUrlSpecifiedForEnclaveBasedQuerySpDescribe, "sp_describe_parameter_encryption", enclaveType));
         }
 
         internal static Exception NoAttestationUrlSpecifiedForEnclaveBasedQueryGeneratingEnclavePackage(string enclaveType)
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.TCE_NoAttestationUrlSpecifiedForEnclaveBasedQueryGeneratingEnclavePackage, enclaveType));
+            return ADP.InvalidOperation(StringsHelper.Format(Strings.TCE_NoAttestationUrlSpecifiedForEnclaveBasedQueryGeneratingEnclavePackage, enclaveType));
         }
 
         internal static Exception EnclaveTypeNullForEnclaveBasedQuery()
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.TCE_EnclaveTypeNullForEnclaveBasedQuery));
+            return ADP.InvalidOperation(Strings.TCE_EnclaveTypeNullForEnclaveBasedQuery);
         }
 
         internal static Exception EnclaveProviderNotFound(string enclaveType, string attestationProtocol = null)
         {
-            return attestationProtocol != null ? ADP.InvalidOperation(StringsHelper.GetString(Strings.TCE_EnclaveProviderNotFound, enclaveType, attestationProtocol))
-                                               : ADP.InvalidOperation(StringsHelper.GetString(Strings.TCE_EnclaveProviderNotFound, enclaveType));
+            return attestationProtocol != null ? ADP.InvalidOperation(StringsHelper.Format(Strings.TCE_EnclaveProviderNotFound, enclaveType, attestationProtocol))
+                                               : ADP.InvalidOperation(StringsHelper.Format(Strings.TCE_EnclaveProviderNotFound, enclaveType));
         }
 
         internal static Exception AzureAttestationExtensionNotFound()
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.TCE_AzureAttestationExtensionNotFound));
+            return ADP.InvalidOperation(Strings.TCE_AzureAttestationExtensionNotFound);
         }
 
         internal static Exception NullEnclaveSessionReturnedFromProvider(string enclaveType, string attestationUrl)
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.TCE_NullEnclaveSessionReturnedFromProvider, enclaveType, attestationUrl));
+            return ADP.InvalidOperation(StringsHelper.Format(Strings.TCE_NullEnclaveSessionReturnedFromProvider, enclaveType, attestationUrl));
         }
 
         #endregion Always Encrypted - Enclave provider/configuration errors
@@ -1693,17 +1692,17 @@ namespace Microsoft.Data.SqlClient
 
         internal static Exception ColumnDecryptionFailed(string columnName, string serverName, Exception e)
         {
-            return GetExceptionArray(serverName, StringsHelper.GetString(Strings.TCE_ColumnDecryptionFailed, columnName), e);
+            return GetExceptionArray(serverName, StringsHelper.Format(Strings.TCE_ColumnDecryptionFailed, columnName), e);
         }
 
         internal static Exception ParamEncryptionFailed(string paramName, string serverName, Exception e)
         {
-            return GetExceptionArray(serverName, StringsHelper.GetString(Strings.TCE_ParamEncryptionFailed, paramName), e);
+            return GetExceptionArray(serverName, StringsHelper.Format(Strings.TCE_ParamEncryptionFailed, paramName), e);
         }
 
         internal static Exception ParamDecryptionFailed(string paramName, string serverName, Exception e)
         {
-            return GetExceptionArray(serverName, StringsHelper.GetString(Strings.TCE_ParamDecryptionFailed, paramName), e);
+            return GetExceptionArray(serverName, StringsHelper.Format(Strings.TCE_ParamDecryptionFailed, paramName), e);
         }
         #endregion Always Encrypted - Generic toplevel failures
 
@@ -1711,17 +1710,17 @@ namespace Microsoft.Data.SqlClient
 
         internal static Exception UnknownColumnEncryptionAlgorithm(string algorithmName, string supportedAlgorithms)
         {
-            return ADP.Argument(StringsHelper.GetString(Strings.TCE_UnknownColumnEncryptionAlgorithm, algorithmName, supportedAlgorithms));
+            return ADP.Argument(StringsHelper.Format(Strings.TCE_UnknownColumnEncryptionAlgorithm, algorithmName, supportedAlgorithms));
         }
 
         internal static Exception UnknownColumnEncryptionAlgorithmId(int algoId, string supportAlgorithmIds)
         {
-            return ADP.Argument(StringsHelper.GetString(Strings.TCE_UnknownColumnEncryptionAlgorithmId, algoId, supportAlgorithmIds), TdsEnums.TCE_PARAM_CIPHER_ALGORITHM_ID);
+            return ADP.Argument(StringsHelper.Format(Strings.TCE_UnknownColumnEncryptionAlgorithmId, algoId, supportAlgorithmIds), TdsEnums.TCE_PARAM_CIPHER_ALGORITHM_ID);
         }
 
         internal static Exception UnsupportedNormalizationVersion(byte version)
         {
-            return ADP.Argument(StringsHelper.GetString(Strings.TCE_UnsupportedNormalizationVersion, version, "'1'", "SQL Server"));
+            return ADP.Argument(StringsHelper.Format(Strings.TCE_UnsupportedNormalizationVersion, version, "'1'", "SQL Server"));
         }
 
         internal static Exception UnrecognizedKeyStoreProviderName(string providerName, List<string> systemProviders, List<string> customProviders)
@@ -1729,12 +1728,12 @@ namespace Microsoft.Data.SqlClient
             const string valueSeparator = @", ";
             string systemProviderStr = string.Join(valueSeparator, Map(systemProviders, static provider => @"'" + provider + @"'"));
             string customProviderStr = string.Join(valueSeparator, Map(customProviders, static provider => @"'" + provider + @"'"));
-            return ADP.Argument(StringsHelper.GetString(Strings.TCE_UnrecognizedKeyStoreProviderName, providerName, systemProviderStr, customProviderStr));
+            return ADP.Argument(StringsHelper.Format(Strings.TCE_UnrecognizedKeyStoreProviderName, providerName, systemProviderStr, customProviderStr));
         }
 
         internal static Exception InvalidDataTypeForEncryptedParameter(string parameterName, int actualDataType, int expectedDataType)
         {
-            return ADP.Argument(StringsHelper.GetString(Strings.TCE_NullProviderValue, parameterName, actualDataType, expectedDataType));
+            return ADP.Argument(StringsHelper.Format(Strings.TCE_NullProviderValue, parameterName, actualDataType, expectedDataType));
         }
 
         internal static Exception KeyDecryptionFailed(string providerName, string keyHex, Exception e)
@@ -1742,52 +1741,52 @@ namespace Microsoft.Data.SqlClient
 
             if (providerName.Equals(SqlColumnEncryptionCertificateStoreProvider.ProviderName))
             {
-                return GetExceptionArray(null, StringsHelper.GetString(Strings.TCE_KeyDecryptionFailedCertStore, providerName, keyHex), e);
+                return GetExceptionArray(null, StringsHelper.Format(Strings.TCE_KeyDecryptionFailedCertStore, providerName, keyHex), e);
             }
             else
             {
-                return GetExceptionArray(null, StringsHelper.GetString(Strings.TCE_KeyDecryptionFailed, providerName, keyHex), e);
+                return GetExceptionArray(null, StringsHelper.Format(Strings.TCE_KeyDecryptionFailed, providerName, keyHex), e);
             }
         }
 
         internal static Exception UntrustedKeyPath(string keyPath, string serverName)
         {
-            return ADP.Argument(StringsHelper.GetString(Strings.TCE_UntrustedKeyPath, keyPath, serverName));
+            return ADP.Argument(StringsHelper.Format(Strings.TCE_UntrustedKeyPath, keyPath, serverName));
         }
 
         internal static Exception UnsupportedDatatypeEncryption(string dataType)
         {
-            return ADP.Argument(StringsHelper.GetString(Strings.TCE_UnsupportedDatatype, dataType));
+            return ADP.Argument(StringsHelper.Format(Strings.TCE_UnsupportedDatatype, dataType));
         }
 
         internal static Exception ThrowDecryptionFailed(string keyStr, string valStr, Exception e)
         {
-            return GetExceptionArray(null, StringsHelper.GetString(Strings.TCE_DecryptionFailed, keyStr, valStr), e);
+            return GetExceptionArray(null, StringsHelper.Format(Strings.TCE_DecryptionFailed, keyStr, valStr), e);
         }
 
         internal static Exception NullEnclaveSessionDuringQueryExecution(string enclaveType, string enclaveAttestationUrl)
         {
-            return ADP.Argument(StringsHelper.GetString(Strings.TCE_NullEnclaveSessionDuringQueryExecution, enclaveType, enclaveAttestationUrl));
+            return ADP.Argument(StringsHelper.Format(Strings.TCE_NullEnclaveSessionDuringQueryExecution, enclaveType, enclaveAttestationUrl));
         }
 
         internal static Exception NullEnclavePackageForEnclaveBasedQuery(string enclaveType, string enclaveAttestationUrl)
         {
-            return ADP.Argument(StringsHelper.GetString(Strings.TCE_NullEnclavePackageForEnclaveBasedQuery, enclaveType, enclaveAttestationUrl));
+            return ADP.Argument(StringsHelper.Format(Strings.TCE_NullEnclavePackageForEnclaveBasedQuery, enclaveType, enclaveAttestationUrl));
         }
 
         internal static Exception EnclaveTypeNotSupported(string enclaveType)
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.TCE_EnclaveTypeNotSupported, enclaveType));
+            return ADP.InvalidOperation(StringsHelper.Format(Strings.TCE_EnclaveTypeNotSupported, enclaveType));
         }
 
         internal static Exception AttestationProtocolNotSupportEnclaveType(string attestationProtocolStr, string enclaveType)
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.TCE_AttestationProtocolNotSupportEnclaveType, attestationProtocolStr, enclaveType));
+            return ADP.InvalidOperation(StringsHelper.Format(Strings.TCE_AttestationProtocolNotSupportEnclaveType, attestationProtocolStr, enclaveType));
         }
 
         internal static Exception AttestationProtocolNotSpecifiedForGeneratingEnclavePackage()
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.TCE_AttestationProtocolNotSpecifiedForGeneratingEnclavePackage));
+            return ADP.InvalidOperation(Strings.TCE_AttestationProtocolNotSpecifiedForGeneratingEnclavePackage);
         }
 
         #endregion Always Encrypted - Client side query processing errors
@@ -1796,27 +1795,27 @@ namespace Microsoft.Data.SqlClient
 
         internal static Exception TceNotSupported()
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.TCE_NotSupportedByServer, "SQL Server"));
+            return ADP.InvalidOperation(StringsHelper.Format(Strings.TCE_NotSupportedByServer, "SQL Server"));
         }
 
         internal static Exception EnclaveComputationsNotSupported()
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.TCE_EnclaveComputationsNotSupported));
+            return ADP.InvalidOperation(Strings.TCE_EnclaveComputationsNotSupported);
         }
 
         internal static Exception AttestationURLNotSupported()
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.TCE_AttestationURLNotSupported));
+            return ADP.InvalidOperation(Strings.TCE_AttestationURLNotSupported);
         }
 
         internal static Exception AttestationProtocolNotSupported()
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.TCE_AttestationProtocolNotSupported));
+            return ADP.InvalidOperation(Strings.TCE_AttestationProtocolNotSupported);
         }
 
         internal static Exception EnclaveTypeNotReturned()
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.TCE_EnclaveTypeNotReturned));
+            return ADP.InvalidOperation(Strings.TCE_EnclaveTypeNotReturned);
         }
         #endregion Always Encrypted - SQL connection related error messages
 
@@ -1824,27 +1823,27 @@ namespace Microsoft.Data.SqlClient
 
         internal static Exception CanOnlyCallOnce()
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.TCE_CanOnlyCallOnce));
+            return ADP.InvalidOperation(Strings.TCE_CanOnlyCallOnce);
         }
 
         internal static Exception NullCustomKeyStoreProviderDictionary()
         {
-            return ADP.ArgumentNull(TdsEnums.TCE_PARAM_CLIENT_KEYSTORE_PROVIDERS, StringsHelper.GetString(Strings.TCE_NullCustomKeyStoreProviderDictionary));
+            return ADP.ArgumentNull(TdsEnums.TCE_PARAM_CLIENT_KEYSTORE_PROVIDERS, Strings.TCE_NullCustomKeyStoreProviderDictionary);
         }
 
         internal static Exception InvalidCustomKeyStoreProviderName(string providerName, string prefix)
         {
-            return ADP.Argument(StringsHelper.GetString(Strings.TCE_InvalidCustomKeyStoreProviderName, providerName, prefix), TdsEnums.TCE_PARAM_CLIENT_KEYSTORE_PROVIDERS);
+            return ADP.Argument(StringsHelper.Format(Strings.TCE_InvalidCustomKeyStoreProviderName, providerName, prefix), TdsEnums.TCE_PARAM_CLIENT_KEYSTORE_PROVIDERS);
         }
 
         internal static Exception NullProviderValue(string providerName)
         {
-            return ADP.ArgumentNull(TdsEnums.TCE_PARAM_CLIENT_KEYSTORE_PROVIDERS, StringsHelper.GetString(Strings.TCE_NullProviderValue, providerName));
+            return ADP.ArgumentNull(TdsEnums.TCE_PARAM_CLIENT_KEYSTORE_PROVIDERS, StringsHelper.Format(Strings.TCE_NullProviderValue, providerName));
         }
 
         internal static Exception EmptyProviderName()
         {
-            return ADP.ArgumentNull(TdsEnums.TCE_PARAM_CLIENT_KEYSTORE_PROVIDERS, StringsHelper.GetString(Strings.TCE_EmptyProviderName));
+            return ADP.ArgumentNull(TdsEnums.TCE_PARAM_CLIENT_KEYSTORE_PROVIDERS, Strings.TCE_EmptyProviderName);
         }
         #endregion Always Encrypted - Extensibility related error messages
 
@@ -1856,7 +1855,7 @@ namespace Microsoft.Data.SqlClient
 
         internal static Exception ContextConnectionIsUnsupported()
         {
-            return ADP.InvalidOperation(StringsHelper.GetString(Strings.SQL_ContextConnectionIsUnsupported));
+            return ADP.InvalidOperation(Strings.SQL_ContextConnectionIsUnsupported);
         }
 
         /// <summary>
@@ -1897,7 +1896,7 @@ namespace Microsoft.Data.SqlClient
 #if NET
         internal static Exception SocketDidNotThrow()
         {
-            return new Exception(StringsHelper.GetString(Strings.SQL_SocketDidNotThrow, nameof(SocketException), nameof(SocketError.WouldBlock)));
+            return new Exception(StringsHelper.Format(Strings.SQL_SocketDidNotThrow, nameof(SocketException), nameof(SocketError.WouldBlock)));
         }
 #endif
 
@@ -1918,119 +1917,119 @@ namespace Microsoft.Data.SqlClient
 
         internal static string CultureIdError()
         {
-            return StringsHelper.GetString(Strings.SQL_CultureIdError);
+            return Strings.SQL_CultureIdError;
         }
         internal static string EncryptionNotSupportedByClient()
         {
-            return StringsHelper.GetString(Strings.SQL_EncryptionNotSupportedByClient);
+            return Strings.SQL_EncryptionNotSupportedByClient;
         }
         internal static string EncryptionNotSupportedByServer()
         {
-            return StringsHelper.GetString(Strings.SQL_EncryptionNotSupportedByServer);
+            return Strings.SQL_EncryptionNotSupportedByServer;
         }
         internal static string OperationCancelled()
         {
-            return StringsHelper.GetString(Strings.SQL_OperationCancelled);
+            return Strings.SQL_OperationCancelled;
         }
         internal static string SevereError()
         {
-            return StringsHelper.GetString(Strings.SQL_SevereError);
+            return Strings.SQL_SevereError;
         }
         internal static string SSPIInitializeError()
         {
-            return StringsHelper.GetString(Strings.SQL_SSPIInitializeError);
+            return Strings.SQL_SSPIInitializeError;
         }
         internal static string SSPIGenerateError()
         {
-            return StringsHelper.GetString(Strings.SQL_SSPIGenerateError);
+            return Strings.SQL_SSPIGenerateError;
         }
         internal static string Timeout()
         {
-            return StringsHelper.GetString(Strings.SQL_Timeout_Execution);
+            return Strings.SQL_Timeout_Execution;
         }
         internal static string Timeout_PreLogin_Begin()
         {
-            return StringsHelper.GetString(Strings.SQL_Timeout_PreLogin_Begin);
+            return Strings.SQL_Timeout_PreLogin_Begin;
         }
         internal static string Timeout_PreLogin_InitializeConnection()
         {
-            return StringsHelper.GetString(Strings.SQL_Timeout_PreLogin_InitializeConnection);
+            return Strings.SQL_Timeout_PreLogin_InitializeConnection;
         }
         internal static string Timeout_PreLogin_SendHandshake()
         {
-            return StringsHelper.GetString(Strings.SQL_Timeout_PreLogin_SendHandshake);
+            return Strings.SQL_Timeout_PreLogin_SendHandshake;
         }
         internal static string Timeout_PreLogin_ConsumeHandshake()
         {
-            return StringsHelper.GetString(Strings.SQL_Timeout_PreLogin_ConsumeHandshake);
+            return Strings.SQL_Timeout_PreLogin_ConsumeHandshake;
         }
         internal static string Timeout_Login_Begin()
         {
-            return StringsHelper.GetString(Strings.SQL_Timeout_Login_Begin);
+            return Strings.SQL_Timeout_Login_Begin;
         }
         internal static string Timeout_Login_ProcessConnectionAuth()
         {
-            return StringsHelper.GetString(Strings.SQL_Timeout_Login_ProcessConnectionAuth);
+            return Strings.SQL_Timeout_Login_ProcessConnectionAuth;
         }
         internal static string Timeout_PostLogin()
         {
-            return StringsHelper.GetString(Strings.SQL_Timeout_PostLogin);
+            return Strings.SQL_Timeout_PostLogin;
         }
         internal static string Timeout_FailoverInfo()
         {
-            return StringsHelper.GetString(Strings.SQL_Timeout_FailoverInfo);
+            return Strings.SQL_Timeout_FailoverInfo;
         }
         internal static string Timeout_RoutingDestination()
         {
-            return StringsHelper.GetString(Strings.SQL_Timeout_RoutingDestinationInfo);
+            return Strings.SQL_Timeout_RoutingDestinationInfo;
         }
         internal static string Duration_PreLogin_Begin(long PreLoginBeginDuration)
         {
-            return StringsHelper.GetString(Strings.SQL_Duration_PreLogin_Begin, PreLoginBeginDuration);
+            return StringsHelper.Format(Strings.SQL_Duration_PreLogin_Begin, PreLoginBeginDuration);
         }
         internal static string Duration_PreLoginHandshake(long PreLoginBeginDuration, long PreLoginHandshakeDuration)
         {
-            return StringsHelper.GetString(Strings.SQL_Duration_PreLoginHandshake, PreLoginBeginDuration, PreLoginHandshakeDuration);
+            return StringsHelper.Format(Strings.SQL_Duration_PreLoginHandshake, PreLoginBeginDuration, PreLoginHandshakeDuration);
         }
         internal static string Duration_Login_Begin(long PreLoginBeginDuration, long PreLoginHandshakeDuration, long LoginBeginDuration)
         {
-            return StringsHelper.GetString(Strings.SQL_Duration_Login_Begin, PreLoginBeginDuration, PreLoginHandshakeDuration, LoginBeginDuration);
+            return StringsHelper.Format(Strings.SQL_Duration_Login_Begin, PreLoginBeginDuration, PreLoginHandshakeDuration, LoginBeginDuration);
         }
         internal static string Duration_Login_ProcessConnectionAuth(long PreLoginBeginDuration, long PreLoginHandshakeDuration, long LoginBeginDuration, long LoginAuthDuration)
         {
-            return StringsHelper.GetString(Strings.SQL_Duration_Login_ProcessConnectionAuth, PreLoginBeginDuration, PreLoginHandshakeDuration, LoginBeginDuration, LoginAuthDuration);
+            return StringsHelper.Format(Strings.SQL_Duration_Login_ProcessConnectionAuth, PreLoginBeginDuration, PreLoginHandshakeDuration, LoginBeginDuration, LoginAuthDuration);
         }
         internal static string Duration_PostLogin(long PreLoginBeginDuration, long PreLoginHandshakeDuration, long LoginBeginDuration, long LoginAuthDuration, long PostLoginDuration)
         {
-            return StringsHelper.GetString(Strings.SQL_Duration_PostLogin, PreLoginBeginDuration, PreLoginHandshakeDuration, LoginBeginDuration, LoginAuthDuration, PostLoginDuration);
+            return StringsHelper.Format(Strings.SQL_Duration_PostLogin, PreLoginBeginDuration, PreLoginHandshakeDuration, LoginBeginDuration, LoginAuthDuration, PostLoginDuration);
         }
         internal static string UserInstanceFailure()
         {
-            return StringsHelper.GetString(Strings.SQL_UserInstanceFailure);
+            return Strings.SQL_UserInstanceFailure;
         }
         internal static string PreloginError()
         {
-            return StringsHelper.GetString(Strings.Snix_PreLogin);
+            return Strings.Snix_PreLogin;
         }
         internal static string ExClientConnectionId()
         {
-            return StringsHelper.GetString(Strings.SQL_ExClientConnectionId);
+            return Strings.SQL_ExClientConnectionId;
         }
         internal static string ExErrorNumberStateClass()
         {
-            return StringsHelper.GetString(Strings.SQL_ExErrorNumberStateClass);
+            return Strings.SQL_ExErrorNumberStateClass;
         }
         internal static string ExOriginalClientConnectionId()
         {
-            return StringsHelper.GetString(Strings.SQL_ExOriginalClientConnectionId);
+            return Strings.SQL_ExOriginalClientConnectionId;
         }
         internal static string ExRoutingDestination()
         {
-            return StringsHelper.GetString(Strings.SQL_ExRoutingDestination);
+            return Strings.SQL_ExRoutingDestination;
         }
         internal static string NullString()
         {
-            return StringsHelper.GetString(Strings.SqlMisc_NullString);
+            return Strings.SqlMisc_NullString;
         }
     }
 

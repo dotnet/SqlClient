@@ -12,6 +12,7 @@ using System.Runtime.InteropServices;
 using System.Security.Permissions;
 using System.Text;
 using System.Threading.Tasks;
+using Microsoft.Data.SqlClient;
 
 using Interop.Windows.Kernel32;
 
@@ -40,7 +41,7 @@ namespace Microsoft.Data.Common
             CheckArgumentNull(value, parameterName);
             if (value.Length == 0)
             {
-                throw Argument(StringsHelper.GetString(Strings.ADP_EmptyString, parameterName));
+                throw Argument(StringsHelper.Format(Strings.ADP_EmptyString, parameterName));
             }
         }
 
@@ -51,13 +52,13 @@ namespace Microsoft.Data.Common
         #region DbConnectionOptions, DataAccess
 
         internal static ArgumentException InvalidKeyname(string parameterName) =>
-            Argument(StringsHelper.GetString(Strings.ADP_InvalidKey), parameterName);
+            Argument(Strings.ADP_InvalidKey, parameterName);
 
         internal static Exception InvalidMixedUsageOfAccessTokenAndCredential() =>
-            InvalidOperation(StringsHelper.GetString(Strings.ADP_InvalidMixedUsageOfAccessTokenAndCredential));
+            InvalidOperation(Strings.ADP_InvalidMixedUsageOfAccessTokenAndCredential);
 
         internal static ArgumentException InvalidValue(string parameterName) =>
-            Argument(StringsHelper.GetString(Strings.ADP_InvalidValue), parameterName);
+            Argument(Strings.ADP_InvalidValue, parameterName);
 
         #endregion
 
@@ -81,19 +82,19 @@ namespace Microsoft.Data.Common
         #region DbDataPermission, DataAccess
 
         internal static Exception InvalidXMLBadVersion() =>
-            Argument(StringsHelper.GetString(Strings.ADP_InvalidXMLBadVersion));
+            Argument(Strings.ADP_InvalidXMLBadVersion);
 
         internal static Exception NotAPermissionElement() =>
-            Argument(StringsHelper.GetString(Strings.ADP_NotAPermissionElement));
+            Argument(Strings.ADP_NotAPermissionElement);
 
         internal static Exception PermissionTypeMismatch() =>
-            Argument(StringsHelper.GetString(Strings.ADP_PermissionTypeMismatch));
+            Argument(Strings.ADP_PermissionTypeMismatch);
 
         #endregion
 
         // SNI
         internal static PlatformNotSupportedException SNIPlatformNotSupported(string platform) =>
-            new(StringsHelper.GetString(Strings.SNI_PlatformNotSupportedNetFx, platform));
+            new(StringsHelper.Format(Strings.SNI_PlatformNotSupportedNetFx, platform));
 
         #endregion
     }

@@ -65,7 +65,7 @@ namespace Microsoft.Data.SqlClient.Parser
                     if (_inBuff.Length < dataSize)
                     {
                         Debug.Assert(true, "Unexpected dataSize on Read");
-                        throw SQL.InvalidInternalPacketSize(StringsHelper.GetString(Strings.SqlMisc_InvalidArraySizeMessage));
+                        throw SQL.InvalidInternalPacketSize(Strings.SqlMisc_InvalidArraySizeMessage);
                     }
 
                     if (!usedPartialPacket)
@@ -200,7 +200,7 @@ namespace Microsoft.Data.SqlClient.Parser
         {
             if (_partialPacket != null && packet != null)
             {
-                throw new InvalidOperationException(StringsHelper.GetString(Strings.SQL_Multiplexer_PartialPacketNotNull));
+                throw new InvalidOperationException(Strings.SQL_Multiplexer_PartialPacketNotNull);
             }
             _partialPacket = packet;
         }
@@ -489,7 +489,7 @@ namespace Microsoft.Data.SqlClient.Parser
 
             if (consumePartialPacket && consumeInputDirectly)
             {
-                throw new InvalidOperationException(StringsHelper.GetString(Strings.SQL_Multiplexer_ConflictingConsumeModes));
+                throw new InvalidOperationException(Strings.SQL_Multiplexer_ConflictingConsumeModes);
             }
         }
 
@@ -534,7 +534,7 @@ namespace Microsoft.Data.SqlClient.Parser
                     if (_inBuff.Length < dataSize)
                     {
                         Debug.Assert(true, "Unexpected dataSize on Read");
-                        throw SQL.InvalidInternalPacketSize(StringsHelper.GetString(Strings.SqlMisc_InvalidArraySizeMessage));
+                        throw SQL.InvalidInternalPacketSize(Strings.SqlMisc_InvalidArraySizeMessage);
                     }
 
                     _lastSuccessfulIOTimer._value = DateTime.UtcNow.Ticks;
