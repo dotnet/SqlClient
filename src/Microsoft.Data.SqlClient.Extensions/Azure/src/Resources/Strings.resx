@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <data name="MacBrokerRequiresCustomApplicationId" xml:space="preserve">
+    <value>The macOS authentication broker requires the redirect URI '{0}' for bundled applications, which cannot be registered on SqlClient's built-in application id. Register that redirect URI on your own Entra ID application and supply its client id via {1}, or use {2} instead.</value>
+    <comment>{0} is the broker redirect URI, {1} is the ApplicationClientId option's qualified API name, and {2} is the device-code authentication method's API name. Do not translate API names or URIs.</comment>
+  </data>
+</root>
