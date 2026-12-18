@@ -7,6 +7,7 @@ using System.Configuration;
 using System.Diagnostics.Tracing;
 using System.Globalization;
 using System.Resources;
+using Strings = Microsoft.Data.SqlClient.Authentication.Strings;
 
 namespace Microsoft.Data.SqlClient.Extensions.Abstractions.Test;
 
@@ -206,18 +207,23 @@ public class AuthenticationStringsTest
     [InlineData("fr-FR", "L\u2019authentification \u00ab\u00a0unsupported\u00a0\u00bb n\u2019est pas prise en charge.")]
     // Expect the English fallback for the Swedish culture, which we don't localize.
     [InlineData("sv-SE", "The authentication 'unsupported' is not supported.")]
-    public void FormatSelectsResourceUsingUICulture(string cultureName, string expected)
+    public void UnsupportedAuthentication_UICulture_ReturnsLocalizedOrNeutralMessage(string cultureName, string expected)
     {
+        // Arrange
         CultureInfo originalCulture = CultureInfo.CurrentUICulture;
         try
         {
             CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(cultureName);
 
-            Assert.Equal(expected,
-                AuthenticationStrings.Format("SQL_UnsupportedAuthentication", "unsupported"));
+            // Act
+            var error = AuthenticationStrings.UnsupportedAuthentication("unsupported");
+
+            // Assert
+            Assert.Equal(expected, error.Message);
         }
         finally
         {
+            // Cleanup
             CultureInfo.CurrentUICulture = originalCulture;
         }
     }
@@ -227,8 +233,9 @@ public class AuthenticationStringsTest
     /// distinct current culture, with both cultures restored after the assertion.
     /// </summary>
     [Fact]
-    public void FormatUsesSeparateUICultureAndFormattingCulture()
+    public void Format_DifferentUIAndFormattingCultures_UsesBothCultures()
     {
+        // Arrange
         CultureInfo originalUICulture = CultureInfo.CurrentUICulture;
         CultureInfo originalCulture = CultureInfo.CurrentCulture;
         try
@@ -236,13 +243,17 @@ public class AuthenticationStringsTest
             CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("fr-FR");
             CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("en-US");
 
-            // French uses a comma as the decimal separator, but the formatting culture is "en-US"
-            // which uses a period.
-            Assert.Equal("L\u2019authentification \u00ab\u00a01234.5\u00a0\u00bb n\u2019est pas prise en charge.",
-                AuthenticationStrings.Format("SQL_UnsupportedAuthentication", 1234.5m));
+            // Act
+            string message = AuthenticationStrings.Format(nameof(Strings.SQL_UnsupportedAuthentication),
+                static () => Strings.SQL_UnsupportedAuthentication, 1234.5m);
+
+            // Assert
+            // The French template uses the English numeric decimal separator.
+            Assert.Equal("L\u2019authentification \u00ab\u00a01234.5\u00a0\u00bb n\u2019est pas prise en charge.", message);
         }
         finally
         {
+            // Cleanup
             CultureInfo.CurrentUICulture = originalUICulture;
             CultureInfo.CurrentCulture = originalCulture;
         }
@@ -252,17 +263,20 @@ public class AuthenticationStringsTest
     [Theory]
     [InlineData("en-US")]
     [InlineData("fr-FR")]
-    public void MissingResourceIncludesArgumentsAndLogs(string cultureName)
+    public void Format_MissingResource_IncludesArgumentsAndLogs(string cultureName)
     {
+        // Arrange
         using var listener = new AuthenticationTraceListener();
         CultureInfo originalCulture = CultureInfo.CurrentCulture;
         try
         {
             CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(cultureName);
             decimal value = 1234.5m;
-            string message = AuthenticationStrings.Format("MissingAuthenticationResource",
-                "provider-type", value, null!);
+            // Act
+            string message = AuthenticationStrings.Format("MissingAuthenticationResource", static () => null,
+                "provider-type", value, null);
 
+            // Assert
             Assert.Equal("MissingAuthenticationResource: [provider-type, " +
                 value.ToString(CultureInfo.CurrentCulture) + ", <null>]", message);
             Assert.Contains(listener.Messages, trace =>
@@ -271,42 +285,74 @@ public class AuthenticationStringsTest
         }
         finally
         {
+            // Cleanup
             CultureInfo.CurrentCulture = originalCulture;
         }
     }
 
+    /// <summary>A failed resource lookup must not replace the authentication error it reports.</summary>
+    [Fact]
+    public void Format_ResourceAccessorThrows_ReturnsFallbackAndLogs()
+    {
+        // Arrange
+        using var listener = new AuthenticationTraceListener();
+        const string key = nameof(Strings.SQL_UnsupportedAuthentication);
+
+        // Act
+        string message = AuthenticationStrings.Format(key, static () => throw new MissingManifestResourceException(),
+            "unsupported");
+
+        // Assert
+        Assert.Equal(key + ": [unsupported]", message);
+        Assert.Contains(listener.Messages, trace =>
+            trace.Contains(key) && trace.Contains(nameof(MissingManifestResourceException)));
+    }
+
     /// <summary>Incorrect placeholder counts fall back without replacing the intended exception.</summary>
     [Fact]
-    public void FormattingFailurePreservesIntendedException()
+    public void Format_MissingPlaceholderArgument_PreservesIntendedException()
     {
+        // Arrange
         using var listener = new AuthenticationTraceListener();
         var cause = new InvalidOperationException("Provider construction failed.");
-        var error = new ArgumentException(
-            AuthenticationStrings.Format("SQL_CannotCreateAuthProvider", "authentication"), cause);
 
+        // Act
+        var error = new ArgumentException(
+            AuthenticationStrings.Format(nameof(Strings.SQL_CannotCreateAuthProvider),
+                static () => Strings.SQL_CannotCreateAuthProvider, "authentication"), cause);
+
+        // Assert
         Assert.Equal("SQL_CannotCreateAuthProvider: [authentication]", error.Message);
         Assert.Same(cause, error.InnerException);
         Assert.Contains(listener.Messages, trace => trace.Contains(nameof(FormatException)));
     }
 
-    /// <summary>Lookup failures and missing argument arrays still produce a usable message.</summary>
-    [Theory]
-    [InlineData(null)]
-    [InlineData("SQL_UnsupportedAuthentication")]
-    public void NullKeyAndArgumentsProduceFallback(string? key)
+    /// <summary>A null argument array yields an empty argument list in the diagnostic fallback.</summary>
+    [Fact]
+    public void Format_NullArgumentArray_ReturnsFallbackWithNoArguments()
     {
-        Assert.Equal((key ?? "<null>") + ": []", AuthenticationStrings.Format(key!, null!));
+        // Act
+        string message = AuthenticationStrings.Format(nameof(Strings.SQL_UnsupportedAuthentication),
+            static () => Strings.SQL_UnsupportedAuthentication, null);
+
+        // Assert
+        Assert.Equal("SQL_UnsupportedAuthentication: []", message);
     }
 
     /// <summary>An argument that cannot format must not prevent rendering the remaining values.</summary>
     [Theory]
-    [InlineData("MissingAuthenticationResource")]
-    [InlineData("SQL_UnsupportedAuthentication")]
-    public void ThrowingArgumentDoesNotEscape(string key)
+    [InlineData(null)]
+    [InlineData("Authentication {0} is not supported.")]
+    public void Format_ArgumentThrows_PreservesRemainingArguments(string? format)
     {
+        // Arrange
         using var listener = new AuthenticationTraceListener();
-        string message = AuthenticationStrings.Format(key, new ThrowingArgument(), "provider-type");
+        const string key = nameof(Strings.SQL_UnsupportedAuthentication);
 
+        // Act
+        string message = AuthenticationStrings.Format(key, () => format, new ThrowingArgument(), "provider-type");
+
+        // Assert
         Assert.Equal(key + ": [<unformattable: " + typeof(ThrowingArgument).FullName +
             ">, provider-type]", message);
         Assert.Contains(listener.Messages, trace =>
