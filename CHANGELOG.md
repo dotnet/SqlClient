@@ -6,6 +6,122 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 
 > **Note:** Releases are sorted in reverse chronological order (newest first).
 
+## [Stable Release 6.1.9]
+
+This servicing release includes the following changes since 6.1.8.
+See the [release notes](release-notes/6.1/6.1.9.md) for current dependencies and platform support.
+
+### Changed
+
+#### Configured certificate validation also applies to login-only TLS
+
+*What Changed:*
+
+- With `Encrypt=Optional`, `ServerCertificate` is now checked during login-only TLS when
+  `TrustServerCertificate=false`, before the login packet is sent. A configured certificate
+  also requires TLS: an unencrypted connection fails with the existing encryption-not-supported
+  error rather than silently ignoring the certificate.
+  ([#5164](https://github.com/dotnet/SqlClient/pull/5164),
+  [#5181](https://github.com/dotnet/SqlClient/pull/5181))
+
+*Who Benefits:*
+
+- Applications relying on an explicitly configured server certificate receive the same
+  validation in login-only and full-session TLS.
+
+*Impact:*
+
+- **Intentional compatibility change:** affected `Open`/`OpenAsync` calls now fail for a
+  mismatched, unreadable, or invalid certificate file, or when no TLS can be negotiated.
+  Correct the certificate configuration rather than depending on it being ignored.
+  Matching certificates, connections without `ServerCertificate`, and existing Mandatory,
+  Strict, access-token, and `TrustServerCertificate=true` behavior are unchanged.
+
+### Fixed
+
+- Fixed deadlocks when opening connections on a single-worker scheduler. Parallel SQL
+  Browser requests now run on the default scheduler, and Strict TLS authentication no
+  longer waits for the blocked caller's scheduler. (net8.0/net9.0, managed SNI only)
+  ([#5147](https://github.com/dotnet/SqlClient/pull/5147),
+  [#5149](https://github.com/dotnet/SqlClient/pull/5149))
+
+- Fixed unread data carrying over from PRELOGIN into the TLS handshake. The driver now
+  rejects unread bytes, incomplete packet payloads, and partial headers before starting
+  TLS.
+  Strict mode is unchanged because it establishes TLS before PRELOGIN.
+  ([#5167](https://github.com/dotnet/SqlClient/pull/5167),
+  [#5277](https://github.com/dotnet/SqlClient/pull/5277))
+
+- Fixed cached Always Encrypted column encryption keys bypassing
+  `SqlConnection.ColumnEncryptionTrustedMasterKeyPaths` validation. Key loads now check
+  the configured trust policy before cache reuse and recheck it after waiting for another
+  load of the same key. A cached key no longer authorizes an untrusted master-key path
+  or overrides a subsequent trust-policy change. No public API is added.
+  ([#5160](https://github.com/dotnet/SqlClient/pull/5160),
+  [#5212](https://github.com/dotnet/SqlClient/pull/5212))
+
+- Fixed `SqlConnection.Open`/`OpenAsync` throwing `IndexOutOfRangeException` for malformed
+  PRELOGIN option offsets or lengths. Invalid headers, option sizes, and total response sizes
+  now produce the existing corrupted-stream parsing error. Nonconforming server or proxy
+  responses that previously escaped these checks are rejected.
+  ([#4902](https://github.com/dotnet/SqlClient/pull/4902),
+  [#4979](https://github.com/dotnet/SqlClient/pull/4979))
+
+- Fixed malformed legacy non-PLP `image`, `text`, and `ntext` lengths above `int.MaxValue`
+  wrapping to negative values. These lengths now produce a corrupted-TDS parsing error
+  before value-buffer allocation. Valid values retain exact-size, single-buffer
+  materialization; sequential streaming and PLP handling are unchanged. This does not
+  introduce incremental buffer growth or a smaller materialization limit.
+  ([#5163](https://github.com/dotnet/SqlClient/pull/5163),
+  [#5185](https://github.com/dotnet/SqlClient/pull/5185))
+
+- Fixed malformed Always Encrypted enclave-attestation responses allocating or copying
+  components before their lengths were validated. HGS, Azure, and None attestation now
+  reject truncated components and negative, oversized, or inconsistent lengths before
+  allocating or copying the corresponding component buffers.
+  HGS report-package sizes must be self-consistent. Valid responses retain the existing
+  cryptographic verification and session caching; malformed responses fail through the
+  existing attestation-error paths.
+  ([#5162](https://github.com/dotnet/SqlClient/pull/5162),
+  [#5174](https://github.com/dotnet/SqlClient/pull/5174))
+
+- Fixed out-of-range table references in browse-mode result metadata surfacing as
+  `IndexOutOfRangeException`. COLINFO table numbers exceeding the preceding TABNAME entries
+  now produce the existing corrupted-stream parsing error (`InvalidOperationException`).
+  Responses without TABNAME, valid metadata, and connection cleanup are unchanged.
+  ([#5161](https://github.com/dotnet/SqlClient/pull/5161),
+  [#5171](https://github.com/dotnet/SqlClient/pull/5171))
+
+- Fixed unobserved receive-continuation exceptions when a managed SNI connection is closed
+  while Multiple Active Result Sets (MARS) is still receiving. Pending reads are notified
+  through the existing network-error path, and receive packets are released correctly.
+  (net8.0/net9.0 only, managed SNI)
+  ([#4679](https://github.com/dotnet/SqlClient/issues/4679),
+  [#4680](https://github.com/dotnet/SqlClient/pull/4680),
+  [#4949](https://github.com/dotnet/SqlClient/pull/4949))
+
+- Fixed corrupted `nvarchar` text from `SqlDataReader.GetTextReader` with
+  `CommandBehavior.SequentialAccess` on big-endian platforms. Decoding now preserves the source
+  buffer, raw UTF-16 code units, offsets, and partial reads. Little-endian behavior is unchanged.
+  (big-endian only)
+  ([#4945](https://github.com/dotnet/SqlClient/pull/4945),
+  [#4963](https://github.com/dotnet/SqlClient/pull/4963))
+
+- Fixed malformed row, alternate-result, and authentication responses being processed without
+  required metadata or authentication state. These responses now produce the existing
+  corrupted-stream parsing error (`InvalidOperationException`) and invalidate the physical
+  connection so it cannot return to the pool. Valid SQL Server result processing is unchanged.
+  ([#4941](https://github.com/dotnet/SqlClient/pull/4941),
+  [#4981](https://github.com/dotnet/SqlClient/pull/4981))
+
+- Fixed `SqlTransaction.Dispose()` throwing `NullReferenceException` or
+  `InvalidOperationException` when it races the close of a connection broken by a network
+  failure or an unacknowledged command timeout. Transaction cleanup no longer masks the
+  original command failure in this race. Explicit rollback retains its existing error behavior.
+  ([#4971](https://github.com/dotnet/SqlClient/issues/4971),
+  [#4972](https://github.com/dotnet/SqlClient/pull/4972),
+  [#5227](https://github.com/dotnet/SqlClient/pull/5227))
+
 ## [Stable Release 7.0.5] - 2026-12-16
 
 See the [core release notes](release-notes/7.0/7.0.5.md) for platform and dependency details.
