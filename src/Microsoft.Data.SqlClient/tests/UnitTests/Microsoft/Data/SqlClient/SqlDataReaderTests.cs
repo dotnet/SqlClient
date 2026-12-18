@@ -11,12 +11,14 @@ using System.Threading.Tasks;
 using Microsoft.Data.SqlClient.Parser;
 using Microsoft.Data.SqlClient.Tests.Common;
 using Microsoft.Data.SqlClient.UnitTests.Utilities;
+using Microsoft.SqlServer.TDS;
+using Microsoft.SqlServer.TDS.Done;
 using Microsoft.SqlServer.TDS.Servers;
 using Xunit;
 
 namespace Microsoft.Data.SqlClient.UnitTests;
 
-/// <summary>Checks buffered and streaming legacy LOB reads across packet and value boundaries.</summary>
+/// <summary>Checks buffered and streaming LOB reads across packet and value boundaries.</summary>
 [Collection(SimulatedServerTestCollection.Name)]
 public class SqlDataReaderTests
 {
@@ -89,6 +91,88 @@ public class SqlDataReaderTests
         }
         command.CommandText = "SELECT 1";
         Assert.Equal(1, await command.ExecuteScalarAsync());
+    }
+
+    /// <summary>
+    /// A continuation must keep every chunk in a packet and exclude unused capacity, even
+    /// when the next length or terminator straddles two packets.
+    /// </summary>
+    [Theory]
+    [InlineData(12226UL, 4060, 4084)]
+    [InlineData(TdsEnums.SQL_PLP_UNKNOWNLEN, 4060, 4084)]
+    [InlineData(TdsEnums.SQL_PLP_UNKNOWNLEN, 4058, 4084)]
+    [InlineData(TdsEnums.SQL_PLP_UNKNOWNLEN, 4060, 4082)]
+    public async Task ReadAsync_PlpChunkBoundaries_PreservesBytes(
+        ulong totalLength, int thirdChunk, int lastChunk)
+    {
+        // Arrange
+        using LocalAppContextSwitchesHelper switches = new()
+        {
+            UseCompatibilityProcessSni = false,
+            UseCompatibilityAsyncBehaviour = false
+        };
+
+        // Each 4096-byte packet holds 4088 bytes. Metadata and framing take 26 bytes in the
+        // first. Two chunks share the second; shortening either packet splits a length.
+        int[] chunks = { 4062, 20, thirdChunk, lastChunk };
+        byte[] payload = new byte[4062 + 20 + thirdChunk + lastChunk];
+        new Random(42).NextBytes(payload);
+        using TdsServer server = new(new TdsServerArguments { PacketSize = 4096 });
+        server.OnSQLBatchCompleted = response =>
+        {
+            response.Clear();
+            response.Add(new PlpRowToken(totalLength, chunks, payload));
+        };
+        server.Start();
+        using SqlConnection connection = CreateConnection(server);
+        await connection.OpenAsync();
+        using SqlCommand command = new("SELECT payload", connection);
+
+        // Act
+        using SqlDataReader reader = await command.ExecuteReaderAsync();
+        bool hasRow = await reader.ReadAsync();
+
+        // Assert
+        Assert.True(hasRow);
+        Assert.Equal(payload, reader.GetFieldValue<byte[]>(0));
+        Assert.False(await reader.ReadAsync());
+    }
+
+    /// <summary>Controls PLP chunk boundaries independently of the TDS packet size.</summary>
+    private sealed class PlpRowToken(ulong totalLength, int[] chunks, byte[] payload)
+        : TDSPacketToken
+    {
+        /// <inheritdoc/>
+        public override bool Inflate(Stream source) => throw new NotSupportedException();
+
+        /// <inheritdoc/>
+        public override void Deflate(Stream destination)
+        {
+            using BinaryWriter writer = new(destination, Encoding.UTF8, leaveOpen: true);
+            // One unnamed, nullable varbinary(max) column.
+            writer.Write(TdsEnums.SQLCOLMETADATA);
+            writer.Write((ushort)1);
+            writer.Write(0u);
+            writer.Write((ushort)1);
+            writer.Write((byte)TdsEnums.SQLBIGVARBINARY);
+            writer.Write(ushort.MaxValue);
+            writer.Write((byte)0);
+
+            writer.Write(TdsEnums.SQLROW);
+            writer.Write(totalLength);
+            int offset = 0;
+            foreach (int length in chunks)
+            {
+                writer.Write(length);
+                writer.Write(payload, offset, length);
+                offset += length;
+            }
+            writer.Write(TdsEnums.SQL_PLP_CHUNK_TERMINATOR);
+
+            // Disposing the writer flushes the TDS stream and ends the message.
+            new TDSDoneToken(TDSDoneTokenStatusType.Final, TDSDoneTokenCommandType.Select, 1)
+                .Deflate(destination);
+        }
     }
 
     /// <summary>A malformed negative image length is rejected instead of exposing an empty value.</summary>
