@@ -7,24 +7,49 @@ using Xunit;
 
 namespace Microsoft.Data.SqlClient.UnitTests;
 
+/// <summary>
+/// Verifies the resource lookup and diagnostic formatting contracts of <see cref="StringsHelper"/>.
+/// </summary>
 public class StringsHelperTests
 {
-    [Theory]
-    [InlineData(1024)]
-    [InlineData(1025)]
-    public void Format_LongArgument_PreservesLengthLimit(int length)
+    /// <summary>
+    /// Ensures a string argument at the 1,024-character limit is substituted unchanged, guarding the
+    /// upper boundary of the diagnostic argument limit.
+    /// </summary>
+    [Fact]
+    public void Format_ArgumentAtLengthLimit_ReturnsArgumentUnchanged()
     {
         // Arrange
-        string value = new('x', length);
-        string expected = length == 1024 ? value : new string('x', 1021) + "...";
+        string value = new('x', 1024);
 
         // Act
         string message = StringsHelper.Format("[{0}]", value);
 
         // Assert
-        Assert.Equal($"[{expected}]", message);
+        Assert.Equal($"[{value}]", message);
     }
 
+    /// <summary>
+    /// Ensures a string argument longer than 1,024 characters is truncated to 1,021 characters plus
+    /// an ellipsis, so diagnostic messages remain bounded.
+    /// </summary>
+    [Fact]
+    public void Format_ArgumentOverLengthLimit_TruncatesWithEllipsis()
+    {
+        // Arrange
+        string value = new('x', 1025);
+
+        // Act
+        string message = StringsHelper.Format("[{0}]", value);
+
+        // Assert
+        Assert.Equal($"[{new string('x', 1021)}...]", message);
+    }
+
+    /// <summary>
+    /// Ensures numeric arguments are formatted with the current culture, which diagnostic messages
+    /// shown to users rely on.
+    /// </summary>
     [Fact]
     public void Format_NumberArgument_UsesCurrentCulture()
     {
@@ -49,6 +74,10 @@ public class StringsHelperTests
         }
     }
 
+    /// <summary>
+    /// Ensures an unknown resource key is returned as the message, preserving the lookup fallback
+    /// used by localized attributes and dynamically selected resources.
+    /// </summary>
     [Fact]
     public void GetResourceString_UnknownKey_ReturnsKey()
     {
