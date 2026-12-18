@@ -63,6 +63,12 @@ namespace Microsoft.Data.SqlClient.ConnectionPool
         // and resets to InitialWait on a successful create or Clear().
         private TimeSpan _nextWait = InitialWait;
 
+        // Monotonically incremented whenever _exitTimer is replaced, cleared, or disposed so an
+        // already-dispatched callback from a superseded timer cannot clear a newer blocking period.
+        private long _timerGeneration;
+
+        // Set under _lock by Dispose() so late Enter() calls during pool teardown do not arm a new timer.
+        private bool _disposed;
         /// <summary>
         /// Creates a new instance.
         /// </summary>
@@ -121,19 +127,24 @@ namespace Microsoft.Data.SqlClient.ConnectionPool
             // If we call this, we're already in an exception path. Prefer correctness over performance.
             lock (_lock)
             {
+                if (_disposed)
+                {
+                    return;
+                }
+
                 _inElevatedState = true;
                 _cachedException = ex;
                 wait = _nextWait;
 
+                long generation = ++_timerGeneration;
                 ITimer newTimer = ADP.UnsafeCreateTimer(
                     _timeProvider,
                     ExitCallback,
-                    this,
+                    new TimerState(this, generation),
                     wait,
                     wait);
                 oldTimer = _exitTimer;
                 _exitTimer = newTimer;
-
                 // Bump the backoff for the next failure, capped at MaxWait. FR-008.
                 TimeSpan doubled = _nextWait + _nextWait;
                 _nextWait = doubled > MaxWait ? MaxWait : doubled;
@@ -184,9 +195,9 @@ namespace Microsoft.Data.SqlClient.ConnectionPool
                 _cachedException = null;
                 _nextWait = InitialWait;
                 _inElevatedState = false;
+                _timerGeneration++;
                 oldTimer = _exitTimer;
                 _exitTimer = null;
-
                 // Reset the error wait handle under the lock so the exit signal is ordered
                 // consistently with the state transition relative to concurrent Enter/exit-timer
                 // callbacks. Reset() is idempotent, so an overlapping exit-timer/Clear() is harmless.
@@ -216,12 +227,18 @@ namespace Microsoft.Data.SqlClient.ConnectionPool
         /// backoff is left intact so that, if the next attempt fails, the backoff continues
         /// to grow rather than resetting. The backoff is reset only on <see cref="Clear"/>.
         /// </summary>
-        private static void ExitCallback(BlockingPeriodErrorState state)
+        private static void ExitCallback(TimerState timerState)
         {
+            BlockingPeriodErrorState state = timerState.Owner;
             ITimer? oldTimer;
 
             lock (state._lock)
             {
+                if (state._disposed || state._timerGeneration != timerState.Generation)
+                {
+                    return;
+                }
+
                 state._cachedException = null;
                 oldTimer = state._exitTimer;
                 state._exitTimer = null;
@@ -248,6 +265,18 @@ namespace Microsoft.Data.SqlClient.ConnectionPool
                 "<prov.DbConnectionPool.ExitErrorStateCallback|RES|CPOOL> {0}, Exiting blocking period.", state._ownerPoolId);
         }
 
+        private sealed class TimerState
+        {
+            internal BlockingPeriodErrorState Owner { get; }
+            internal long Generation { get; }
+
+            internal TimerState(BlockingPeriodErrorState owner, long generation)
+            {
+                Owner = owner;
+                Generation = generation;
+            }
+        }
+
         /// <summary>
         /// Disposes the instance, releasing the exit timer if one is active. Clears the
         /// error state so that any waiting callers do not observe a stale exception after
@@ -255,15 +284,18 @@ namespace Microsoft.Data.SqlClient.ConnectionPool
         /// </summary>
         public void Dispose()
         {
+            ITimer? timerToDispose;
             lock (_lock)
             {
+                _disposed = true;
+                _timerGeneration++;
                 _cachedException = null;
                 _inElevatedState = false;
-                ITimer? timerToDispose = _exitTimer;
+                timerToDispose = _exitTimer;
                 _exitTimer = null;
-                timerToDispose?.Dispose();
             }
 
+            timerToDispose?.Dispose();
         }
     }
 }
