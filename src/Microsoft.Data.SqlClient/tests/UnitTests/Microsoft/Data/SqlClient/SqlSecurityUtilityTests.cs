@@ -1060,6 +1060,84 @@ namespace Microsoft.Data.SqlClient.UnitTests
             Assert.Equal(1, provider.VerifyAsyncCallCount);
         }
 
+        /// <summary>
+        /// After failover to a partner named by the primary server, a key path outside the
+        /// primary's trusted list is rejected before the provider is called. The partner has no
+        /// list of its own, so a server must not be able to lift the restriction by naming it.
+        /// </summary>
+        [Fact]
+        public void DecryptSymmetricKey_FailedOverToServerProvidedPartner_RejectsKeyPathUntrustedForPrimary()
+        {
+            // Arrange
+            using ServerProvidedPartnerFailoverScope failover = new(new[] { KeyPath });
+            TestKeyStoreProvider provider = new() { PlaintextKey = NewPlaintextKey(seed: 21) };
+            failover.Connection.RegisterColumnEncryptionKeyStoreProvidersOnConnection(
+                new Dictionary<string, SqlColumnEncryptionKeyStoreProvider> { [ProviderName] = provider });
+            SqlTceCipherInfoEntry entry = NewCipherInfoEntry(NewKeyInfo(keyPath: SecondKeyPath));
+
+            // Act
+            ValueTask<(SymmetricKey Key, SqlEncryptionKeyInfo KeyInfoChosen)> decrypt =
+                SqlSecurityUtility.DecryptSymmetricKey(
+                    entry, failover.Connection, null, isAsync: false, CancellationToken.None);
+
+            // Assert
+            ArgumentException error =
+                Assert.Throws<ArgumentException>(() => decrypt.GetAwaiter().GetResult());
+            Assert.Contains(SecondKeyPath, error.Message);
+            Assert.Contains(failover.PrimaryDataSource, error.Message);
+            Assert.Equal(0, provider.DecryptCallCount);
+        }
+
+        /// <summary>
+        /// After failover to a partner named by the primary server, a key path in the primary's
+        /// trusted list is still accepted, so legitimate mirroring failover keeps working.
+        /// </summary>
+        [Fact]
+        public async Task DecryptSymmetricKey_FailedOverToServerProvidedPartner_AcceptsKeyPathTrustedForPrimary()
+        {
+            // Arrange
+            using ServerProvidedPartnerFailoverScope failover = new(new[] { KeyPath });
+            TestKeyStoreProvider provider = new() { PlaintextKey = NewPlaintextKey(seed: 23) };
+            failover.Connection.RegisterColumnEncryptionKeyStoreProvidersOnConnection(
+                new Dictionary<string, SqlColumnEncryptionKeyStoreProvider> { [ProviderName] = provider });
+            SqlTceCipherInfoEntry entry = NewCipherInfoEntry(NewKeyInfo());
+
+            // Act
+            (SymmetricKey key, SqlEncryptionKeyInfo chosen) = await SqlSecurityUtility.DecryptSymmetricKey(
+                entry, failover.Connection, null, isAsync: true, CancellationToken.None);
+
+            // Assert
+            Assert.Equal(provider.PlaintextKey, key.RootKey);
+            Assert.Equal(KeyPath, chosen.keyPath);
+            Assert.Equal(1, provider.DecryptAsyncCallCount);
+        }
+
+        /// <summary>
+        /// After failover to a partner named by the primary server, signature verification
+        /// rejects a key path outside the primary's trusted list before calling the provider.
+        /// </summary>
+        [Fact]
+        public void VerifyColumnMasterKeySignature_FailedOverToServerProvidedPartner_RejectsKeyPathUntrustedForPrimary()
+        {
+            // Arrange
+            using ServerProvidedPartnerFailoverScope failover = new(new[] { KeyPath });
+            TestKeyStoreProvider provider = new() { VerifyResult = true };
+            failover.Connection.RegisterColumnEncryptionKeyStoreProvidersOnConnection(
+                new Dictionary<string, SqlColumnEncryptionKeyStoreProvider> { [ProviderName] = provider });
+
+            // Act
+            ValueTask verify = SqlSecurityUtility.VerifyColumnMasterKeySignature(
+                ProviderName, SecondKeyPath, true, new byte[] { 1, 2, 3 },
+                failover.Connection, null, isAsync: false, CancellationToken.None);
+
+            // Assert
+            InvalidOperationException error =
+                Assert.Throws<InvalidOperationException>(() => verify.GetAwaiter().GetResult());
+            ArgumentException untrusted = Assert.IsType<ArgumentException>(error.InnerException);
+            Assert.Contains(failover.PrimaryDataSource, untrusted.Message);
+            Assert.Equal(0, provider.VerifyCallCount);
+        }
+
         /// <summary>Separately observes synchronous decryption and asynchronous provider calls.</summary>
         private sealed class TestKeyStoreProvider : SqlColumnEncryptionKeyStoreProvider
         {

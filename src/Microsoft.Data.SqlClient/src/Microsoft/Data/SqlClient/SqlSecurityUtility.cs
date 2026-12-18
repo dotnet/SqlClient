@@ -12,6 +12,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Data.Common;
 using Microsoft.Data.SqlClient.AlwaysEncrypted;
+using Microsoft.Data.SqlClient.Connection;
 using Microsoft.Data.SqlClient.Parser;
 
 namespace Microsoft.Data.SqlClient
@@ -337,12 +338,9 @@ namespace Microsoft.Data.SqlClient
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            string serverName = connection.DataSource;
-            Debug.Assert(serverName is not null, @"serverName should not be null.");
-
             Debug.Assert(SqlConnection.ColumnEncryptionTrustedMasterKeyPaths is not null, @"SqlConnection.ColumnEncryptionTrustedMasterKeyPaths should not be null");
 
-            ThrowIfKeyPathIsNotTrustedForServer(serverName, keyInfo.keyPath);
+            ThrowIfKeyPathIsNotTrustedForConnection(connection, keyInfo.keyPath);
             if (!TryGetColumnEncryptionKeyStoreProvider(keyInfo.keyStoreName, out SqlColumnEncryptionKeyStoreProvider provider, connection, command))
             {
                 throw SQL.UnrecognizedKeyStoreProviderName(keyInfo.keyStoreName,
@@ -426,7 +424,7 @@ namespace Microsoft.Data.SqlClient
                     throw SQL.ColumnMasterKeySignatureNotFound(keyPath);
                 }
 
-                ThrowIfKeyPathIsNotTrustedForServer(connection.DataSource, keyPath);
+                ThrowIfKeyPathIsNotTrustedForConnection(connection, keyPath);
 
                 // Attempt to look up the provider and verify CMK Signature
                 if (!TryGetColumnEncryptionKeyStoreProvider(keyStoreName, out SqlColumnEncryptionKeyStoreProvider provider, connection, command))
@@ -507,7 +505,40 @@ namespace Microsoft.Data.SqlClient
             connection.HasColumnEncryptionKeyStoreProvidersRegistered ||
             (command is not null && command.HasColumnEncryptionKeyStoreProvidersRegistered);
 
-        internal static void ThrowIfKeyPathIsNotTrustedForServer(string serverName, string keyPath)
+        /// <summary>
+        /// Throws if a trusted key path list that applies to <paramref name="connection"/> does not
+        /// contain <paramref name="keyPath"/>.
+        /// </summary>
+        /// <remarks>
+        /// The list for the connection's current data source applies. After failover, the current
+        /// data source is the partner, which the primary server may have named, so the list for the
+        /// primary data source also applies. Otherwise, a server could avoid the application's list
+        /// by naming a partner that has none.
+        /// </remarks>
+        internal static void ThrowIfKeyPathIsNotTrustedForConnection(SqlConnection connection, string keyPath)
+        {
+            string currentDataSource;
+            string primaryDataSource = null;
+            if (connection.InnerConnection is SqlConnectionInternal innerConnection)
+            {
+                currentDataSource = innerConnection.CurrentDataSource;
+                primaryDataSource = innerConnection.PrimaryDataSource;
+            }
+            else
+            {
+                currentDataSource = connection.DataSource;
+            }
+
+            ThrowIfKeyPathIsNotTrustedForServer(currentDataSource, keyPath);
+
+            if (primaryDataSource is not null &&
+                !string.Equals(primaryDataSource, currentDataSource, StringComparison.OrdinalIgnoreCase))
+            {
+                ThrowIfKeyPathIsNotTrustedForServer(primaryDataSource, keyPath);
+            }
+        }
+
+        private static void ThrowIfKeyPathIsNotTrustedForServer(string serverName, string keyPath)
         {
             // Check against the trusted key paths
             // Get the List corresponding to the connected server
