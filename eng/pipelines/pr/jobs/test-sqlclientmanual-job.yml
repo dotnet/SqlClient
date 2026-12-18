@@ -221,6 +221,9 @@ jobs:
           parameters:
             mode: setup
 
+      - pwsh: Write-Host "##vso[task.setvariable variable=testSetupSucceeded]true"
+        displayName: Mark test setup complete
+
       # Execute TestSqlClientManual target from build.proj
       - task: DotNetCoreCLI@2
         displayName: 'Test: SqlClientManual ${{ parameters.testSet }}'
@@ -245,6 +248,32 @@ jobs:
             -p:TestFramework=${{ parameters.platformDotnet }}
             -p:TestSet=${{ parameters.testSet }}
             -p:TestResultsFolderPath="${{ variables.testResultsPath }}"
+
+      - task: DotNetCoreCLI@2
+        displayName: 'Flaky: SqlClientManual ${{ parameters.testSet }}'
+        condition: and(succeededOrFailed(), eq(variables['testSetupSucceeded'], 'true'))
+        continueOnError: true
+        ${{ if and(eq(parameters.platformOperatingSystem, 'Windows'), parameters.isLocalServer, startsWith(parameters.configDisplayName, 'localhost'), contains(parameters.testSet, '3')) }}:
+          env:
+            SQLCLIENT_NETONLY_REQUIRED: 'true'
+            SQLCLIENT_NETONLY_USER: $(netOnlyUser)
+            SQLCLIENT_NETONLY_DOMAIN: $(netOnlyDomain)
+            SQLCLIENT_NETONLY_PASSWORD: $(netOnlyPassword)
+            SQLCLIENT_NETONLY_CONNECTION_STRING: $(netOnlyConnectionString)
+        inputs:
+          command: build
+          projects: build.proj
+          verbosity: ${{ parameters.dotnetVerbosity }}
+          arguments: >-
+            -t:TestSqlClientManual
+            -p:Configuration=${{ parameters.buildConfiguration }}
+            -p:BuildNumber="$(Build.BuildNumber)"
+            -p:BuildSuffix="${{ parameters.buildSuffix }}"
+            -p:TestFramework=${{ parameters.platformDotnet }}
+            -p:TestSet=${{ parameters.testSet }}
+            -p:TestResultsFolderPath="${{ variables.testResultsPath }}/flaky"
+            -p:TestFilters="category=flaky&category!=failing"
+            -p:TestCodeCoverage=false
 
       - ${{ if and(eq(parameters.platformOperatingSystem, 'Windows'), parameters.isLocalServer, startsWith(parameters.configDisplayName, 'localhost'), contains(parameters.testSet, '3')) }}:
         - template: /eng/pipelines/common/templates/steps/configure-netonly-account-step.yml@self
