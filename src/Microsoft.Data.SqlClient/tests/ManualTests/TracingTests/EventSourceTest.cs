@@ -19,8 +19,6 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         /// Verifies that connection and command traces use the driver's declared event IDs.
         /// </summary>
         // InvalidOperationException: Collection was modified while enumerating listener event IDs.
-        [Trait("category", "flaky")]
-        [Trait("category", "probation")]
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup))]
         public void EventSourceTestAll()
         {

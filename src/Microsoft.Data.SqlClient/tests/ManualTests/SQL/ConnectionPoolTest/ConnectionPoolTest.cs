@@ -258,8 +258,6 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         /// <summary>
         /// Tests if, when max pool size is reached, Open() will block until a connection becomes available
         /// </summary>
-        [Trait("category", "flaky")]
-        [Trait("category", "probation")]
         [ConditionalTheory(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup))]
         [MemberData(nameof(ConnectionPoolAndVersionData))]
         public static async Task MaxPoolWaitForConnectionTest(string connectionString, bool usePoolV2)

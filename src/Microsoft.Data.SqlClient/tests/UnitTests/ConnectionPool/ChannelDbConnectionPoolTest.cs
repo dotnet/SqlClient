@@ -2462,8 +2462,6 @@ namespace Microsoft.Data.SqlClient.UnitTests.ConnectionPool
         /// caller's CTS without consuming any wall-clock time. Advance only after both
         /// cancellation timers are registered, so neither relative deadline can move forward.
         /// </remarks>
-        [Trait("category", "flaky")]
-        [Trait("category", "probation")]
         [Fact]
         public async Task ConcurrentCallers_ShouldTimeoutIndependently()
         {
