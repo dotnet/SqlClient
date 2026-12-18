@@ -65,6 +65,12 @@ namespace Microsoft.Data.SqlClient.PerformanceTests
         public PlaintextLargeDataRunnerJob LargeDataReadRunnerConfig;
         public CommandRunnerJob AlwaysEncryptedLargeDataReadRunnerConfig;
         public RunnerJob MarsOverheadRunnerConfig;
+        /// <summary>Measures fixed-size transfers on a single open connection.</summary>
+        public CommandRunnerJob MarsTransferRunnerConfig;
+        /// <summary>Measures a short query alongside paused readers on the same connection.</summary>
+        public CommandRunnerJob MarsSessionRunnerConfig;
+        /// <summary>Opt-in pooled bursts that can exhaust the pool or starve workers.</summary>
+        public CommandRunnerJob MarsConcurrencyRunnerConfig;
         public RunnerJob ParallelAsyncConnectionRunnerConfig;
         public RunnerJob CancellationTokenReadAsyncRunnerConfig;
         public RunnerJob SequentialXmlReadRunnerConfig;
