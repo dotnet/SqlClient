@@ -14,6 +14,7 @@ using Xunit;
 
 namespace Microsoft.Data.SqlClient.ManualTesting.Tests
 {
+    /// <summary>Verifies schema discovery and identifier handling on a live connection.</summary>
     [Trait("Set", "3")]
     public static class SqlSchemaInfoTest
     {
@@ -42,6 +43,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         [InlineData(true)]
         [InlineData(false)]
         [Trait("category", "flaky")]
+        [Trait("category", "probation")]
         public static void TestGetSchema(bool openTransaction)
         {
             using (SqlConnection conn = DataTestUtility.CreateConnection())
@@ -81,8 +83,8 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                 DataTable metaDataSourceInfo = conn.GetSchema(DbMetaDataCollectionNames.DataSourceInformation);
                 Assert.True(metaDataSourceInfo != null && metaDataSourceInfo.Rows.Count > 0);
 
-                // Act: Read the DataTypes collection, retrying only on deadlocks (see helper).
-                DataTable metaDataTypes = GetDataTypesSchemaWithDeadlockRetry(conn);
+                // Act: Read DataTypes after disposing the optional transaction.
+                DataTable metaDataTypes = DataTypesSchemaReader.Read(conn);
 
                 // Assert: The DataTypes collection is populated and maps tinyint correctly.
                 Assert.True(metaDataTypes != null && metaDataTypes.Rows.Count > 0);
@@ -103,6 +105,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         [InlineData(true)]
         [InlineData(false)]
         [Trait("category", "flaky")]
+        [Trait("category", "probation")]
         public static async Task TestGetSchemaAsync(bool openTransaction)
         {
             using (SqlConnection conn = DataTestUtility.CreateConnection())
@@ -142,8 +145,8 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                 DataTable metaDataSourceInfo = await conn.GetSchemaAsync(DbMetaDataCollectionNames.DataSourceInformation);
                 Assert.True(metaDataSourceInfo != null && metaDataSourceInfo.Rows.Count > 0);
 
-                // Act: Read the DataTypes collection, retrying only on deadlocks (see helper).
-                DataTable metaDataTypes = await GetDataTypesSchemaWithDeadlockRetryAsync(conn);
+                // Act: Read DataTypes after disposing the optional transaction.
+                DataTable metaDataTypes = await DataTypesSchemaReader.ReadAsync(conn);
 
                 // Assert: The DataTypes collection is populated and maps tinyint correctly.
                 Assert.True(metaDataTypes != null && metaDataTypes.Rows.Count > 0);
@@ -224,71 +227,6 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         #endregion
 
         #region UtilityMethodsClasses
-        // SQL Server error number for "Transaction ... chosen as the deadlock victim".
-        private const int DeadlockVictimErrorNumber = 1205;
-
-        // Total attempts (initial call plus retries) for the DataTypes schema read.
-        private const int DataTypesSchemaMaxAttempts = 3;
-
-        // Delay between DataTypes schema read attempts.
-        private static readonly TimeSpan s_dataTypesSchemaRetryDelay =
-            TimeSpan.FromMilliseconds(500);
-
-        /// <summary>
-        /// Reads the DataTypes schema collection synchronously, retrying only when the read is
-        /// chosen as a deadlock victim (error 1205).
-        /// </summary>
-        /// <remarks>
-        /// GetSchema(DataTypes) queries sys.types for table types. CI jobs targeting Azure SQL
-        /// share one database and concurrently run CREATE/DROP TYPE from other tests, so this
-        /// catalog read can be chosen as the deadlock victim. That is environmental contention,
-        /// not a driver defect. Any other error, or a deadlock on the last attempt, propagates.
-        /// </remarks>
-        /// <param name="connection">An open connection.</param>
-        /// <returns>The DataTypes schema collection.</returns>
-        private static DataTable GetDataTypesSchemaWithDeadlockRetry(SqlConnection connection)
-        {
-            for (int attempt = 1; ; attempt++)
-            {
-                try
-                {
-                    return connection.GetSchema(DbMetaDataCollectionNames.DataTypes);
-                }
-                catch (SqlException ex) when (
-                    ex.Number == DeadlockVictimErrorNumber && attempt < DataTypesSchemaMaxAttempts)
-                {
-                    System.Threading.Thread.Sleep(s_dataTypesSchemaRetryDelay);
-                }
-            }
-        }
-
-        /// <summary>
-        /// Reads the DataTypes schema collection asynchronously, retrying only when the read is
-        /// chosen as a deadlock victim (error 1205).
-        /// </summary>
-        /// <remarks>
-        /// See <see cref="GetDataTypesSchemaWithDeadlockRetry(SqlConnection)"/> for why the
-        /// retry exists. Any other error, or a deadlock on the last attempt, propagates.
-        /// </remarks>
-        /// <param name="connection">An open connection.</param>
-        /// <returns>The DataTypes schema collection.</returns>
-        private static async Task<DataTable> GetDataTypesSchemaWithDeadlockRetryAsync(
-            SqlConnection connection)
-        {
-            for (int attempt = 1; ; attempt++)
-            {
-                try
-                {
-                    return await connection.GetSchemaAsync(DbMetaDataCollectionNames.DataTypes);
-                }
-                catch (SqlException ex) when (
-                    ex.Number == DeadlockVictimErrorNumber && attempt < DataTypesSchemaMaxAttempts)
-                {
-                    await Task.Delay(s_dataTypesSchemaRetryDelay);
-                }
-            }
-        }
-
         // primitive implementation of ITypeDescriptorContext to be used with component model APIs
         private class DescriptorContext : ITypeDescriptorContext
         {
