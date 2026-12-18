@@ -32,7 +32,6 @@ namespace Microsoft.Data.SqlClient.ManagedSni
         // Set under DemuxerSync when a receive fails, and consumed by HandleReceiveComplete once
         // it has released the lock.
         private SniMarsHandle[] _sessionsWithFailedReceive;
-        private bool _disposeAfterFailedReceive;
 
         /// <summary>
         /// Connection ID
@@ -238,13 +237,10 @@ namespace Microsoft.Data.SqlClient.ManagedSni
             DemultiplexReceivedPacket(packet, sniErrorCode);
 
             SniMarsHandle[] failedSessions;
-            bool disposeLowerHandle;
             lock (DemuxerSync)
             {
                 failedSessions = _sessionsWithFailedReceive;
-                disposeLowerHandle = _disposeAfterFailedReceive;
                 _sessionsWithFailedReceive = null;
-                _disposeAfterFailedReceive = false;
             }
 
             if (failedSessions == null)
@@ -257,15 +253,6 @@ namespace Microsoft.Data.SqlClient.ManagedSni
             foreach (SniMarsHandle session in failedSessions)
             {
                 session.FailQueuedSends();
-            }
-
-            if (disposeLowerHandle)
-            {
-                lock (DemuxerSync)
-                {
-                    _lowerHandle.Dispose();
-                    _lowerHandle = null;
-                }
             }
         }
 
@@ -360,9 +347,9 @@ namespace Microsoft.Data.SqlClient.ManagedSni
                             SniLoadHandle.LastError = new SniError(SniProviders.SMUX_PROV, 0, SniCommon.InvalidParameterError, Strings.SNI_ERROR_5);
                             HandleReceiveError(packet);
                             SqlClientEventSource.Log.TrySNITraceEvent(nameof(SniMarsConnection), EventType.ERR, "Current Header Session Id {0} not found, MARS Session Id {1} will be destroyed, New SNI error created: {2}", args0: _currentHeader?.sessionId, args1: _lowerHandle?.ConnectionId, args2: sniErrorCode);
-                            // Failing the queued sends returns their packets to the lower handle,
-                            // so HandleReceiveComplete disposes it after that.
-                            _disposeAfterFailedReceive = true;
+                            // The handle is kept after it is disposed: sessions still return their
+                            // packets to its pool, and later sends fail with an error.
+                            _lowerHandle.Dispose();
                             return;
                         }
 

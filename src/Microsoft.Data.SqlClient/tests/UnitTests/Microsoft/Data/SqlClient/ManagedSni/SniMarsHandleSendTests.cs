@@ -89,9 +89,9 @@ namespace Microsoft.Data.SqlClient.UnitTests.ManagedSni
         }
 
         /// <summary>
-        /// A packet for a session that does not exist ends the connection. Asynchronous sends
-        /// queued behind a full send window must complete then too, before the physical handle
-        /// that owns their packets is disposed.
+        /// A packet for a session that does not exist ends the connection and disposes the
+        /// physical handle. Asynchronous sends queued behind a full send window must complete
+        /// then too.
         /// </summary>
         [Fact]
         public async Task SendAsync_PacketForUnknownSessionWithQueuedSends_CompletesQueuedSends()
@@ -119,18 +119,10 @@ namespace Microsoft.Data.SqlClient.UnitTests.ManagedSni
                 Assert.True(
                     await WaitUntilAsync(() => Array.TrueForAll(sent, packet => packet.IsInvalid)));
                 Assert.All(queued, packet => Assert.False(packet.IsInvalid));
-                byte[] header = new byte[SniSmuxHeader.HEADER_LENGTH];
-                new SniSmuxHeader
-                {
-                    SMID = 83,
-                    flags = (byte)SniSmuxFlags.SMUX_ACK,
-                    sessionId = ushort.MaxValue,
-                    length = SniSmuxHeader.HEADER_LENGTH
-                }.Write(header);
 
                 // Act
                 parser.State = TdsParserState.Broken;
-                connection.SendFromPeer(header);
+                connection.SendFromPeer(UnknownSessionHeader());
 
                 // Assert
                 Assert.Equal(TdsEnums.SNI_ERROR, await ReceiveAsync(session));
@@ -194,7 +186,7 @@ namespace Microsoft.Data.SqlClient.UnitTests.ManagedSni
                 // Assert
                 Assert.Equal(TdsEnums.SNI_ERROR, await ReceiveAsync(session));
                 Assert.True(
-                    await WaitUntilAsync(() => !send.IsAlive),
+                    send.Join(s_timeout),
                     "The waiting send was not released after the connection reset.");
                 Assert.Equal(TdsEnums.SNI_ERROR, sendResult);
             }
@@ -263,6 +255,137 @@ namespace Microsoft.Data.SqlClient.UnitTests.ManagedSni
             }
         }
 
+        /// <summary>
+        /// A synchronous send issued after the connection has failed must return the error
+        /// without writing, even when the send window is open.
+        /// </summary>
+        [Fact]
+        public async Task Send_AfterConnectionError_ReturnsErrorWithoutWriting()
+        {
+            // Arrange
+            using LocalConnection connection = new();
+            SniMarsConnection mars = new(connection.Handle);
+            TdsParser parser = new(MARS: true, fAsynchronous: false);
+            TdsParserStateObjectManaged callback = new(parser) { TimeoutTime = long.MaxValue };
+            SniPacket? packet = null;
+            try
+            {
+                Assert.Equal(TdsEnums.SNI_SUCCESS_IO_PENDING, mars.StartReceive());
+                SniMarsHandle session = mars.CreateMarsSession(callback, async: false);
+                parser.State = TdsParserState.Broken;
+                // The peer stops sending but still reads, so a write would succeed.
+                connection.CloseFromPeer();
+                Assert.Equal(TdsEnums.SNI_ERROR, await ReceiveAsync(session));
+                packet = RentDataPacket(session);
+
+                // Act
+                uint result = session.Send(packet);
+
+                // Assert
+                Assert.Equal(TdsEnums.SNI_ERROR, result);
+                // Closing the handle ends the stream, so the peer reads exactly what was written.
+                connection.Handle.Dispose();
+                Assert.Equal(SniSmuxHeader.HEADER_LENGTH, connection.ReceiveUntilCloseFromHandle());
+            }
+            finally
+            {
+                // Cleanup
+                if (packet is not null && !packet.IsInvalid)
+                {
+                    connection.Handle.ReturnPacket(packet);
+                }
+                callback.Dispose();
+                parser._physicalStateObj.Dispose();
+            }
+        }
+
+        /// <summary>
+        /// An asynchronous send issued after the connection has failed must complete with the
+        /// error without writing, even when the send window is open.
+        /// </summary>
+        [Fact]
+        public async Task SendAsync_AfterConnectionError_CompletesWithoutWriting()
+        {
+            // Arrange
+            using LocalConnection connection = new();
+            SniMarsConnection mars = new(connection.Handle);
+            TdsParser parser = new(MARS: true, fAsynchronous: true);
+            TdsParserStateObjectManaged callback = new(parser) { TimeoutTime = long.MaxValue };
+            SniPacket? packet = null;
+            try
+            {
+                Assert.Equal(TdsEnums.SNI_SUCCESS_IO_PENDING, mars.StartReceive());
+                SniMarsHandle session = mars.CreateMarsSession(callback, async: true);
+                parser.State = TdsParserState.Broken;
+                // The peer stops sending but still reads, so a write would succeed.
+                connection.CloseFromPeer();
+                Assert.Equal(TdsEnums.SNI_ERROR, await ReceiveAsync(session));
+                packet = RentDataPacket(session);
+
+                // Act
+                Assert.Equal(TdsEnums.SNI_SUCCESS_IO_PENDING, session.SendAsync(packet));
+
+                // Assert
+                SniPacket sent = packet;
+                Assert.True(await WaitUntilAsync(() => sent.IsInvalid), "The send did not complete.");
+                // Closing the handle ends the stream, so the peer reads exactly what was written.
+                connection.Handle.Dispose();
+                Assert.Equal(SniSmuxHeader.HEADER_LENGTH, connection.ReceiveUntilCloseFromHandle());
+            }
+            finally
+            {
+                // Cleanup
+                if (packet is not null && !packet.IsInvalid)
+                {
+                    connection.Handle.ReturnPacket(packet);
+                }
+                callback.Dispose();
+                parser._physicalStateObj.Dispose();
+            }
+        }
+
+        /// <summary>
+        /// A packet for a session that does not exist disposes the physical handle. A send after
+        /// that must return the error, and its packet must still go back to the pool.
+        /// </summary>
+        [Fact]
+        public void Send_AfterPacketForUnknownSession_ReturnsErrorAndPacket()
+        {
+            // Arrange
+            using LocalConnection connection = new();
+            SniMarsConnection mars = new(connection.Handle);
+            TdsParser parser = new(MARS: true, fAsynchronous: false);
+            TdsParserStateObjectManaged callback = new(parser) { TimeoutTime = long.MaxValue };
+            SniPacket? packet = null;
+            try
+            {
+                Assert.Equal(TdsEnums.SNI_SUCCESS_IO_PENDING, mars.StartReceive());
+                SniMarsHandle session = mars.CreateMarsSession(callback, async: false);
+                packet = RentDataPacket(session);
+                parser.State = TdsParserState.Broken;
+                connection.SendFromPeer(UnknownSessionHeader());
+                Assert.True(connection.WaitForCloseFromHandle(), "The physical handle was not disposed.");
+
+                // Act
+                uint result = session.Send(packet);
+                session.ReturnPacket(packet);
+
+                // Assert
+                Assert.Equal(TdsEnums.SNI_ERROR, result);
+                Assert.True(packet.IsInvalid);
+            }
+            finally
+            {
+                // Cleanup
+                if (packet is not null && !packet.IsInvalid)
+                {
+                    connection.Handle.ReturnPacket(packet);
+                }
+                callback.Dispose();
+                parser._physicalStateObj.Dispose();
+            }
+        }
+
         private static bool IsWaiting(Thread thread) =>
             (thread.ThreadState & System.Threading.ThreadState.WaitSleepJoin) != 0;
 
@@ -271,6 +394,19 @@ namespace Microsoft.Data.SqlClient.UnitTests.ManagedSni
             SniPacket packet = session.RentPacket(SniSmuxHeader.HEADER_LENGTH, dataSize: 1);
             packet.AppendData(new byte[] { 42 }, 1);
             return packet;
+        }
+
+        private static byte[] UnknownSessionHeader()
+        {
+            byte[] header = new byte[SniSmuxHeader.HEADER_LENGTH];
+            new SniSmuxHeader
+            {
+                SMID = 83,
+                flags = (byte)SniSmuxFlags.SMUX_ACK,
+                sessionId = ushort.MaxValue,
+                length = SniSmuxHeader.HEADER_LENGTH
+            }.Write(header);
+            return header;
         }
 
         private static Task<uint> ReceiveAsync(SniMarsHandle session) =>
@@ -315,7 +451,8 @@ namespace Microsoft.Data.SqlClient.UnitTests.ManagedSni
                     tlsFirst: false,
                     hostNameInCertificate: null,
                     serverCertificateFilename: null);
-                _peer = listener.AcceptSocket();
+                using CancellationTokenSource timeout = new(s_timeout);
+                _peer = listener.AcceptSocketAsync(timeout.Token).AsTask().GetAwaiter().GetResult();
                 Assert.Equal(TdsEnums.SNI_SUCCESS, Handle.Status);
             }
 
@@ -329,6 +466,33 @@ namespace Microsoft.Data.SqlClient.UnitTests.ManagedSni
             }
 
             public void SendFromPeer(byte[] bytes) => _peer.Send(bytes);
+
+            /// <summary>
+            /// Ends the peer's side of the stream; the peer still reads what the handle writes.
+            /// </summary>
+            public void CloseFromPeer() => _peer.Shutdown(SocketShutdown.Send);
+
+            /// <summary>
+            /// Reads what the handle writes until the handle is disposed, which ends the stream.
+            /// Returns the number of bytes read, or -1 if the stream does not end in time.
+            /// </summary>
+            public int ReceiveUntilCloseFromHandle()
+            {
+                byte[] buffer = new byte[1024];
+                int total = 0;
+                while (_peer.Poll((int)s_timeout.TotalMicroseconds, SelectMode.SelectRead))
+                {
+                    int read = _peer.Receive(buffer);
+                    if (read == 0)
+                    {
+                        return total;
+                    }
+                    total += read;
+                }
+                return -1;
+            }
+
+            public bool WaitForCloseFromHandle() => ReceiveUntilCloseFromHandle() >= 0;
 
             public void Dispose()
             {

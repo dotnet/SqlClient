@@ -164,19 +164,20 @@ namespace Microsoft.Data.SqlClient.ManagedSni
             {
                 while (true)
                 {
+                    // Once the connection has failed, nothing more is sent, and the peer can no
+                    // longer open the send window.
+                    if (TryGetConnectionError(out SniError connectionError))
+                    {
+                        SqlClientEventSource.Log.TrySNITraceEvent(nameof(SniMarsHandle), EventType.ERR, "MARS Session Id {0}, _sequenceNumber {1}, _sendHighwater {2}, _connectionError found: {3}.", args0: ConnectionId, args1: _sequenceNumber, args2: _sendHighwater, args3: connectionError);
+                        return SniCommon.ReportSNIError(connectionError);
+                    }
+
                     lock (this)
                     {
                         if (_sequenceNumber < _sendHighwater)
                         {
                             break;
                         }
-                    }
-
-                    // The peer can no longer open the send window once the connection has failed.
-                    if (TryGetConnectionError(out SniError connectionError))
-                    {
-                        SqlClientEventSource.Log.TrySNITraceEvent(nameof(SniMarsHandle), EventType.ERR, "MARS Session Id {0}, _sequenceNumber {1}, _sendHighwater {2}, _connectionError found: {3}.", args0: ConnectionId, args1: _sequenceNumber, args2: _sendHighwater, args3: connectionError);
-                        return SniCommon.ReportSNIError(connectionError);
                     }
 
                     SqlClientEventSource.Log.TrySNITraceEvent(nameof(SniMarsHandle), EventType.INFO, "MARS Session Id {0}, _sequenceNumber {1}, _sendHighwater {2}, Waiting for Acknowledgment event.", args0: ConnectionId, args1: _sequenceNumber, args2: _sendHighwater);
@@ -286,9 +287,11 @@ namespace Microsoft.Data.SqlClient.ManagedSni
                     _sendPacketQueue.Enqueue(packet);
                 }
 
+                // A send after the connection has failed is failed here without being written.
+                // SniMarsConnection fails the sends queued before the failure.
+                FailQueuedSends();
                 SendPendingPackets();
                 SqlClientEventSource.Log.TrySNITraceEvent(nameof(SniMarsHandle), EventType.INFO, "MARS Session Id {0}, _sendPacketQueue enqueued, count {1}", args0: ConnectionId, args1: _sendPacketQueue?.Count);
-                FailQueuedSends();
 
                 return TdsEnums.SNI_SUCCESS_IO_PENDING;
             }
