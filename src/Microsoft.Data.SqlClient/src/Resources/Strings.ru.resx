@@ -1203,9 +1203,6 @@
   <data name="SqlProvider_SortOrdinalGreaterThanFieldCount" xml:space="preserve">
     <value>Порядковый номер сортировки {0} в поле {1} превышает общее число полей.</value>
   </data>
-  <data name="IEnumerableOfSqlDataRecordHasNoRows" xml:space="preserve">
-    <value>В перечислении SqlDataRecord нет записей. Чтобы передать имеющий табличное значение параметр table-valued parameter, который не содержит строк, используйте неопределенную ссылку null на значение.</value>
-  </data>
   <data name="SNI_PN0" xml:space="preserve">
     <value>Поставщик HTTP</value>
   </data>

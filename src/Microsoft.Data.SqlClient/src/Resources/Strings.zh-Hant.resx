@@ -1203,9 +1203,6 @@
   <data name="SqlProvider_SortOrdinalGreaterThanFieldCount" xml:space="preserve">
     <value>欄位 {1} 上的排序序數 {0} 超過欄位的總數。</value>
   </data>
-  <data name="IEnumerableOfSqlDataRecordHasNoRows" xml:space="preserve">
-    <value>SqlDataRecord 列舉之中沒有記錄。若要傳送沒有資料列的 table-valued parameter，請使用該值的 null 參考來代替。</value>
-  </data>
   <data name="SNI_PN0" xml:space="preserve">
     <value>HTTP 提供者</value>
   </data>

@@ -1203,9 +1203,6 @@
   <data name="SqlProvider_SortOrdinalGreaterThanFieldCount" xml:space="preserve">
     <value>{1} 필드의 정렬 서수 {0}이(가) 총 필드 수를 초과합니다.</value>
   </data>
-  <data name="IEnumerableOfSqlDataRecordHasNoRows" xml:space="preserve">
-    <value>SqlDataRecord 열거형에 레코드가 없습니다. 행이 없는 table-valued parameter를 보내려면 대신 값에 null 참조를 사용하십시오.</value>
-  </data>
   <data name="SNI_PN0" xml:space="preserve">
     <value>HTTP 공급자</value>
   </data>
