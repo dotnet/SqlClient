@@ -12180,7 +12180,6 @@ namespace Microsoft.Data.SqlClient.Parser
                         case TdsEnums.SQLJSON:
                             string strval = (isSqlType) ? ((SqlString)value).Value : (string)value;
                             ccb = isSqlType ? strval.Length : strval.Length * 2;
-                            ccbStringBytes = Encoding.UTF8.GetByteCount(strval);
                             break;
                         default:
                             ccb = metadata.length;
@@ -12612,8 +12611,7 @@ namespace Microsoft.Data.SqlClient.Parser
                 value, type, actualLength, stateObj, false);
         }
 
-        // For MAX types, this method can only write everything in one big chunk. If multiple
-        // chunk writes needed, please use WritePlpBytes/WritePlpChars
+        // JSON writes its own PLP chunks. GetTerminationTask appends the terminator.
         private Task WriteUnterminatedSqlValue(object value, MetaType type, int actualLength, int codePageByteSize, int offset, TdsParserStateObject stateObj)
         {
             Debug.Assert(((type.NullableType == TdsEnums.SQLXMLTYPE) ||
@@ -12737,10 +12735,7 @@ namespace Microsoft.Data.SqlClient.Parser
                     {
                         if (type.NullableType == TdsEnums.SQLJSON)
                         {
-                            // TODO : Performance and BOM check. For more details see https://github.com/dotnet/SqlClient/issues/2852
-                            byte[] jsonAsBytes = Encoding.UTF8.GetBytes(value.ToString());
-                            WriteInt(jsonAsBytes.Length, stateObj);
-                            return stateObj.WriteByteArray(jsonAsBytes, jsonAsBytes.Length, 0, canAccumulate: false);
+                            return WriteJson(value.ToString(), stateObj);
                         }
                         else if (IsBOMNeeded(type, value))
                         {
@@ -12812,6 +12807,62 @@ namespace Microsoft.Data.SqlClient.Parser
             } // switch
               // return point for accumulated writes, note: non-accumulated writes returned from their case statements
             return null;
+        }
+
+        /// <summary>
+        /// Writes UTF-8 JSON without a BOM. Keep values up to one text buffer on the single
+        /// chunk path to avoid renting and clearing a buffer for small parameters.
+        /// </summary>
+        private Task WriteJson(string json, TdsParserStateObject stateObj)
+        {
+            if (json.Length <= constTextBufferSize)
+            {
+                byte[] bytes = Encoding.UTF8.GetBytes(json);
+                WriteInt(bytes.Length, stateObj);
+                return stateObj.WriteByteArray(bytes, bytes.Length, 0, canAccumulate: false);
+            }
+
+            return NullIfCompletedWriteTask(WriteJsonChunksAsync(json, stateObj));
+        }
+
+        /// <summary>
+        /// Writes one PLP chunk per text buffer, bounding temporary storage independently
+        /// of the JSON length. The caller handles the final PLP terminator.
+        /// </summary>
+        private async Task WriteJsonChunksAsync(string json, TdsParserStateObject stateObj)
+        {
+            Encoding encoding = Encoding.UTF8;
+            int bufferSize = encoding.GetMaxByteCount(constTextBufferSize);
+            byte[] buffer = ArrayPool<byte>.Shared.Rent(bufferSize);
+            try
+            {
+                int offset = 0;
+                while (offset < json.Length)
+                {
+                    int count = Math.Min(constTextBufferSize, json.Length - offset);
+                    // GetBytes is stateless, so keep both halves of a pair in the same chunk.
+                    if (offset + count < json.Length &&
+                        char.IsSurrogatePair(json, offset + count - 1))
+                    {
+                        count--;
+                    }
+
+                    int bytes = encoding.GetBytes(json, offset, count, buffer, 0);
+                    WriteInt(bytes, stateObj);
+                    // A pending packet write borrows our buffer until its task completes.
+                    Task write = stateObj.WriteByteArray(buffer, bytes, 0, canAccumulate: false);
+                    if (write != null)
+                    {
+                        await write.ConfigureAwait(false);
+                    }
+
+                    offset += count;
+                }
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
+            }
         }
 
         private sealed class TdsOutputStream : Stream
@@ -13283,8 +13334,7 @@ namespace Microsoft.Data.SqlClient.Parser
                 value, type, actualLength, stateObj, isDataFeed);
         }
 
-        // For MAX types, this method can only write everything in one big chunk. If multiple
-        // chunk writes needed, please use WritePlpBytes/WritePlpChars
+        // JSON and feeds write their own PLP chunks. GetTerminationTask appends the terminator.
         private Task WriteUnterminatedValue(object value, MetaType type, byte scale, int actualLength, int encodingByteSize, int offset, TdsParserStateObject stateObj, int paramSize, bool isDataFeed)
         {
             Debug.Assert(value != null && (DBNull.Value != value), "unexpected missing or empty object");
@@ -13439,10 +13489,7 @@ namespace Microsoft.Data.SqlClient.Parser
                             {
                                 if (type.NullableType == TdsEnums.SQLJSON)
                                 {
-                                    // TODO : Performance and BOM check. Saurabh
-                                    byte[] jsonAsBytes = Encoding.UTF8.GetBytes((string)value);
-                                    WriteInt(jsonAsBytes.Length, stateObj);
-                                    return stateObj.WriteByteArray(jsonAsBytes, jsonAsBytes.Length, 0, canAccumulate: false);
+                                    return WriteJson((string)value, stateObj);
                                 }
                                 else if (IsBOMNeeded(type, value))
                                 {
