@@ -1408,7 +1408,7 @@
     <value>W lokalizacji określonej w rejestrze znaleziono nieprawidłowy plik SQLUserInstance.dll. Sprawdź, czy funkcja Local Database Runtime serwera SQL Server Express jest poprawnie zainstalowana.</value>
   </data>
   <data name="SNI_TDS8_ApplicationProtocolNotNegotiated" xml:space="preserve">
-    <value>The server did not negotiate the required TLS application protocol '{0}' (negotiated: '{1}'; both in hexadecimal). The connection was closed.</value>
+    <value>Serwer nie wynegocjował wymaganego protokołu TLS aplikacji '{0}' (negocjowane: '{1}'; oba w systemie szesnastkowym). Połączenie zostało zamknięte.</value>
   </data>
   <data name="Snix_Connect" xml:space="preserve">
     <value>Wystąpił błąd związany z siecią lub wystąpieniem podczas nawiązywania połączenia z programem SQL Server. Nie znaleziono serwera lub był on niedostępny. Sprawdź, czy nazwa wystąpienia jest poprawna i czy program SQL Server jest skonfigurowany do zezwalania na połączenia zdalne.</value>
