@@ -1408,7 +1408,7 @@
     <value>在注册表中指定的位置找到了无效的 SQLUserInstance.dll。请验证 SQL Server Express 的 Local Database Runtime 功能是否正确安装。</value>
   </data>
   <data name="SNI_TDS8_ApplicationProtocolNotNegotiated" xml:space="preserve">
-    <value>The server did not negotiate the required TLS application protocol '{0}' (negotiated: '{1}'; both in hexadecimal). The connection was closed.</value>
+    <value>服务器未能协商所需的 TLS 应用协议 '{0}'(协商结果: '{1}';两者均为十六进制)。连接已关闭。</value>
   </data>
   <data name="Snix_Connect" xml:space="preserve">
     <value>在与 SQL Server 建立连接时出现与网络相关的或特定于实例的错误。未找到或无法访问服务器。请验证实例名称是否正确并且 SQL Server 已配置为允许远程连接。</value>
