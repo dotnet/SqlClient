@@ -429,7 +429,7 @@ namespace Microsoft.Data.SqlClient
         /// <returns>A <see cref="T:System.Boolean" /> that indicates if the certificate was able to be verified.</returns>
         private bool VerifyHealthReportAgainstRootCertificate(X509Certificate2Collection signingCerts, X509Certificate2 healthReportCert, out X509ChainStatusFlags chainStatus)
         {
-            var chain = new X509Chain();
+            using var chain = new X509Chain();
             chainStatus = X509ChainStatusFlags.NoError;
 
             foreach (var cert in signingCerts)
