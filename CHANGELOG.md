@@ -6,6 +6,189 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 
 > **Note:** Releases are sorted in reverse chronological order (newest first).
 
+## [Stable Release 8.0.1]
+
+See the [core release notes](release-notes/8.0/8.0.1.md) for platform and dependency details.
+
+### Changed
+
+#### Configured certificate validation also applies to login-only TLS
+
+*What Changed:*
+
+- With `Encrypt=Optional`, `ServerCertificate` is now checked during login-only TLS when
+  `TrustServerCertificate=false`, before the login packet is sent. A configured certificate
+  also requires TLS: an unencrypted connection fails with the existing encryption-not-supported
+  error rather than silently ignoring the certificate.
+  ([#5164](https://github.com/dotnet/SqlClient/pull/5164),
+  [#5182](https://github.com/dotnet/SqlClient/pull/5182))
+
+*Who Benefits:*
+
+- Applications relying on an explicitly configured server certificate receive the same
+  validation in login-only and full-session TLS.
+
+*Impact:*
+
+- **Intentional compatibility change:** affected `Open`/`OpenAsync` calls now fail for a
+  mismatched, unreadable, or invalid certificate file, or when no TLS can be negotiated.
+  Correct the certificate configuration rather than depending on it being ignored.
+  Matching certificates, connections without `ServerCertificate`, and existing Mandatory,
+  Strict, access-token, and `TrustServerCertificate=true` behavior are unchanged.
+
+#### Restored default failover-partner alternation after login errors
+
+*What Changed:*
+
+- `Switch.Microsoft.Data.SqlClient.UseLegacyFailoverAlternationOnLoginSqlErrors` now defaults
+  to `true`, restoring partner alternation after login-phase SQL errors when the parser is
+  not closed. This restores behavior changed in 7.1.
+  ([#5029](https://github.com/dotnet/SqlClient/issues/5029),
+  [#5138](https://github.com/dotnet/SqlClient/pull/5138),
+  [#5204](https://github.com/dotnet/SqlClient/pull/5204))
+
+*Who Benefits:*
+
+- Applications using `Failover Partner` for database mirroring can reach the new primary
+  after a role change instead of stopping on a login error from the other partner.
+  This also addresses the reported listenerless Basic Availability Group scenario.
+
+*Impact:*
+
+- The restored default applies to `Open` and `OpenAsync`. Explicitly set the switch to `false`
+  before using SqlClient to retain the 7.1 login-error guard; its value is cached on first use.
+  Existing terminal authentication-error and timeout stop conditions remain unchanged.
+
+#### Localized authentication diagnostics
+
+- Nine additional authentication diagnostics are translated across all 13 Abstractions
+  satellite resource sets, and existing translations are refreshed. Authentication contracts
+  and exception types are unchanged; exact localized message text can change.
+  See the Abstractions companion notes.
+  ([#5190](https://github.com/dotnet/SqlClient/pull/5190),
+  [#5198](https://github.com/dotnet/SqlClient/pull/5198))
+
+#### Azure extension dependencies
+
+- Updated `Microsoft.IdentityModel.JsonWebTokens` and
+  `Microsoft.IdentityModel.Protocols.OpenIdConnect` to `8.25.0` in the Azure extension,
+  which uses them for Azure attestation token validation. See the Azure companion notes.
+  ([#5195](https://github.com/dotnet/SqlClient/pull/5195))
+
+#### Updated .NET dependencies
+
+- Updated .NET package dependency minimums from `10.0.15` to `10.0.16`,
+  including `System.Text.Json` for net462 and netstandard2.0 to address
+  [CVE-2026-128145](https://github.com/advisories/GHSA-jhxf-6qff-p2jg).
+  The companion packages also update their applicable dependency minimums; target frameworks
+  and public APIs are unchanged.
+  ([#5230](https://github.com/dotnet/SqlClient/pull/5230),
+  [#5232](https://github.com/dotnet/SqlClient/pull/5232))
+
+#### Removed Microsoft.Bcl.Cryptography dependency on .NET 10
+
+- The net10.0 package asset no longer depends on `Microsoft.Bcl.Cryptography`, because .NET 10
+  includes the APIs it supplies. The net462 and netstandard2.0 dependencies are unchanged.
+  ([#5304](https://github.com/dotnet/SqlClient/pull/5304),
+  [#5307](https://github.com/dotnet/SqlClient/pull/5307))
+
+### Fixed
+
+- Fixed unread data carrying over from PRELOGIN into the TLS handshake. The driver now
+  rejects unread bytes, incomplete packet payloads, and partial headers before starting
+  TLS. This includes partial packets held by the packet multiplexer.
+  Strict mode is unchanged because it establishes TLS before PRELOGIN.
+  ([#5167](https://github.com/dotnet/SqlClient/pull/5167),
+  [#5278](https://github.com/dotnet/SqlClient/pull/5278))
+
+- Fixed asynchronous reads of large `nvarchar(max)` values that could return corrupted
+  text, throw `ArgumentException`, or hang when the TDS packet ID wraps to zero. This
+  affects packet multiplexing when both `Switch.Microsoft.Data.SqlClient.UseCompatibilityAsyncBehaviour`
+  and `Switch.Microsoft.Data.SqlClient.UseCompatibilityProcessSni` are `false`.
+  Synchronous reads are unchanged.
+  ([#4925](https://github.com/dotnet/SqlClient/issues/4925),
+  [#4973](https://github.com/dotnet/SqlClient/pull/4973),
+  [#5256](https://github.com/dotnet/SqlClient/pull/5256))
+
+- Fixed `SqlDataReader.GetFieldValue<byte[]>` and `GetFieldValueAsync<byte[]>` throwing
+  `InvalidCastException` for native `json` columns. Each read returns an independent array
+  of UTF-8 bytes. Reading bytes first avoids allocating a string. String reads and the
+  default field type are unchanged.
+  See [the JSON byte-read sample](doc/samples/SqlDataReader_GetFieldValue_Json.cs).
+  ([#4758](https://github.com/dotnet/SqlClient/issues/4758),
+  [#5178](https://github.com/dotnet/SqlClient/pull/5178),
+  [#5266](https://github.com/dotnet/SqlClient/pull/5266))
+
+- Fixed SQL error 8525 when reusing a pooled connection after a distributed
+  `TransactionScope` completes with
+  `Switch.Microsoft.Data.SqlClient.EnableTransactionIsolationLevelReset=true`. The driver
+  now clears the completed enlistment before resetting the session to `READ COMMITTED`.
+  The switch remains opt-in. (Windows/MSDTC only)
+  ([#5193](https://github.com/dotnet/SqlClient/issues/5193),
+  [#5223](https://github.com/dotnet/SqlClient/pull/5223),
+  [#5282](https://github.com/dotnet/SqlClient/pull/5282))
+
+- Fixed intermittent SQL Browser (SSRP) timeouts when thread pool workers were busy.
+  Synchronous UDP requests now use socket timeouts instead of blocking a worker while
+  waiting for asynchronous I/O to complete. (net10.0, managed SNI only)
+  ([#5252](https://github.com/dotnet/SqlClient/pull/5252),
+  [#5288](https://github.com/dotnet/SqlClient/pull/5288))
+
+- Fixed cached Always Encrypted column encryption keys bypassing
+  `SqlConnection.ColumnEncryptionTrustedMasterKeyPaths` validation. Key loads now check the
+  configured trust policy before cache reuse and recheck it after waiting for another key load.
+  A cached key no longer authorizes an untrusted master-key path or overrides a subsequent
+  trust-policy change. No public API is added.
+  ([#5160](https://github.com/dotnet/SqlClient/pull/5160),
+  [#5210](https://github.com/dotnet/SqlClient/pull/5210))
+
+- Fixed out-of-range table references in browse-mode result metadata surfacing as
+  `IndexOutOfRangeException`. COLINFO table numbers exceeding the preceding TABNAME entries
+  now produce the existing corrupted-stream parsing error (`InvalidOperationException`).
+  Responses without TABNAME, valid metadata, and connection cleanup are unchanged.
+  ([#5161](https://github.com/dotnet/SqlClient/pull/5161),
+  [#5169](https://github.com/dotnet/SqlClient/pull/5169))
+
+- Fixed malformed Always Encrypted enclave-attestation responses allocating or copying
+  components before their lengths were validated. HGS, Azure, and None attestation now
+  reject truncated components and negative, oversized, or inconsistent lengths before
+  allocating or copying the corresponding component buffers.
+  HGS report-package sizes must be self-consistent. Valid responses retain the existing
+  cryptographic verification and session caching; malformed responses fail through the
+  existing attestation-error paths.
+  ([#5162](https://github.com/dotnet/SqlClient/pull/5162),
+  [#5173](https://github.com/dotnet/SqlClient/pull/5173))
+
+- Fixed malformed legacy non-PLP `image`, `text`, and `ntext` lengths above `int.MaxValue`
+  wrapping to negative values. These lengths now produce a corrupted-TDS parsing error
+  before value-buffer allocation. Valid values retain exact-size, single-buffer
+  materialization; sequential streaming and PLP handling are unchanged. This does not
+  introduce incremental buffer growth or a smaller materialization limit.
+  ([#5163](https://github.com/dotnet/SqlClient/pull/5163),
+  [#5187](https://github.com/dotnet/SqlClient/pull/5187))
+
+- Fixed the opt-in V2 connection pool (`Switch.Microsoft.Data.SqlClient.UseConnectionPoolV2`)
+  remaining below `Min Pool Size` when a pool clear or connection removal raced the end of
+  background warmup. The pool now rechecks the minimum after warmup finishes and restarts
+  warmup when needed. The default connection pool is unchanged.
+  ([#5238](https://github.com/dotnet/SqlClient/issues/5238),
+  [#5239](https://github.com/dotnet/SqlClient/pull/5239),
+  [#5296](https://github.com/dotnet/SqlClient/pull/5296))
+
+- Fixed configurable retry logic sharing one non-thread-safe `Random` instance across cloned
+  exponential, incremental, and fixed retry interval enumerators. Concurrent retries no longer
+  corrupt that shared state, which could produce repeated or zero random delay components.
+  ([#5246](https://github.com/dotnet/SqlClient/issues/5246),
+  [#5247](https://github.com/dotnet/SqlClient/pull/5247),
+  [#5299](https://github.com/dotnet/SqlClient/pull/5299))
+
+### Companion packages
+
+- Released Microsoft.Data.SqlClient.AlwaysEncrypted.AzureKeyVaultProvider 8.0.1 with an updated .NET dependency. See [release notes](release-notes/add-ons/AzureKeyVaultProvider/8.0/8.0.1.md).
+- Released Microsoft.Data.SqlClient.Extensions.Abstractions 8.0.1 with additional translated authentication diagnostics and an updated .NET dependency. See [release notes](release-notes/Extensions/Abstractions/8.0/8.0.1.md).
+- Released Microsoft.Data.SqlClient.Extensions.Azure 8.0.1 with IdentityModel dependencies updated to 8.25.0 and updated .NET dependencies. See [release notes](release-notes/Extensions/Azure/8.0/8.0.1.md).
+- Released Microsoft.Data.SqlClient.Internal.Logging 8.0.1. See [release notes](release-notes/Internal/Logging/8.0/8.0.1.md).
+
 ## [Stable Release 7.0.5] - 2026-12-16
 
 See the [core release notes](release-notes/7.0/7.0.5.md) for platform and dependency details.
