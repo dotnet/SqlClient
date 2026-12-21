@@ -68,6 +68,9 @@ namespace Microsoft.Data.SqlClient.ManagedSni
                     throw new SocketException();
                 }
 
+                // SSRP supplies the TCP port, not a new host. ServerName can differ from
+                // the configured name (for example, an alias or virtual name). MC-SQLR
+                // does not require matching InstanceName; a match would not authenticate the reply.
                 string serverMessage = Encoding.ASCII.GetString(responsePacket, 3, responsePacket.Length - 3);
 
                 string[] elements = serverMessage.Split(SemicolonSeparator);
@@ -164,6 +167,15 @@ namespace Microsoft.Data.SqlClient.ManagedSni
         /// <summary>
         /// Sends request to server, and receives response from server by UDP.
         /// </summary>
+        /// <remarks>
+        /// Managed SNI applies the IP address preference to discovery and can query addresses
+        /// in parallel. It selects a response before parsing it and extracts only the port for
+        /// a named-instance TCP lookup. Native SNI queries up to 64 resolved addresses without
+        /// applying that preference to SSRP and parses transport entries from the first
+        /// readable socket. Native SNI also uses the reply's server name for local and cluster
+        /// handling, not as a TCP redirect. For ordinary named-instance TCP connections, both
+        /// use the configured host after any applicable alias resolution and the discovered port.
+        /// </remarks>
         /// <param name="browserHostname">UDP server hostname</param>
         /// <param name="port">UDP server port</param>
         /// <param name="requestPacket">request packet</param>
@@ -363,6 +375,9 @@ namespace Microsoft.Data.SqlClient.ManagedSni
                     client.Send(requestPacket, requestPacket.Length, endPoint);
 
                     SqlClientEventSource.Log.TrySNITraceEvent(nameof(SsrpClient), EventType.INFO, "Waiting for UDP Client to fetch Port info.");
+                    // MC-SQLR does not require the reply's source endpoint to match the
+                    // query destination. Matching would not authenticate the reply, and
+                    // enforcing it needs compatibility testing on multi-homed and clustered hosts.
                     IPEndPoint remoteEndPoint = null;
                     result.ResponsePacket = client.Receive(ref remoteEndPoint);
                     SqlClientEventSource.Log.TrySNITraceEvent(nameof(SsrpClient), EventType.INFO, "Received Port info from UDP Client.");
