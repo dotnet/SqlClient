@@ -26,66 +26,66 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             _connStr = DataTestUtility.TCPConnectionString;
         }
 
+        /// <summary>
+        /// Verifies that streaming binary, text and XML parameters produces the expected output
+        /// for the current build configuration.
+        /// </summary>
         [Trait("category", "flaky")]
-        [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup), nameof(DataTestUtility.IsNotAzureSynapse))]
+        [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup),
+            nameof(DataTestUtility.IsNotAzureSynapse))]
         public void StreamInputParameterTest()
         {
-            Assert.True(RunTestAndCompareWithBaseline());
-        }
-
-        private bool RunTestAndCompareWithBaseline()
-        {
-            CultureInfo previousCulture = Thread.CurrentThread.CurrentCulture;
-            Thread.CurrentThread.CurrentCulture = new CultureInfo("en-US");
-            try
-            {
-            string outputPath = "StreamInputParameter.out";
-            string baselinePath;
+            // Arrange
+            const string OutputPath = "StreamInputParameter.out";
+            // Only Debug builds exercise the AsyncDebugScope scenarios.
 #if DEBUG
-            baselinePath = "StreamInputParameter_DebugMode.bsl";
+            const string BaselinePath = "StreamInputParameter_DebugMode.bsl";
 #else
-            baselinePath = "StreamInputParameter_ReleaseMode.bsl";
+            const string BaselinePath = "StreamInputParameter_ReleaseMode.bsl";
 #endif
 
-            var fstream = new FileStream(outputPath, FileMode.Create, FileAccess.Write, FileShare.Read);
-            var swriter = new StreamWriter(fstream, Encoding.UTF8);
-            var twriter = new TvpTest.CarriageReturnLineFeedReplacer(swriter);
-            Console.SetOut(twriter);
+            // Act
+            CaptureOutput(OutputPath);
 
-            // Print header to match baseline (original RunTest() printed this)
-            Console.WriteLine("Starting test 'TvpTest'");
+            // Assert
+            string diff = FindDiffFromBaseline(BaselinePath, OutputPath);
+            Assert.True(
+                string.IsNullOrEmpty(diff),
+                "Stream input parameter output differs from the baseline:\n" +
+                $"Baseline: {Path.GetFullPath(BaselinePath)}\n" +
+                $"Output: {Path.GetFullPath(OutputPath)}\n{diff}");
+        }
 
-            // Run Test
-            StreamInputParam.Run(_connStr);
-
-            Console.Out.Flush();
-            Console.Out.Dispose();
-
-            // Recover the standard output stream
-            StreamWriter standardOutput = new(Console.OpenStandardOutput());
-            standardOutput.AutoFlush = true;
-            Console.SetOut(standardOutput);
-
-            // Compare output file
-            var comparisonResult = FindDiffFromBaseline(baselinePath, outputPath);
-
-            if (string.IsNullOrEmpty(comparisonResult))
+        /// <summary>
+        /// Captures normalized console output for comparison without closing the runner's writer.
+        /// </summary>
+        /// <param name="outputPath">The file to overwrite with the streaming test output.</param>
+        private void CaptureOutput(string outputPath)
+        {
+            CultureInfo previousCulture = Thread.CurrentThread.CurrentCulture;
+            TextWriter previousOutput = Console.Out;
+            using var writer = new TvpTest.CarriageReturnLineFeedReplacer(
+                new StreamWriter(outputPath, append: false, Encoding.UTF8));
+            try
             {
-                return true;
-            }
+                Thread.CurrentThread.CurrentCulture = new CultureInfo("en-US");
+                Console.SetOut(writer);
 
-            Console.WriteLine("StreamInputParameterTest Failed!");
-            Console.WriteLine("Please compare baseline: {0} with output: {1}", Path.GetFullPath(baselinePath), Path.GetFullPath(outputPath));
-            Console.WriteLine("Comparison Results:");
-            Console.WriteLine(comparisonResult);
-            return false;
+                // The baseline retains the header from the original TVP test.
+                Console.WriteLine("Starting test 'TvpTest'");
+                StreamInputParam.Run(_connStr);
             }
             finally
             {
+                Console.SetOut(previousOutput);
                 Thread.CurrentThread.CurrentCulture = previousCulture;
             }
         }
 
+        /// <summary>Compares the captured output with the baseline line by line.</summary>
+        /// <param name="baselinePath">The expected output file.</param>
+        /// <param name="outputPath">The captured output file.</param>
+        /// <returns>The differences, or an empty string when the files match.</returns>
         private static string FindDiffFromBaseline(string baselinePath, string outputPath)
         {
             var expectedLines = File.ReadAllLines(baselinePath);
@@ -101,32 +101,20 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             {
                 if (!expectedLines[lineNo].Equals(outputLines[lineNo]))
                 {
-                    comparisonSb.AppendFormat("** DIFF at line {0} \n", lineNo);
-                    comparisonSb.AppendFormat("A : {0} \n", outputLines[lineNo]);
-                    comparisonSb.AppendFormat("E : {0} \n", expectedLines[lineNo]);
+                    comparisonSb.AppendLine($"** DIFF at line {lineNo + 1}");
+                    comparisonSb.AppendLine($"Actual: {outputLines[lineNo]}");
+                    comparisonSb.AppendLine($"Expected: {expectedLines[lineNo]}");
                 }
             }
 
-            var startIndex = findDiffLength - 1;
-            if (startIndex < 0)
+            if (expectedLength != outputLength)
             {
-                startIndex = 0;
-            }
-
-            if (findDiffLength < expectedLength)
-            {
-                comparisonSb.AppendFormat("** MISSING \n");
-                for (var lineNo = startIndex; lineNo < expectedLength; lineNo++)
+                bool missing = expectedLength > outputLength;
+                string[] longerFile = missing ? expectedLines : outputLines;
+                comparisonSb.AppendLine(missing ? "** MISSING" : "** EXTRA");
+                for (var lineNo = findDiffLength; lineNo < longerFile.Length; lineNo++)
                 {
-                    comparisonSb.AppendFormat("{0} : {1}", lineNo, expectedLines[lineNo]);
-                }
-            }
-            if (findDiffLength < outputLength)
-            {
-                comparisonSb.AppendFormat("** EXTRA \n");
-                for (var lineNo = startIndex; lineNo < outputLength; lineNo++)
-                {
-                    comparisonSb.AppendFormat("{0} : {1}", lineNo, outputLines[lineNo]);
+                    comparisonSb.AppendLine($"{lineNo + 1}: {longerFile[lineNo]}");
                 }
             }
 
