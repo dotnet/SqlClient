@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for more information.
 
 using System.Configuration;
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using System.Runtime.ExceptionServices;
@@ -21,6 +22,11 @@ namespace Microsoft.Data.SqlClient;
 /// </remarks>
 internal sealed class SqlAuthenticationProviderRegistry
 {
+    /// <summary>
+    /// The maximum time a public provider lookup waits for another thread's bootstrap.
+    /// </summary>
+    private static readonly TimeSpan s_defaultBootstrapWaitTimeout = TimeSpan.FromSeconds(30);
+
     #region Private Fields
 
     /// <summary>
@@ -30,6 +36,9 @@ internal sealed class SqlAuthenticationProviderRegistry
 
     /// <summary>Indicates bootstrap is executing, allowing reentrant registry access.</summary>
     private bool _bootstrapInProgress;
+
+    /// <summary>The managed thread performing bootstrap, or zero when bootstrap is idle.</summary>
+    private int _bootstrapThreadId;
 
     /// <summary>
     /// Identifies the thread executing the configured initializer, or zero when none is running.
@@ -104,18 +113,47 @@ internal sealed class SqlAuthenticationProviderRegistry
     /// <returns>
     /// The provider, or null if none is registered, including after a recoverable bootstrap failure.
     /// </returns>
+    /// <exception cref="TimeoutException">
+    /// Another thread's bootstrap did not complete within the default 30-second wait.
+    /// </exception>
     /// <remarks>
-    /// Recoverable failures, including cached bootstrap failures, emit actionable diagnostic
-    /// traces.
+    /// Recoverable failures, including cached bootstrap failures, are not thrown; they emit
+    /// actionable diagnostic traces. Fatal runtime exceptions, such as
+    /// <see cref="OutOfMemoryException"/>, propagate unchanged.
     /// </remarks>
     internal static SqlAuthenticationProvider? GetProvider(
         SqlAuthenticationMethod authenticationMethod)
+        => GetProvider(authenticationMethod, s_defaultBootstrapWaitTimeout);
+
+    /// <summary>
+    /// Gets the registered provider after waiting up to the supplied time for bootstrap.
+    /// </summary>
+    /// <param name="authenticationMethod">The authentication method to look up.</param>
+    /// <param name="bootstrapWaitTimeout">
+    /// The maximum time to wait for another thread's bootstrap.
+    /// </param>
+    /// <returns>
+    /// The provider, or null if none is registered, including after a recoverable bootstrap failure.
+    /// </returns>
+    /// <exception cref="TimeoutException">
+    /// Another thread's bootstrap did not complete within <paramref name="bootstrapWaitTimeout"/>.
+    /// </exception>
+    /// <remarks>
+    /// Recoverable failures, including cached bootstrap failures, are not thrown; they emit
+    /// actionable diagnostic traces. Fatal runtime exceptions, such as
+    /// <see cref="OutOfMemoryException"/>, propagate unchanged.
+    /// </remarks>
+    internal static SqlAuthenticationProvider? GetProvider(
+        SqlAuthenticationMethod authenticationMethod,
+        TimeSpan bootstrapWaitTimeout)
     {
         try
         {
-            Instance.EnsureBootstrapped();
+            Instance.EnsureBootstrapped(bootstrapWaitTimeout: bootstrapWaitTimeout);
         }
-        catch (Exception e) when (ExceptionHelpers.IsRecoverableException(e))
+        catch (Exception e)
+        when (e is not BootstrapWaitTimeoutException &&
+              ExceptionHelpers.IsRecoverableException(e))
         {
             SqlClientEventSource.Log.TryTraceEvent(
                 "SqlAuthenticationProvider.GetProvider bootstrap failed for {0}; checking " +
@@ -176,10 +214,10 @@ internal sealed class SqlAuthenticationProviderRegistry
     {
         try
         {
-            // Start configuration first; concurrent bootstrap may still be publishing providers.
+            // Start configuration without waiting if another thread is already bootstrapping.
             try
             {
-                Instance.EnsureBootstrapped();
+                Instance.EnsureBootstrapped(waitForBootstrap: false);
             }
             catch (Exception e)
             when (!Instance.IsInvokingConfiguredInitializer &&
@@ -389,8 +427,16 @@ internal sealed class SqlAuthenticationProviderRegistry
     /// <param name="loadAzureAssembly">
     /// The Azure assembly loader, or null to use the production loader with identity validation.
     /// </param>
+    /// <param name="bootstrapWaitTimeout">
+    /// The maximum time a concurrent caller waits, or <see langword="null"/> to use the default
+    /// 30-second wait.
+    /// </param>
+    /// <param name="waitForBootstrap">
+    /// Whether a non-owner should wait; false for registration paths that must remain available.
+    /// </param>
     /// <remarks>
-    /// Concurrent and reentrant access observes published state while bootstrap is in progress.
+    /// Other threads wait for bootstrap completion; reentrant access by its owner observes
+    /// published state. SetProvider opts out of waiting so callbacks can register providers.
     /// Recoverable configuration failures are traced without preventing Azure discovery.
     /// Completed bootstrap does not retry failed configuration or optional discovery.
     /// Unexpected recoverable bootstrap failures are cached and rethrown internally.
@@ -400,18 +446,48 @@ internal sealed class SqlAuthenticationProviderRegistry
     #pragma warning disable IL2026, IL3050
     internal void EnsureBootstrapped(
         Func<string, object?>? getSection = null,
-        Func<Assembly?>? loadAzureAssembly = null)
+        Func<Assembly?>? loadAzureAssembly = null,
+        TimeSpan? bootstrapWaitTimeout = null,
+        bool waitForBootstrap = true)
     {
+        TimeSpan waitTimeout = bootstrapWaitTimeout ?? s_defaultBootstrapWaitTimeout;
         lock (_sync)
         {
             // Cached failures take precedence over in-progress or completed bootstrap state.
             _bootstrapFailure?.Throw();
-            // Waiting here would deadlock callbacks that wait for cross-thread registry access.
-            if (_bootstrapCompleted || _bootstrapInProgress)
+            if (_bootstrapCompleted)
             {
                 return;
             }
+
+            if (_bootstrapInProgress)
+            {
+                if (!waitForBootstrap || _bootstrapThreadId == Environment.CurrentManagedThreadId)
+                {
+                    return;
+                }
+
+                Stopwatch waitTimer = Stopwatch.StartNew();
+                while (_bootstrapInProgress)
+                {
+                    TimeSpan remaining = waitTimeout - waitTimer.Elapsed;
+                    if (remaining <= TimeSpan.Zero)
+                    {
+                        throw new BootstrapWaitTimeoutException(waitTimeout);
+                    }
+
+                    Monitor.Wait(_sync, remaining);
+                    _bootstrapFailure?.Throw();
+                }
+                _bootstrapFailure?.Throw();
+                if (_bootstrapCompleted)
+                {
+                    return;
+                }
+            }
+
             _bootstrapInProgress = true;
+            _bootstrapThreadId = Environment.CurrentManagedThreadId;
         }
         try
         {
@@ -452,10 +528,29 @@ internal sealed class SqlAuthenticationProviderRegistry
             lock (_sync)
             {
                 _bootstrapInProgress = false;
+                _bootstrapThreadId = 0;
+                Monitor.PulseAll(_sync);
             }
         }
     }
     #pragma warning restore IL2026, IL3050
+
+    /// <summary>
+    /// Signals that authentication bootstrap did not complete before a caller's deadline.
+    /// </summary>
+    private sealed class BootstrapWaitTimeoutException : TimeoutException
+    {
+        /// <summary>
+        /// Creates a timeout error that distinguishes an incomplete registry from a missing provider.
+        /// </summary>
+        /// <param name="timeout">The elapsed bootstrap wait limit.</param>
+        internal BootstrapWaitTimeoutException(TimeSpan timeout)
+            : base($"Authentication provider bootstrap did not complete within {timeout.TotalSeconds:0.###} seconds. " +
+                "A bootstrap callback may be waiting for work that requires the authentication registry. " +
+                "Avoid waiting for registry-dependent work inside bootstrap callbacks.")
+        {
+        }
+    }
 
     /// <summary>Loads the Azure extension with the same identity checks as attestation.</summary>
     /// <returns>The trusted Azure assembly, or null if it is unavailable.</returns>

@@ -141,6 +141,10 @@ See the LICENSE file in the project root for more information.
       <summary>Gets an authentication provider by method.</summary>
       <param name="authenticationMethod">The authentication method.</param>
       <returns>The authentication provider or <see langword="null" /> if no provider is registered.</returns>
+      <exception cref="T:System.TimeoutException">
+        A concurrent lookup waits for bootstrap to finish, but bootstrap remains in progress beyond
+        the fixed 30-second provider-lookup wait limit.
+      </exception>
       <remarks>
         Bootstraps the registry on first access. Explicit registration in trimmed and NativeAOT
         applications requires disabling configuration and Azure discovery at publish time.
@@ -159,12 +163,17 @@ See the LICENSE file in the project root for more information.
         Unaffected successfully registered providers remain usable.
         Register an application provider as a workaround, or correct the reported configuration
         or package version problem and restart the application to retry bootstrap.
+        Concurrent calls wait for bootstrap to finish for up to 30 seconds. If bootstrap remains
+        in progress, the call throws <see cref="T:System.TimeoutException" /> with a message that
+        distinguishes an incomplete bootstrap from a missing provider. The timeout is fixed and is
+        independent of any connection timeout. The thread performing bootstrap is not subject to
+        this wait limit.
         <para>
-          User callbacks execute outside the lookup/publication lock. Concurrent or reentrant
-          registration changes cause replacement to recheck precedence and retry callbacks.
-          During bootstrap, concurrent and reentrant lookups see only providers published so far;
-          a method not initialized yet can return null. During replacement, lookups retain the
-          previous provider until successful publication.
+          User callbacks execute outside the lookup/publication lock. A lookup reentered on the
+          bootstrap thread can observe providers published so far; a method not initialized yet
+          can return null. Other threads wait for bootstrap completion. Initializers and provider
+          callbacks must not wait for work that requires the unfinished authentication registry.
+          During replacement, lookups retain the previous provider until successful publication.
         </para>
       </remarks>
     </GetProvider>
@@ -205,9 +214,8 @@ See the LICENSE file in the project root for more information.
           false on recoverable registration errors, even if the initializer waits for that work.
           The marker is cleared when Initialize returns or throws; asynchronous work is not
           awaited. GetProvider does not use this thread-ID check.
-          Concurrent bootstrap access observes published state without waiting for
-          initialization to finish; later configuration registrations can replace application
-          registrations made during bootstrap.
+          SetProvider does not wait for a bootstrap already in progress, so a registration made
+          during bootstrap can still be replaced by a later configuration registration.
         </para>
       </remarks>
     </SetProvider>

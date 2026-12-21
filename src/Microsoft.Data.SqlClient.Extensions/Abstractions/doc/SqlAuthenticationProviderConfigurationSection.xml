@@ -43,7 +43,7 @@ See the LICENSE file in the project root for more information.
           Activation failures are retained and traced again when affected methods are looked up.
           Unexpected recoverable bootstrap failures are also cached and traced again.
           Subsequent calls to
-          <see cref="SqlAuthenticationProvider.GetProvider"/> can still return successfully
+          <see cref="M:Microsoft.Data.SqlClient.SqlAuthenticationProvider.GetProvider(Microsoft.Data.SqlClient.SqlAuthenticationMethod)"/> can still return successfully
           registered providers, and <see cref="SqlAuthenticationProvider.SetProvider"/> can
           register application providers without retrying bootstrap. Configuration registrations
           retain precedence. Correct the configuration and restart the application to retry

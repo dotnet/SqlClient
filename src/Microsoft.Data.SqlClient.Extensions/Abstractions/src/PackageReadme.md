@@ -39,6 +39,13 @@ Configuration and optional discovery are attempted once after normal completion 
 failure. Fatal bootstrap failures propagate without being cached by the registry; if execution
 continues, a later access can retry bootstrap and repeat earlier side effects. Register an application
 provider as a workaround for a recoverable failure, or correct the cause and restart the application.
+Public `GetProvider` calls that arrive during bootstrap wait for it to finish, with a fixed
+30-second limit. Connection opens use the same fixed wait, independent of `Connect Timeout`, so an
+open waiting on another thread's bootstrap can exceed its configured timeout. The thread performing
+bootstrap is not subject to this wait limit. A timeout throws a
+distinct `TimeoutException` rather than returning a result from a partially initialized registry.
+Initializers and provider callbacks must not wait for work that requires the unfinished registry;
+`SetProvider` remains available during bootstrap without waiting.
 
 Authentication configuration, activation and registration exception messages use this package's
 resources. Messages without a satellite translation fall back to neutral English. Standard
@@ -180,8 +187,9 @@ It is a synchronous execution check, not proof that the initializer caused a cal
   `Initialize()` is running. The thread marker is cleared when `Initialize()` returns or throws.
   Queued work and async-void continuations are not awaited, and their failures are not automatically
   captured as initializer failures. Complete required registrations synchronously before returning.
-- `GetProvider` does not use this thread-ID check. Concurrent and reentrant lookups observe providers
-  published so far without waiting for initializer completion.
+- `GetProvider` does not use this thread-ID check. Same-thread reentrant lookups can observe
+  providers published so far; other-thread calls wait for bootstrap completion, up to 30 seconds.
+  Initializers and provider callbacks must not wait for work that requires the unfinished registry.
 
 Merge the following example into the application's app.config, replacing
 `ExampleAuthenticationProvider, ExampleApp` with the assembly-qualified name of an

@@ -1862,6 +1862,7 @@ The following example creates a <xref:Microsoft.Data.SqlClient.SqlConnection>, o
         <list type="bullet">
           <item><description>Cannot open a connection without specifying a data source or server.</description></item>
           <item><description>The connection is already open.</description></item>
+          <item><description>A connection was not available from the connection pool before the connection timeout elapsed.</description></item>
         </list>
       </exception>
       <exception cref="T:Microsoft.Data.SqlClient.SqlException">
@@ -1871,6 +1872,12 @@ The following example creates a <xref:Microsoft.Data.SqlClient.SqlConnection>, o
         <para>
           The <c>&lt;system.data.localdb&gt;</c> tag in the app.config file has invalid or unknown elements.
         </para>
+      </exception>
+      <exception cref="T:System.TimeoutException">
+        <list type="bullet">
+          <item><description>The connection uses an Entra ID authentication method, and provider initialization on another thread did not complete within the fixed 30-second provider-lookup wait. This wait is independent of the connection timeout, so <see cref="M:Microsoft.Data.SqlClient.SqlConnection.Open" /> can exceed the configured <c>Connect Timeout</c>. The thread performing initialization is not subject to this wait limit. Initialization reads authentication providers from the application configuration file and discovers the Azure extension.</description></item>
+          <item><description>The connection uses an Entra ID authentication method, and the authentication provider reported a retryable error after the connection timeout elapsed.</description></item>
+        </list>
       </exception>
       <exception cref="T:System.Configuration.ConfigurationErrorsException">
         There are two entries with the same name in the <c>&lt;localdbinstances&gt;</c> section.
@@ -1909,10 +1916,17 @@ The following example creates a <xref:Microsoft.Data.SqlClient.SqlConnection>, o
         <list type="bullet">
           <item><description>Cannot open a connection without specifying a data source or server.</description></item>
           <item><description>The connection is already open.</description></item>
+          <item><description>A connection was not available from the connection pool before the connection timeout elapsed.</description></item>
         </list>
       </exception>
       <exception cref="T:Microsoft.Data.SqlClient.SqlException">
         A connection-level error occurred while opening the connection. If the <see cref="P:Microsoft.Data.SqlClient.SqlException.Number" /> property contains the value 18487 or 18488, this indicates that the specified password has expired or must be reset. See the <see cref="M:Microsoft.Data.SqlClient.SqlConnection.ChangePassword(System.String,System.String)" /> method for more information. The <c>&lt;system.data.localdb&gt;</c> tag in the app.config file has invalid or unknown elements.
+      </exception>
+      <exception cref="T:System.TimeoutException">
+        <list type="bullet">
+          <item><description>The connection uses an Entra ID authentication method, and provider initialization on another thread did not complete within the fixed 30-second provider-lookup wait. This wait is independent of the connection timeout, so <see cref="M:Microsoft.Data.SqlClient.SqlConnection.Open" /> can exceed the configured <c>Connect Timeout</c>. The thread performing initialization is not subject to this wait limit. Initialization reads authentication providers from the application configuration file and discovers the Azure extension.</description></item>
+          <item><description>The connection uses an Entra ID authentication method, and the authentication provider reported a retryable error after the connection timeout elapsed.</description></item>
+        </list>
       </exception>
       <exception cref="T:System.Configuration.ConfigurationErrorsException">
         There are two entries with the same name in the <c>&lt;localdbinstances&gt;</c> section.
@@ -1947,6 +1961,13 @@ The following example creates a <xref:Microsoft.Data.SqlClient.SqlConnection>, o
       <exception cref="T:Microsoft.Data.SqlClient.SqlException">
         Any error returned by SQL Server that occurred while opening the connection.
       </exception>
+      <exception cref="T:System.TimeoutException">
+        <list type="bullet">
+          <item><description>The connection uses an Entra ID authentication method, and provider initialization on another thread did not complete within the fixed 30-second provider-lookup wait. This wait is independent of the connection timeout, so <see cref="M:Microsoft.Data.SqlClient.SqlConnection.OpenAsync(System.Threading.CancellationToken)" /> can exceed the configured <c>Connect Timeout</c>. The thread performing initialization is not subject to this wait limit. Initialization reads authentication providers from the application configuration file and discovers the Azure extension.</description></item>
+          <item><description>The connection uses an Entra ID authentication method, and the authentication provider reported a retryable error after the connection timeout elapsed.</description></item>
+          <item><description>Pooling is disabled, and the connection could not start opening before the connection timeout elapsed because of too many simultaneous non-pooled connection attempts.</description></item>
+        </list>
+      </exception>
     </OpenAsync>
     <OpenAsyncWithOverrides>
       <param name="overrides">
@@ -1979,6 +2000,13 @@ The following example creates a <xref:Microsoft.Data.SqlClient.SqlConnection>, o
       </exception>
       <exception cref="T:Microsoft.Data.SqlClient.SqlException">
         Any error returned by SQL Server that occurred while opening the connection.
+      </exception>
+      <exception cref="T:System.TimeoutException">
+        <list type="bullet">
+          <item><description>The connection uses an Entra ID authentication method, and provider initialization on another thread did not complete within the fixed 30-second provider-lookup wait. This wait is independent of the connection timeout, so <see cref="M:Microsoft.Data.SqlClient.SqlConnection.OpenAsync(System.Threading.CancellationToken)" /> can exceed the configured <c>Connect Timeout</c>. The thread performing initialization is not subject to this wait limit. Initialization reads authentication providers from the application configuration file and discovers the Azure extension.</description></item>
+          <item><description>The connection uses an Entra ID authentication method, and the authentication provider reported a retryable error after the connection timeout elapsed.</description></item>
+          <item><description>Pooling is disabled, and the connection could not start opening before the connection timeout elapsed because of too many simultaneous non-pooled connection attempts.</description></item>
+        </list>
       </exception>
     </OpenAsyncWithOverrides>
     <PacketSize>

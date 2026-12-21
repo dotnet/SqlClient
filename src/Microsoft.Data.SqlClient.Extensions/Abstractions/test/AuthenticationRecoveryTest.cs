@@ -184,31 +184,6 @@ public class AuthenticationRecoveryTest : IDisposable
         }
     }
 
-    /// <summary>Bootstrap permits cross-thread access without waiting for its own callbacks.</summary>
-    [Fact]
-    public void BootstrapAllowsCrossThreadAccessWithoutRepeatingConfiguration()
-    {
-        using var switches = new AuthenticationFeatureSwitchesHelper
-        {
-            EnableAppConfig = true,
-            EnableAzureExtensionDiscovery = false
-        };
-        var registry = new SqlAuthenticationProviderRegistry();
-        Task? lookup = null;
-        bool completedDuringCallback = false;
-        registry.EnsureBootstrapped(_ =>
-        {
-            lookup = Task.Run(() => registry.EnsureBootstrapped(_ =>
-                throw new InvalidOperationException("Bootstrap must not run twice.")));
-            completedDuringCallback = lookup.Wait(TimeSpan.FromSeconds(5));
-            return new SqlClientAuthenticationProviderConfigurationSection();
-        });
-        Assert.NotNull(lookup);
-        Assert.True(lookup.Wait(TimeSpan.FromSeconds(5)));
-        Assert.True(completedDuringCallback,
-            "Bootstrap blocked another thread while running a configuration callback.");
-    }
-
     /// <summary>Only the initializer's own thread receives configuration registration precedence.</summary>
     [Fact]
     public void InitializerDoesNotPromoteOtherThreads()
