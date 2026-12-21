@@ -338,13 +338,55 @@ namespace Microsoft.Data.SqlClient.Server
         public virtual void SetByte(int ordinal, byte value) => ValueUtilsSmi.SetByte(_recordBuffer, ordinal, GetSmiMetaData(ordinal), value);
 
         /// <include file='../../../../../../../doc/snippets/Microsoft.Data.SqlClient.Server/SqlDataRecord.xml' path='docs/members[@name="SqlDataRecord"]/SetBytes/*' />
-        public virtual void SetBytes(int ordinal, long fieldOffset, byte[] buffer, int bufferOffset, int length) => ValueUtilsSmi.SetBytes(_recordBuffer, ordinal, GetSmiMetaData(ordinal), fieldOffset, buffer, bufferOffset, length);
+        public virtual void SetBytes(
+            int ordinal,
+            long fieldOffset,
+            byte[] buffer,
+            int bufferOffset,
+            int length)
+        {
+            long written = ValueUtilsSmi.SetBytes(
+                _recordBuffer,
+                ordinal,
+                GetSmiMetaData(ordinal),
+                fieldOffset,
+                buffer,
+                bufferOffset,
+                length);
+
+            // The buffer preserves the suffix for positioned edits. Starting at zero replaces
+            // the value, which may be shorter than the previous row on a reused record.
+            if (fieldOffset == 0)
+            {
+                _recordBuffer.SetBytesLength(ordinal, written);
+            }
+        }
 
         /// <include file='../../../../../../../doc/snippets/Microsoft.Data.SqlClient.Server/SqlDataRecord.xml' path='docs/members[@name="SqlDataRecord"]/SetChar/*' />
         public virtual void SetChar(int ordinal, char value) => throw ADP.NotSupported();
 
         /// <include file='../../../../../../../doc/snippets/Microsoft.Data.SqlClient.Server/SqlDataRecord.xml' path='docs/members[@name="SqlDataRecord"]/SetChars/*' />
-        public virtual void SetChars(int ordinal, long fieldOffset, char[] buffer, int bufferOffset, int length) => ValueUtilsSmi.SetChars(_recordBuffer, ordinal, GetSmiMetaData(ordinal), fieldOffset, buffer, bufferOffset, length);
+        public virtual void SetChars(
+            int ordinal,
+            long fieldOffset,
+            char[] buffer,
+            int bufferOffset,
+            int length)
+        {
+            long written = ValueUtilsSmi.SetChars(
+                _recordBuffer,
+                ordinal,
+                GetSmiMetaData(ordinal),
+                fieldOffset,
+                buffer,
+                bufferOffset,
+                length);
+
+            if (fieldOffset == 0)
+            {
+                _recordBuffer.SetCharsLength(ordinal, written);
+            }
+        }
 
         /// <include file='../../../../../../../doc/snippets/Microsoft.Data.SqlClient.Server/SqlDataRecord.xml' path='docs/members[@name="SqlDataRecord"]/SetInt16/*' />
         public virtual void SetInt16(int ordinal, short value) => ValueUtilsSmi.SetInt16(_recordBuffer, ordinal, GetSmiMetaData(ordinal), value);
