@@ -4204,7 +4204,7 @@ namespace Microsoft.Data.SqlClient.Connection
             CurrentDataSource = useFailoverHost
                 ? failoverHost
                 : primaryServerInfo.UserServerName;
-            PrimaryDataSource = primaryServerInfo.UserServerName;
+            PrimaryDataSource = connectionOptions.DataSource;
         }
 
         /// <summary>
