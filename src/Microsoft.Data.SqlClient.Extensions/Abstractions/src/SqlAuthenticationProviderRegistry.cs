@@ -545,9 +545,8 @@ internal sealed class SqlAuthenticationProviderRegistry
         /// </summary>
         /// <param name="timeout">The elapsed bootstrap wait limit.</param>
         internal BootstrapWaitTimeoutException(TimeSpan timeout)
-            : base($"Authentication provider bootstrap did not complete within {timeout.TotalSeconds:0.###} seconds. " +
-                "A bootstrap callback may be waiting for work that requires the authentication registry. " +
-                "Avoid waiting for registry-dependent work inside bootstrap callbacks.")
+            : base(AuthenticationStrings.Format(
+                "SQL_AuthenticationBootstrapTimeout", timeout.TotalSeconds))
         {
         }
     }

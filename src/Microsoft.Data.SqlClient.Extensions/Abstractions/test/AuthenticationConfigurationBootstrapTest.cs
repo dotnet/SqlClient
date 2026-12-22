@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for more information.
 
 using System.Configuration;
+using System.Reflection;
 
 namespace Microsoft.Data.SqlClient.Extensions.Abstractions.Test;
 
@@ -155,6 +156,69 @@ public class AuthenticationConfigurationBootstrapTest : IDisposable
         // Assert: the error identifies an incomplete bootstrap rather than a missing provider.
         Assert.Contains("bootstrap did not complete", exception.Message);
         Assert.Contains("callback", exception.Message);
+    }
+
+    /// <summary>Public provider lookup propagates the bootstrap timeout instead of returning null.</summary>
+    [Fact]
+    public void GetProvider_BootstrapWaitTimeout_ThrowsTimeoutException()
+    {
+        // Arrange: make the shared registry appear to be bootstrapping on another thread.
+        var registry = Assert.IsType<SqlAuthenticationProviderRegistry>(
+            typeof(SqlAuthenticationProviderRegistry).GetField(
+                "Instance", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null));
+        FieldInfo syncField = typeof(SqlAuthenticationProviderRegistry).GetField(
+            "_sync", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        object sync = syncField.GetValue(registry)!;
+        FieldInfo inProgressField = typeof(SqlAuthenticationProviderRegistry).GetField(
+            "_bootstrapInProgress", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        FieldInfo threadIdField = typeof(SqlAuthenticationProviderRegistry).GetField(
+            "_bootstrapThreadId", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        FieldInfo completedField = typeof(SqlAuthenticationProviderRegistry).GetField(
+            "_bootstrapCompleted", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        FieldInfo failureField = typeof(SqlAuthenticationProviderRegistry).GetField(
+            "_bootstrapFailure", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        object? originalInProgress;
+        object? originalThreadId;
+        object? originalCompleted;
+        object? originalFailure;
+        lock (sync)
+        {
+            originalInProgress = inProgressField.GetValue(registry);
+            originalThreadId = threadIdField.GetValue(registry);
+            originalCompleted = completedField.GetValue(registry);
+            originalFailure = failureField.GetValue(registry);
+            inProgressField.SetValue(registry, true);
+            threadIdField.SetValue(registry,
+                Environment.CurrentManagedThreadId == 1 ? 2 : 1);
+            completedField.SetValue(registry, false);
+            failureField.SetValue(registry, null);
+        }
+
+        // Act: exercise the same provider-lookup path used by the public API.
+        TimeoutException exception;
+        try
+        {
+            exception = Assert.ThrowsAny<TimeoutException>(() =>
+                SqlAuthenticationProviderRegistry.GetProvider(
+                    SqlAuthenticationMethod.ActiveDirectoryDefault,
+                    TimeSpan.FromMilliseconds(50)));
+        }
+        finally
+        {
+            // Cleanup: restore the shared registry state for the remaining tests.
+            lock (sync)
+            {
+                inProgressField.SetValue(registry, originalInProgress);
+                threadIdField.SetValue(registry, originalThreadId);
+                completedField.SetValue(registry, originalCompleted);
+                failureField.SetValue(registry, originalFailure);
+            }
+        }
+
+        // Assert: timeout propagates through GetProvider with the localized resource message.
+        Assert.Contains("Authentication provider bootstrap did not complete", exception.Message);
+        Assert.Equal(AuthenticationStrings.Format(
+            "SQL_AuthenticationBootstrapTimeout", 0.05), exception.Message);
     }
 
     /// <summary>A non-waiting registration path remains usable while bootstrap is in progress.</summary>
