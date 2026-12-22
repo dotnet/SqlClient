@@ -170,8 +170,10 @@ public sealed class VectorColumnMetadataTests
     /// </summary>
     [ConditionalFact(nameof(IsSupported))]
     [Trait("category", "flaky")]
+    [Trait("category", "probation")]
     public void SchemaCollectionIncludesVectorType()
     {
+        // Arrange
         string connectionString = new SqlConnectionStringBuilder(_connectionString)
         {
             VectorTypeSupport = SqlVectorTypeSupport.V1
@@ -179,8 +181,10 @@ public sealed class VectorColumnMetadataTests
         using SqlConnection connection = new(connectionString);
         connection.Open();
 
+        // Act
         DataRow? vectorRow = FindVectorType(connection);
 
+        // Assert
         Assert.NotNull(vectorRow);
         Assert.Equal((int)SqlDbTypeExtensions.Vector, vectorRow!["ProviderDbType"]);
         Assert.Equal("vector({0})", vectorRow["CreateFormat"]);
@@ -195,14 +199,23 @@ public sealed class VectorColumnMetadataTests
     [InlineData("float32")]
     [InlineData("float16")]
     [Trait("category", "flaky")]
+    [Trait("category", "probation")]
     public void V2CreationFormatIncludesBaseType(string baseType)
     {
+        // Arrange
         using SqlConnection connection = new(DataTestUtility.VectorFloat16ConnectionString);
         connection.Open();
+
+        // Act
         DataRow? vector = FindVectorType(connection);
+
+        // Assert
+        // Verify the reported creation arguments.
         Assert.NotNull(vector);
         Assert.Equal("vector({0}, {1})", vector["CreateFormat"]);
         Assert.Equal("dimensions,base_type", vector["CreateParameters"]);
+
+        // Verify that the declaration creates the requested column.
         string declaration = string.Format((string)vector["CreateFormat"], 3, baseType);
         using Table table = new(connection, "VectorCreationFormat", $"(v {declaration} NULL)");
         using SqlCommand command = new($"SELECT v FROM {table.Name}", connection);
@@ -221,8 +234,10 @@ public sealed class VectorColumnMetadataTests
     /// </summary>
     [ConditionalFact(nameof(IsSupported))]
     [Trait("category", "flaky")]
+    [Trait("category", "probation")]
     public void SchemaCollectionOmitsVectorTypeWhenItIsNotNegotiated()
     {
+        // Arrange
         // The type is reported according to what the connection negotiated, not according
         // to the version the server reports: Azure SQL reports 12.00 whatever it supports.
         // A connection which opted out reads vector columns as varchar(max), so it has no
@@ -235,7 +250,11 @@ public sealed class VectorColumnMetadataTests
         using SqlConnection connection = new(connectionString);
         connection.Open();
 
-        Assert.Null(FindVectorType(connection));
+        // Act
+        DataRow? vectorRow = FindVectorType(connection);
+
+        // Assert
+        Assert.Null(vectorRow);
     }
 
     /// <summary>
@@ -245,7 +264,7 @@ public sealed class VectorColumnMetadataTests
     /// <returns>The vector row, or <see langword="null"/> when the type is not reported.</returns>
     private static DataRow? FindVectorType(SqlConnection connection)
     {
-        foreach (DataRow row in connection.GetSchema("DataTypes").Rows)
+        foreach (DataRow row in DataTypesSchemaReader.Read(connection).Rows)
         {
             if (string.Equals(row["TypeName"]?.ToString(), "vector", StringComparison.OrdinalIgnoreCase))
             {
