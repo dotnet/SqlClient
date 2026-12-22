@@ -123,7 +123,7 @@ internal sealed class SqlAuthenticationProviderRegistry
     /// </remarks>
     internal static SqlAuthenticationProvider? GetProvider(
         SqlAuthenticationMethod authenticationMethod)
-        => GetProvider(authenticationMethod, s_defaultBootstrapWaitTimeout);
+        => Instance.GetProvider(authenticationMethod, s_defaultBootstrapWaitTimeout);
 
     /// <summary>
     /// Gets the registered provider after waiting up to the supplied time for bootstrap.
@@ -143,13 +143,13 @@ internal sealed class SqlAuthenticationProviderRegistry
     /// actionable diagnostic traces. Fatal runtime exceptions, such as
     /// <see cref="OutOfMemoryException"/>, propagate unchanged.
     /// </remarks>
-    internal static SqlAuthenticationProvider? GetProvider(
+    internal SqlAuthenticationProvider? GetProvider(
         SqlAuthenticationMethod authenticationMethod,
         TimeSpan bootstrapWaitTimeout)
     {
         try
         {
-            Instance.EnsureBootstrapped(bootstrapWaitTimeout: bootstrapWaitTimeout);
+            EnsureBootstrapped(bootstrapWaitTimeout: bootstrapWaitTimeout);
         }
         catch (Exception e)
         when (e is not BootstrapWaitTimeoutException &&
@@ -166,18 +166,17 @@ internal sealed class SqlAuthenticationProviderRegistry
                 authenticationMethod, e);
         }
         ExceptionDispatchInfo? configurationFailure;
-        lock (Instance._sync)
+        lock (_sync)
         {
-            Instance._configurationFailures.TryGetValue(authenticationMethod,
-                out configurationFailure);
-            Instance._providers.TryGetValue(authenticationMethod, out ProviderRegistration? value);
+            _configurationFailures.TryGetValue(authenticationMethod, out configurationFailure);
+            _providers.TryGetValue(authenticationMethod, out ProviderRegistration? value);
             if (configurationFailure is null &&
                 value is not null &&
-                (Instance._initializerFailure is null || value.Tier != RegistrationTier.Default))
+                (_initializerFailure is null || value.Tier != RegistrationTier.Default))
             {
                 return value.Provider;
             }
-            configurationFailure ??= Instance._initializerFailure;
+            configurationFailure ??= _initializerFailure;
         }
         if (configurationFailure is not null)
         {

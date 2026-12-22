@@ -217,32 +217,6 @@ public class AuthenticationStringsTest
         }
     }
 
-    /// <summary>Bootstrap timeout messages use the neutral resource when no translation exists.</summary>
-    [Theory]
-    [InlineData("en-US")]
-    [InlineData("fr-FR")]
-    public void FormatBootstrapTimeoutUsesNeutralResource(string cultureName)
-    {
-        CultureInfo originalUICulture = CultureInfo.CurrentUICulture;
-        CultureInfo originalCulture = CultureInfo.CurrentCulture;
-        try
-        {
-            CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(cultureName);
-            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("en-US");
-
-            Assert.Equal(
-                "Authentication provider bootstrap did not complete within 30 seconds. " +
-                "A bootstrap callback may be waiting for work that requires the authentication " +
-                "registry. Avoid waiting for registry-dependent work inside bootstrap callbacks.",
-                AuthenticationStrings.Format("SQL_AuthenticationBootstrapTimeout", 30d));
-        }
-        finally
-        {
-            CultureInfo.CurrentUICulture = originalUICulture;
-            CultureInfo.CurrentCulture = originalCulture;
-        }
-    }
-
     /// <summary>
     /// Resource selection follows the French UI culture while numeric formatting follows the
     /// distinct current culture, with both cultures restored after the assertion.

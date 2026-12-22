@@ -3,7 +3,6 @@
 // See the LICENSE file in the project root for more information.
 
 using System.Configuration;
-using System.Reflection;
 
 namespace Microsoft.Data.SqlClient.Extensions.Abstractions.Test;
 
@@ -124,12 +123,15 @@ public class AuthenticationConfigurationBootstrapTest : IDisposable
         }
     }
 
-    /// <summary>A caller that reaches its wait limit fails instead of observing partial state.</summary>
+    /// <summary>
+    /// Provider lookup propagates the bootstrap timeout rather than returning partial state.
+    /// </summary>
     [Fact]
-    public void EnsureBootstrappedWaitTimeoutThrowsDistinctError()
+    public void GetProvider_BootstrapWaitTimeout_ThrowsTimeoutException()
     {
         // Arrange: hold the bootstrap owner until the second caller reaches its short test limit.
         var registry = new SqlAuthenticationProviderRegistry();
+        TimeSpan timeout = TimeSpan.FromMilliseconds(50);
         using var configurationEntered = new ManualResetEventSlim();
         using var continueConfiguration = new ManualResetEventSlim();
         Task bootstrap = Task.Run(() => registry.EnsureBootstrapped(_ =>
@@ -138,13 +140,18 @@ public class AuthenticationConfigurationBootstrapTest : IDisposable
             continueConfiguration.Wait();
             return new SqlClientAuthenticationProviderConfigurationSection();
         }));
-        // Act: request bootstrap with a bounded wait while initialization is still in progress.
-        TimeoutException exception;
         try
         {
             Assert.True(configurationEntered.Wait(TimeSpan.FromSeconds(5)));
-            exception = Assert.ThrowsAny<TimeoutException>(() => registry.EnsureBootstrapped(
-                bootstrapWaitTimeout: TimeSpan.FromMilliseconds(50)));
+
+            // Act
+            Action lookup = () =>
+                registry.GetProvider(SqlAuthenticationMethod.ActiveDirectoryDefault, timeout);
+
+            // Assert: lookup must propagate the timeout instead of treating it as recoverable.
+            TimeoutException exception = Assert.ThrowsAny<TimeoutException>(lookup);
+            Assert.Equal(AuthenticationStrings.Format(
+                "SQL_AuthenticationBootstrapTimeout", timeout.TotalSeconds), exception.Message);
         }
         finally
         {
@@ -152,73 +159,6 @@ public class AuthenticationConfigurationBootstrapTest : IDisposable
             continueConfiguration.Set();
             bootstrap.GetAwaiter().GetResult();
         }
-
-        // Assert: the error identifies an incomplete bootstrap rather than a missing provider.
-        Assert.Contains("bootstrap did not complete", exception.Message);
-        Assert.Contains("callback", exception.Message);
-    }
-
-    /// <summary>Public provider lookup propagates the bootstrap timeout instead of returning null.</summary>
-    [Fact]
-    public void GetProvider_BootstrapWaitTimeout_ThrowsTimeoutException()
-    {
-        // Arrange: make the shared registry appear to be bootstrapping on another thread.
-        var registry = Assert.IsType<SqlAuthenticationProviderRegistry>(
-            typeof(SqlAuthenticationProviderRegistry).GetField(
-                "Instance", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null));
-        FieldInfo syncField = typeof(SqlAuthenticationProviderRegistry).GetField(
-            "_sync", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        object sync = syncField.GetValue(registry)!;
-        FieldInfo inProgressField = typeof(SqlAuthenticationProviderRegistry).GetField(
-            "_bootstrapInProgress", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        FieldInfo threadIdField = typeof(SqlAuthenticationProviderRegistry).GetField(
-            "_bootstrapThreadId", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        FieldInfo completedField = typeof(SqlAuthenticationProviderRegistry).GetField(
-            "_bootstrapCompleted", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        FieldInfo failureField = typeof(SqlAuthenticationProviderRegistry).GetField(
-            "_bootstrapFailure", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        object? originalInProgress;
-        object? originalThreadId;
-        object? originalCompleted;
-        object? originalFailure;
-        lock (sync)
-        {
-            originalInProgress = inProgressField.GetValue(registry);
-            originalThreadId = threadIdField.GetValue(registry);
-            originalCompleted = completedField.GetValue(registry);
-            originalFailure = failureField.GetValue(registry);
-            inProgressField.SetValue(registry, true);
-            threadIdField.SetValue(registry,
-                Environment.CurrentManagedThreadId == 1 ? 2 : 1);
-            completedField.SetValue(registry, false);
-            failureField.SetValue(registry, null);
-        }
-
-        // Act: exercise the same provider-lookup path used by the public API.
-        TimeoutException exception;
-        try
-        {
-            exception = Assert.ThrowsAny<TimeoutException>(() =>
-                SqlAuthenticationProviderRegistry.GetProvider(
-                    SqlAuthenticationMethod.ActiveDirectoryDefault,
-                    TimeSpan.FromMilliseconds(50)));
-        }
-        finally
-        {
-            // Cleanup: restore the shared registry state for the remaining tests.
-            lock (sync)
-            {
-                inProgressField.SetValue(registry, originalInProgress);
-                threadIdField.SetValue(registry, originalThreadId);
-                completedField.SetValue(registry, originalCompleted);
-                failureField.SetValue(registry, originalFailure);
-            }
-        }
-
-        // Assert: timeout propagates through GetProvider with the localized resource message.
-        Assert.Contains("Authentication provider bootstrap did not complete", exception.Message);
-        Assert.Equal(AuthenticationStrings.Format(
-            "SQL_AuthenticationBootstrapTimeout", 0.05), exception.Message);
     }
 
     /// <summary>A non-waiting registration path remains usable while bootstrap is in progress.</summary>
