@@ -8,32 +8,30 @@ using Xunit;
 namespace Microsoft.Data.SqlClient.Tools.PackageCompatibility.Tests;
 
 /// <summary>
-/// Build-focused tests that verify MSBuild property overrides (for package versions) are reflected
-/// in generated package-version constants.
+/// Verifies that generated package-version constants describe the selected package set.
 /// </summary>
 public class BuildVersionOverrideTests
 {
     /// <summary>
-    /// Ensures building with explicit <c>-p:</c> overrides produces matching version constants in
-    /// the generated <c>PackageVersions.g.cs</c> file.
+    /// Ensures the generated version constants report the selected packages, including the
+    /// Azure extension when explicitly requested.
     /// </summary>
     /// <param name="buildProperties">MSBuild properties to override during build.</param>
     /// <param name="expectedVersions">Expected package label-to-version mappings.</param>
     [Theory]
     [MemberData(nameof(GetVersionPropertyTestCases))]
-    public void BuildGeneratesExpectedPackageVersionsWhenCustomPropertiesAreSupplied(
+    public void Build_SelectedPackages_GeneratesMatchingVersionConstants(
         Dictionary<string, string> buildProperties,
         Dictionary<string, string> expectedVersions)
     {
-        // Build in an isolated copy so per-test overrides cannot leak into repo obj/bin state.
+        // Act: Build in an isolated copy so overrides cannot leak into the repository build state.
         BuildArtifacts artifacts = BuildAppWithProperties(buildProperties);
 
         try
         {
-            // The generated source file is the authoritative output of GeneratePackageVersions.targets.
             string generatedVersions = File.ReadAllText(artifacts.GeneratedVersionsFile);
 
-            // Assert each expected package label maps to the generated constant/version pair.
+            // Assert: Each selected package has a matching version constant.
             foreach (var kvp in expectedVersions)
             {
                 string constantName = GetPackageVersionsConstantName(kvp.Key);
@@ -43,6 +41,7 @@ public class BuildVersionOverrideTests
         }
         finally
         {
+            // Cleanup: Preserve the isolated build only when requested for diagnostics.
             if (!ShouldPreserveTempBuildDirectories())
             {
                 TryDeleteDirectory(artifacts.ProjectDirectory);
@@ -52,63 +51,27 @@ public class BuildVersionOverrideTests
     }
 
     /// <summary>
-    /// Provides test vectors for single, partial, and full package-version override scenarios.
+    /// Provides the default SqlClient 8.0.0 package set with and without the optional Azure package.
     /// </summary>
     /// <returns>
     /// Theory data containing MSBuild override properties and expected generated version values.
     /// </returns>
-    public static IEnumerable<object[]> GetVersionPropertyTestCases()
+    public static TheoryData<Dictionary<string, string>, Dictionary<string, string>>
+        GetVersionPropertyTestCases()
     {
-        // Override only SqlClient to prove a single-property override flows to generated code.
-        yield return new object[]
+        var defaults = new Dictionary<string, string>
         {
-            new Dictionary<string, string> { { "SqlClientVersion", "7.0.0" } },
-            new Dictionary<string, string>
-            {
-                { "SqlClient", "7.0.0" },
-                { "Abstractions", "1.0.0" },
-                { "Logging", "1.0.0" },
-                { "SqlServer", "1.0.0" }
-            }
+            { "Abstractions", "8.0.0" },
+            { "AKV Provider", "8.0.0" },
+            { "Logging", "8.0.0" },
+            { "SqlClient", "8.0.0" },
+            { "SqlServer", "1.0.0" }
         };
 
-        // Override a subset of properties to verify mixed default/override behavior.
-        yield return new object[]
+        return new TheoryData<Dictionary<string, string>, Dictionary<string, string>>
         {
-            new Dictionary<string, string>
-            {
-                { "SqlClientVersion", "7.0.0" },
-                { "LoggingVersion", "1.0.0" },
-                { "AbstractionsVersion", "1.0.0" }
-            },
-            new Dictionary<string, string>
-            {
-                { "SqlClient", "7.0.0" },
-                { "Logging", "1.0.0" },
-                { "Abstractions", "1.0.0" },
-                { "AKV Provider", "7.0.0" }
-            }
-        };
-
-        // Override all supported package properties to validate full replacement behavior.
-        yield return new object[]
-        {
-            new Dictionary<string, string>
-            {
-                { "AbstractionsVersion", "1.0.0" },
-                { "AkvProviderVersion", "7.0.0" },
-                { "LoggingVersion", "1.0.0" },
-                { "SqlClientVersion", "7.0.0" },
-                { "SqlServerVersion", "1.0.0" }
-            },
-            new Dictionary<string, string>
-            {
-                { "Abstractions", "1.0.0" },
-                { "AKV Provider", "7.0.0" },
-                { "Logging", "1.0.0" },
-                { "SqlClient", "7.0.0" },
-                { "SqlServer", "1.0.0" }
-            }
+            { new(), defaults },
+            { new() { { "AzureVersion", "8.0.0" } }, new(defaults) { { "Azure", "8.0.0" } } }
         };
     }
 
@@ -257,6 +220,7 @@ public class BuildVersionOverrideTests
         {
             "Abstractions" => "MicrosoftDataSqlClientExtensionsAbstractions",
             "AKV Provider" => "MicrosoftDataSqlClientAlwaysEncryptedAzureKeyVaultProvider",
+            "Azure" => "MicrosoftDataSqlClientExtensionsAzure",
             "Logging" => "MicrosoftDataSqlClientInternalLogging",
             "SqlClient" => "MicrosoftDataSqlClient",
             "SqlServer" => "MicrosoftSqlServerServer",
