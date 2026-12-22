@@ -5,10 +5,13 @@
 using System;
 using System.Collections;
 using System.Configuration;
+using System.Data;
 using System.IO;
 using System.Reflection;
 using System.Runtime.ExceptionServices;
+using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Data.SqlClient.Tests.Common;
 using Microsoft.SqlServer.TDS.PreLogin;
 using Microsoft.SqlServer.TDS.Servers;
 using Xunit;
@@ -84,6 +87,182 @@ public class AuthenticationConfigurationTest
         }
     }
 
+    /// <summary>
+    /// A callback-only Open never uses a registered provider, so it completes while another
+    /// thread is still bootstrapping the provider registry.
+    /// </summary>
+    [Fact]
+    public void Open_AccessTokenCallbackDuringBootstrap_DoesNotWaitForBootstrap()
+    {
+        // Arrange
+        using var server = StartFedAuthServer();
+        int callbackCount = 0;
+        using var connection = CreateCallbackConnection(server, () => callbackCount++);
+
+        // Act
+        WithBootstrapOwnedByAnotherThread(connection.Open);
+
+        // Assert
+        Assert.Equal(ConnectionState.Open, connection.State);
+        Assert.Equal(1, callbackCount);
+    }
+
+    /// <summary>
+    /// A callback-only OpenAsync never uses a registered provider, so it completes while another
+    /// thread is still bootstrapping the provider registry.
+    /// </summary>
+    [Fact]
+    public void OpenAsync_AccessTokenCallbackDuringBootstrap_DoesNotWaitForBootstrap()
+    {
+        // Arrange
+        using var server = StartFedAuthServer();
+        int callbackCount = 0;
+        using var connection = CreateCallbackConnection(server, () => callbackCount++);
+
+        // Act
+        WithBootstrapOwnedByAnotherThread(() => connection.OpenAsync().GetAwaiter().GetResult());
+
+        // Assert
+        Assert.Equal(ConnectionState.Open, connection.State);
+        Assert.Equal(1, callbackCount);
+    }
+
+    /// <summary>
+    /// Cancelling an OpenAsync that waits for another thread's provider bootstrap completes the
+    /// returned task as canceled without waiting for bootstrap or the fixed wait limit.
+    /// </summary>
+    /// <param name="pooling">Whether the connection uses the connection pool.</param>
+    /// <param name="poolV2">Whether pooled connections use <c>ChannelDbConnectionPool</c>.</param>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void OpenAsync_CanceledWhileWaitingForBootstrap_ReturnsCanceledTask(
+        bool pooling,
+        bool poolV2)
+    {
+        // Arrange
+        using var poolScope = new ConnectionPoolVersionScope(poolV2);
+        using var server = StartFedAuthServer();
+        var builder = new SqlConnectionStringBuilder
+        {
+            DataSource = $"localhost,{server.EndPoint.Port}",
+            Authentication = SqlAuthenticationMethod.ActiveDirectoryDefault,
+            Encrypt = SqlConnectionEncryptOption.Optional,
+            Pooling = pooling,
+            ConnectTimeout = 5,
+            ConnectRetryCount = 0,
+        };
+        using var connection = new SqlConnection(builder.ConnectionString);
+        using var cancellation = new CancellationTokenSource();
+        Task? open = null;
+        bool completedBeforeCancel = true;
+        bool completedAfterCancel = false;
+
+        // Act
+        WithBootstrapOwnedByAnotherThread(() =>
+        {
+            // Without the bootstrap wait, the lookup would fail fast with a missing provider.
+            open = connection.OpenAsync(cancellation.Token);
+            completedBeforeCancel = ((IAsyncResult)open).AsyncWaitHandle.WaitOne(500);
+
+            // Cancel well inside the fixed 30-second bootstrap wait.
+            cancellation.Cancel();
+            completedAfterCancel =
+                ((IAsyncResult)open).AsyncWaitHandle.WaitOne(TimeSpan.FromSeconds(10));
+        });
+
+        // Assert
+        Assert.False(completedBeforeCancel);
+        Assert.True(completedAfterCancel);
+        Assert.True(open!.IsCanceled);
+        Assert.Equal(ConnectionState.Closed, connection.State);
+    }
+
+    /// <summary>Starts a simulated server that requires federated authentication.</summary>
+    /// <returns>The started server.</returns>
+    private static TdsServer StartFedAuthServer()
+    {
+        var server = new TdsServer(new TdsServerArguments
+        {
+            FedAuthRequiredPreLoginOption = TdsPreLoginFedAuthRequiredOption.FedAuthRequired,
+        });
+        server.Start();
+        return server;
+    }
+
+    /// <summary>
+    /// Creates an unpooled connection that obtains its token only from a callback.
+    /// </summary>
+    /// <param name="server">The simulated server.</param>
+    /// <param name="onCallback">Invoked each time the driver requests a token.</param>
+    /// <returns>The unopened connection.</returns>
+    private static SqlConnection CreateCallbackConnection(TdsServer server, Action onCallback)
+    {
+        var builder = new SqlConnectionStringBuilder
+        {
+            DataSource = $"localhost,{server.EndPoint.Port}",
+            Encrypt = SqlConnectionEncryptOption.Optional,
+            Pooling = false,
+            ConnectTimeout = 5,
+            ConnectRetryCount = 0,
+        };
+        return new SqlConnection(builder.ConnectionString)
+        {
+            AccessTokenCallback = (_, _) =>
+            {
+                onCallback();
+                return Task.FromResult(
+                    new SqlAuthenticationToken("token", DateTimeOffset.MaxValue));
+            },
+        };
+    }
+
+    /// <summary>
+    /// Runs an action while the shared registry reports bootstrap in progress on another thread,
+    /// so any registry lookup the action makes would wait for the fixed 30-second limit.
+    /// </summary>
+    /// <param name="action">The action to run.</param>
+    private static void WithBootstrapOwnedByAnotherThread(Action action)
+    {
+        // Mark the shared registry as bootstrapping on a thread id that no managed thread uses.
+        const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
+        Type registryType = typeof(SqlAuthenticationProvider).Assembly.GetType(
+            "Microsoft.Data.SqlClient.SqlAuthenticationProviderRegistry", throwOnError: true)!;
+        object registry = registryType
+            .GetField("Instance", BindingFlags.Static | BindingFlags.NonPublic)!
+            .GetValue(null)!;
+        object sync = registryType.GetField("_sync", Private)!.GetValue(registry)!;
+        FieldInfo inProgress = registryType.GetField("_bootstrapInProgress", Private)!;
+        FieldInfo threadId = registryType.GetField("_bootstrapThreadId", Private)!;
+        FieldInfo completed = registryType.GetField("_bootstrapCompleted", Private)!;
+        object? originalInProgress, originalThreadId, originalCompleted;
+        lock (sync)
+        {
+            originalInProgress = inProgress.GetValue(registry);
+            originalThreadId = threadId.GetValue(registry);
+            originalCompleted = completed.GetValue(registry);
+            inProgress.SetValue(registry, true);
+            threadId.SetValue(registry, -1);
+            completed.SetValue(registry, false);
+        }
+        try
+        {
+            action();
+        }
+        finally
+        {
+            // Restore state and wake any concurrent lookups from other test collections.
+            lock (sync)
+            {
+                inProgress.SetValue(registry, originalInProgress);
+                threadId.SetValue(registry, originalThreadId);
+                completed.SetValue(registry, originalCompleted);
+                Monitor.PulseAll(sync);
+            }
+        }
+    }
+
     /// <summary>The driver-forwarded registry honors disabled authentication configuration on both runtimes.</summary>
     [Fact]
     public void DisabledAppConfigDoesNotReadAuthenticationConfiguration()
@@ -109,7 +288,7 @@ public class AuthenticationConfigurationTest
                 throw new InvalidOperationException("Disabled authentication configuration must not be read.");
             };
 
-            bootstrap.Invoke(registry, new object?[] { reader, null });
+            bootstrap.Invoke(registry, new object?[] { reader, null, null, true });
 
             Assert.Equal(0, reads);
         }

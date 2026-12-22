@@ -45,7 +45,9 @@ open waiting on another thread's bootstrap can exceed its configured timeout. Th
 bootstrap is not subject to this wait limit. A timeout throws a
 distinct `TimeoutException` rather than returning a result from a partially initialized registry.
 Initializers and provider callbacks must not wait for work that requires the unfinished registry;
-`SetProvider` remains available during bootstrap without waiting.
+`SetProvider` remains available during bootstrap without waiting. Initializers and provider
+callbacks must also not open connections or perform other registry-dependent work themselves.
+On the bootstrap thread, such work observes a partially initialized registry and is unsupported.
 
 Authentication configuration, activation and registration exception messages use this package's
 resources. Messages without a satellite translation fall back to neutral English. Standard
@@ -189,7 +191,9 @@ It is a synchronous execution check, not proof that the initializer caused a cal
   captured as initializer failures. Complete required registrations synchronously before returning.
 - `GetProvider` does not use this thread-ID check. Same-thread reentrant lookups can observe
   providers published so far; other-thread calls wait for bootstrap completion, up to 30 seconds.
-  Initializers and provider callbacks must not wait for work that requires the unfinished registry.
+  Initializers and provider callbacks must not wait for work that requires the unfinished registry,
+  and must not open connections themselves; a same-thread open observes partially initialized
+  state and is unsupported.
 
 Merge the following example into the application's app.config, replacing
 `ExampleAuthenticationProvider, ExampleApp` with the assembly-qualified name of an

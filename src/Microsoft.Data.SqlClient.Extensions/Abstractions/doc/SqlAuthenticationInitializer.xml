@@ -21,7 +21,9 @@ See the LICENSE file in the project root for more information.
         queued work or async-void continuations, and failures from that work are not automatically
         captured as initializer failures. GetProvider does not use this thread-ID check.
         Initializers and provider callbacks must not wait for work that requires the unfinished
-        authentication registry. A concurrent lookup waits for at most 30 seconds, independent of
+        authentication registry, and must not open connections or perform other registry-dependent
+        work themselves. On the bootstrap thread, such work observes partially initialized state
+        and is unsupported. A concurrent lookup waits for at most 30 seconds, independent of
         any connection timeout, and throws a distinct timeout error if bootstrap is still in progress.
         SetProvider remains available without waiting for bootstrap.
         Recoverable initialization or registration failures stop this initializer and are traced,
@@ -44,9 +46,11 @@ See the LICENSE file in the project root for more information.
         This method executes without the lookup/publication lock. Same-thread reentrant lookups
         observe providers published so far and can return null before a method has been initialized;
         lookups on other threads wait for bootstrap. Do not wait for work that needs the unfinished
-        registry. Configuration precedence applies only to registrations made on this thread.
-        Complete required registrations synchronously before returning; asynchronous work does not
-        inherit initializer status through ExecutionContext flow.
+        registry, and do not open connections from this method; a same-thread open observes
+        partially initialized state and is unsupported. Configuration precedence applies only to
+        registrations made on this thread. Complete required registrations synchronously before
+        returning; asynchronous work does not inherit initializer status through ExecutionContext
+        flow.
       </remarks>
     </Initialize>
   </members>

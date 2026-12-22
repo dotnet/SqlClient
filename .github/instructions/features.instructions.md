@@ -437,7 +437,8 @@ configuration, and may register providers in code instead.
   exceed its `Connect Timeout`; the thread performing bootstrap is not subject to this wait limit.
   A timed-out lookup throws `TimeoutException` rather than returning partial state. Same-thread
   reentrant lookups may see published state, possibly null for methods not initialized yet.
-  Initializers and provider callbacks must not wait for work that requires the unfinished registry;
+  Initializers and provider callbacks must not wait for work that requires the unfinished registry,
+  nor open connections themselves; same-thread opens see partial state and are unsupported.
   `SetProvider` remains available during bootstrap without waiting.
   Replacement callbacks revalidate identity and precedence before publishing and may be retried.
   Only registrations on the configured initializer's own thread receive configuration precedence.

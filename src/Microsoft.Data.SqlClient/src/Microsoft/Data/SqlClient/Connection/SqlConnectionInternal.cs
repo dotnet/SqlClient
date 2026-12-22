@@ -3126,11 +3126,17 @@ namespace Microsoft.Data.SqlClient.Connection
             // Username to use in error messages.
             string? username = null;
 
-            SqlAuthenticationProvider? authProvider =
-                SqlAuthenticationProvider.GetProvider(ConnectionOptions.Authentication);
-            if (authProvider == null && _accessTokenCallback == null)
+            // A token callback can't be combined with an Authentication keyword, so callback logins
+            // never use a registered provider and must not wait for provider bootstrap.
+            SqlAuthenticationProvider? authProvider = null;
+            if (_accessTokenCallback == null)
             {
-                throw SQL.CannotFindAuthProvider(ConnectionOptions.Authentication, this);
+                authProvider =
+                    SqlAuthenticationProvider.GetProvider(ConnectionOptions.Authentication);
+                if (authProvider == null)
+                {
+                    throw SQL.CannotFindAuthProvider(ConnectionOptions.Authentication, this);
+                }
             }
 
             // We will perform retries if the provider indicates an error that
