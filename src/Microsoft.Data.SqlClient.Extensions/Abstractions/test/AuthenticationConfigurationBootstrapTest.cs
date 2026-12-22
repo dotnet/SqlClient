@@ -161,6 +161,80 @@ public class AuthenticationConfigurationBootstrapTest : IDisposable
         }
     }
 
+    /// <summary>
+    /// Provider lookup propagates interruption instead of returning partial registry state.
+    /// </summary>
+    [Fact]
+    public void GetProvider_BootstrapWaitInterruption_ThrowsThreadInterruptedException()
+    {
+        // Arrange: pause bootstrap while a dedicated lookup thread waits for it.
+        var registry = new SqlAuthenticationProviderRegistry();
+        using var configurationEntered = new ManualResetEventSlim();
+        using var continueConfiguration = new ManualResetEventSlim();
+        using var lookupCompleted = new ManualResetEventSlim();
+        Exception? lookupException = null;
+        var bootstrap = new Thread(() => registry.EnsureBootstrapped(_ =>
+        {
+            configurationEntered.Set();
+            continueConfiguration.Wait();
+            return new SqlClientAuthenticationProviderConfigurationSection();
+        }))
+        {
+            IsBackground = true
+        };
+        Thread? lookup = null;
+        bootstrap.Start();
+        try
+        {
+            Assert.True(configurationEntered.Wait(TimeSpan.FromSeconds(5)),
+                "Bootstrap did not reach configuration.");
+            lookup = new Thread(() =>
+            {
+                try
+                {
+                    registry.GetProvider(
+                        SqlAuthenticationMethod.ActiveDirectoryDefault,
+                        TimeSpan.FromSeconds(30));
+                }
+                catch (Exception exception)
+                {
+                    lookupException = exception;
+                }
+                finally
+                {
+                    lookupCompleted.Set();
+                }
+            })
+            {
+                IsBackground = true
+            };
+
+            // Act: interrupt only after the lookup thread blocks on the bootstrap monitor.
+            lookup.Start();
+            Assert.True(SpinWait.SpinUntil(
+                () => (lookup.ThreadState & ThreadState.WaitSleepJoin) != 0,
+                TimeSpan.FromSeconds(5)), "Lookup did not wait for bootstrap.");
+            lookup.Interrupt();
+            Assert.True(lookupCompleted.Wait(TimeSpan.FromSeconds(5)),
+                "Interrupted lookup did not complete.");
+
+            // Assert: interruption escapes instead of falling through to a partial lookup.
+            Assert.IsType<ThreadInterruptedException>(lookupException);
+        }
+        finally
+        {
+            // Cleanup: release bootstrap and join both threads on every test outcome.
+            continueConfiguration.Set();
+            Assert.True(bootstrap.Join(TimeSpan.FromSeconds(5)),
+                "Bootstrap did not complete after release.");
+            if (lookup is not null)
+            {
+                Assert.True(lookup.Join(TimeSpan.FromSeconds(5)),
+                    "Lookup did not complete after interruption.");
+            }
+        }
+    }
+
     /// <summary>A non-waiting registration path remains usable while bootstrap is in progress.</summary>
     [Fact]
     public void EnsureBootstrappedCanSkipWaitForRegistration()

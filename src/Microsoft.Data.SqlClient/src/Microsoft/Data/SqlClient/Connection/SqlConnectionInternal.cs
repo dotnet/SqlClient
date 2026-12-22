@@ -3102,6 +3102,10 @@ namespace Microsoft.Data.SqlClient.Connection
         /// limit, or a retryable token-acquisition error occurs after the login timeout expires.
         /// The bootstrap wait is independent of the connection timeout and is not retried here.
         /// </exception>
+        /// <exception cref="ThreadInterruptedException">
+        /// The thread performing the provider lookup or waiting before a token-acquisition retry
+        /// was interrupted.
+        /// </exception>
         /// <remarks>
         /// <para>
         /// The documented exceptions are the expected failures. A provider-supplied expiration
@@ -3109,7 +3113,8 @@ namespace Microsoft.Data.SqlClient.Connection
         /// </para>
         /// <para>
         /// The following exceptions are not translated and propagate unchanged:
-        /// a <see cref="ThreadInterruptedException"/> raised while sleeping before a retry;
+        /// a <see cref="ThreadInterruptedException"/> raised while waiting for provider bootstrap
+        /// or sleeping before a retry;
         /// unrecoverable exceptions that the driver's catchability filter excludes, such as
         /// <see cref="OutOfMemoryException"/>; and unrecoverable provider-bootstrap failures.
         /// </para>

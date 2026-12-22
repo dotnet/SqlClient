@@ -1879,6 +1879,11 @@ The following example creates a <xref:Microsoft.Data.SqlClient.SqlConnection>, o
           <item><description>The connection uses an Entra ID authentication method, and the authentication provider reported a retryable error after the connection timeout elapsed.</description></item>
         </list>
       </exception>
+      <exception cref="T:System.Threading.ThreadInterruptedException">
+        A thread waiting for provider initialization on another thread to complete, or sleeping
+        before a token-acquisition retry, was interrupted. If the pool enters its blocking period
+        for this failure, subsequent opens during that period can rethrow this exception.
+      </exception>
       <exception cref="T:System.Configuration.ConfigurationErrorsException">
         There are two entries with the same name in the <c>&lt;localdbinstances&gt;</c> section.
       </exception>
@@ -1928,6 +1933,11 @@ The following example creates a <xref:Microsoft.Data.SqlClient.SqlConnection>, o
           <item><description>The connection uses an Entra ID authentication method, and the authentication provider reported a retryable error after the connection timeout elapsed.</description></item>
         </list>
       </exception>
+      <exception cref="T:System.Threading.ThreadInterruptedException">
+        A thread waiting for provider initialization on another thread to complete, or sleeping
+        before a token-acquisition retry, was interrupted. If the pool enters its blocking period
+        for this failure, subsequent opens during that period can rethrow this exception.
+      </exception>
       <exception cref="T:System.Configuration.ConfigurationErrorsException">
         There are two entries with the same name in the <c>&lt;localdbinstances&gt;</c> section.
       </exception>
@@ -1968,6 +1978,12 @@ The following example creates a <xref:Microsoft.Data.SqlClient.SqlConnection>, o
           <item><description>Pooling is disabled, and the connection could not start opening before the connection timeout elapsed because of too many simultaneous non-pooled connection attempts.</description></item>
         </list>
       </exception>
+      <exception cref="T:System.Threading.ThreadInterruptedException">
+        The returned task faults if a thread waiting for provider initialization on another thread
+        to complete, or sleeping before a token-acquisition retry, is interrupted. If pooling is
+        enabled and the pool enters its blocking period for this failure, subsequent opens during
+        that period can rethrow this exception.
+      </exception>
     </OpenAsync>
     <OpenAsyncWithOverrides>
       <param name="overrides">
@@ -2007,6 +2023,12 @@ The following example creates a <xref:Microsoft.Data.SqlClient.SqlConnection>, o
           <item><description>The connection uses an Entra ID authentication method, and the authentication provider reported a retryable error after the connection timeout elapsed.</description></item>
           <item><description>Pooling is disabled, and the connection could not start opening before the connection timeout elapsed because of too many simultaneous non-pooled connection attempts.</description></item>
         </list>
+      </exception>
+      <exception cref="T:System.Threading.ThreadInterruptedException">
+        The returned task faults if a thread waiting for provider initialization on another thread
+        to complete, or sleeping before a token-acquisition retry, is interrupted. If pooling is
+        enabled and the pool enters its blocking period for this failure, subsequent opens during
+        that period can rethrow this exception.
       </exception>
     </OpenAsyncWithOverrides>
     <PacketSize>

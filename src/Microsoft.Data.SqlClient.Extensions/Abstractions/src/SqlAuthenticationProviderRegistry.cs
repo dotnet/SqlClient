@@ -116,6 +116,9 @@ internal sealed class SqlAuthenticationProviderRegistry
     /// <exception cref="TimeoutException">
     /// Another thread's bootstrap did not complete within the default 30-second wait.
     /// </exception>
+    /// <exception cref="ThreadInterruptedException">
+    /// The calling thread was interrupted while waiting for another thread's bootstrap to complete.
+    /// </exception>
     /// <remarks>
     /// Recoverable failures, including cached bootstrap failures, are not thrown; they emit
     /// actionable diagnostic traces. Fatal runtime exceptions, such as
@@ -138,6 +141,9 @@ internal sealed class SqlAuthenticationProviderRegistry
     /// <exception cref="TimeoutException">
     /// Another thread's bootstrap did not complete within <paramref name="bootstrapWaitTimeout"/>.
     /// </exception>
+    /// <exception cref="ThreadInterruptedException">
+    /// The calling thread was interrupted while waiting for another thread's bootstrap to complete.
+    /// </exception>
     /// <remarks>
     /// Recoverable failures, including cached bootstrap failures, are not thrown; they emit
     /// actionable diagnostic traces. Fatal runtime exceptions, such as
@@ -153,6 +159,7 @@ internal sealed class SqlAuthenticationProviderRegistry
         }
         catch (Exception e)
         when (e is not BootstrapWaitTimeoutException &&
+              e is not ThreadInterruptedException &&
               ExceptionHelpers.IsRecoverableException(e))
         {
             SqlClientEventSource.Log.TryTraceEvent(

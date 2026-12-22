@@ -145,6 +145,10 @@ See the LICENSE file in the project root for more information.
         A concurrent lookup waits for bootstrap to finish, but bootstrap remains in progress beyond
         the fixed 30-second provider-lookup wait limit.
       </exception>
+      <exception cref="T:System.Threading.ThreadInterruptedException">
+        The calling thread was interrupted while waiting for provider initialization on another
+        thread to complete.
+      </exception>
       <remarks>
         Bootstraps the registry on first access. Explicit registration in trimmed and NativeAOT
         applications requires disabling configuration and Azure discovery at publish time.
