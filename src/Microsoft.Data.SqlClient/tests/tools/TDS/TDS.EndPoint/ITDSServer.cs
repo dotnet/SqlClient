@@ -35,7 +35,8 @@ namespace Microsoft.SqlServer.TDS.EndPoint
         /// </summary>
         /// <param name="session">The session whose connection is about to be encrypted</param>
         /// <param name="transport">The unencrypted connection stream the handshake will run over</param>
-        void OnTlsHandshakeStarting(ITDSServerSession session, Stream transport);
+        /// <returns>True to continue; false if the handler aborted the connection.</returns>
+        bool OnTlsHandshakeStarting(ITDSServerSession session, Stream transport);
 
         /// <summary>
         /// It is called when login request arrives
