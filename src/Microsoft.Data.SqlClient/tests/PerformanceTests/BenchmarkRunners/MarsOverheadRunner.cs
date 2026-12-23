@@ -9,7 +9,8 @@ namespace Microsoft.Data.SqlClient.PerformanceTests
 {
     /// <summary>
     /// Benchmarks comparing query execution with MARS enabled vs disabled.
-    /// Reproduces issues #422 and #1283.
+    /// Includes checkout and command construction. See MarsTransfer for fixed-size reads
+    /// (#1283) and MarsConcurrency for pooled transaction bursts (#422).
     /// </summary>
     public class MarsOverheadRunner : BaseRunner
     {
