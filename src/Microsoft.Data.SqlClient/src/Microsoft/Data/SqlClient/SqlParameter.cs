@@ -856,6 +856,7 @@ namespace Microsoft.Data.SqlClient
                     throw ADP.InvalidOffsetValue(value);
                 }
                 _offset = value;
+                _actualSize = -1;   // The remaining length depends on the offset
             }
         }
 
@@ -868,7 +869,7 @@ namespace Microsoft.Data.SqlClient
                 int size = _size;
                 if (size == 0)
                 {
-                    size = ValueSize(Value);
+                    size = InferSize(Value);
                 }
                 return size;
             }
@@ -1661,6 +1662,10 @@ namespace Microsoft.Data.SqlClient
                         case SqlDbType.Timestamp:
                         case SqlDbTypeExtensions.Vector:
                             coercedSize = (!HasFlag(SqlParameterFlags.IsNull) && (!HasFlag(SqlParameterFlags.CoercedValueIsDataFeed))) ? (BinarySize(val, HasFlag(SqlParameterFlags.CoercedValueIsSqlType))) : 0;
+                            if (actualType != SqlDbTypeExtensions.Vector)
+                            {
+                                coercedSize = BytesAfterOffset(coercedSize);
+                            }
                             _actualSize = (ShouldSerializeSize() ? Size : 0);
                             _actualSize = ((ShouldSerializeSize() && (_actualSize <= coercedSize)) ? _actualSize : coercedSize);
                             if (_actualSize == -1)
@@ -1737,7 +1742,7 @@ namespace Microsoft.Data.SqlClient
 
         internal int GetParameterSize()
         {
-            return ShouldSerializeSize() ? Size : ValueSize(CoercedValue);
+            return ShouldSerializeSize() ? Size : InferSize(CoercedValue);
         }
 
         /// <summary>
@@ -2211,6 +2216,18 @@ namespace Microsoft.Data.SqlClient
             }
             return ValueScaleCore(value);
         }
+
+        // The size to use when the Size property is not set. Offset is only taken into account for
+        // binary values.
+        private int InferSize(object value)
+        {
+            int size = ValueSize(value);
+            return value is byte[] or SqlBinary or SqlBytes ? BytesAfterOffset(size) : size;
+        }
+
+        // An offset past the end of the value leaves the length unchanged, so that writing the
+        // value fails instead of silently sending nothing.
+        private int BytesAfterOffset(int length) => _offset <= length ? length - _offset : length;
 
         private int ValueSize(object value)
         {
