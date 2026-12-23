@@ -285,8 +285,12 @@ namespace Microsoft.Data.SqlClient.Server
                 {
                     // Xml may be stored as byte array, yet have GetString called against it.
                     Debug.Assert(StorageType.ByteArray == _type, "Wrong storage type: " + _type);
-                    System.IO.Stream byteStream = new System.IO.MemoryStream((byte[])_object, false);
-                    return (new SqlXml(byteStream)).Value;
+                    using System.IO.MemoryStream byteStream = new(
+                        (byte[])_object,
+                        0,
+                        (int)BytesLength,
+                        writable: false);
+                    return new SqlXml(byteStream).Value;
                 }
             }
             set

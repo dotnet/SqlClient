@@ -1014,6 +1014,9 @@
       </param>
       <param name="fieldOffset">
         The offset into the field value to start copying bytes.
+        Zero replaces the entire value, including when <paramref name="length" /> is zero.
+        A positive offset preserves bytes outside the copied range.
+        To append, use the current length of the value.
       </param>
       <param name="buffer">
         The target buffer from which to copy bytes.
@@ -1051,6 +1054,9 @@
       </param>
       <param name="fieldOffset">
         The offset into the field value to start copying characters.
+        Zero replaces the entire value, including when <paramref name="length" /> is zero.
+        A positive offset preserves characters outside the copied range.
+        To append, use the current length of the value.
       </param>
       <param name="buffer">
         The target buffer from which to copy chars.
