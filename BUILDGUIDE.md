@@ -515,6 +515,12 @@ Read message text directly from `Strings` and pass that text to `StringsHelper.F
 when formatting diagnostic arguments. Use `StringsHelper.GetResourceString` for resource keys
 that are computed at runtime or passed to localization attributes.
 
+The same build and IntelliSense workflow applies to
+[Abstractions' Strings.resx](src/Microsoft.Data.SqlClient.Extensions/Abstractions/src/Resources/Strings.resx).
+Its generated accessors live in `Microsoft.Data.SqlClient.Authentication.Strings`, separate
+from the driver's accessors. Pass an accessor to `AuthenticationStrings.Format` so it can
+log and fall back if resource lookup or formatting fails.
+
 OneBranch validates localized resources before building the SqlClient and Abstractions
 assemblies. Each caller explicitly supplies its resource directory and isolated allowlist
 section in [LocalizationValidationAllowlist.jsonc](.config/LocalizationValidationAllowlist.jsonc):

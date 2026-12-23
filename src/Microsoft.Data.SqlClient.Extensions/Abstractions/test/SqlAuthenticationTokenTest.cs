@@ -2,6 +2,8 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
+using Strings = Microsoft.Data.SqlClient.Authentication.Strings;
+
 namespace Microsoft.Data.SqlClient.Extensions.Abstractions.Test;
 
 /// <summary>Verifies token construction preserves values and reports localized validation errors.</summary>
@@ -42,7 +44,7 @@ public class SqlAuthenticationTokenTest
         });
 
         // Assert
-        Assert.Equal(AuthenticationStrings.Format("SQL_EmptyAccessToken"), ex.Message);
+        Assert.Equal(Strings.SQL_EmptyAccessToken, ex.Message);
         Assert.Null(ex.InnerException);
     }
 
@@ -63,7 +65,7 @@ public class SqlAuthenticationTokenTest
         });
 
         // Assert
-        Assert.Equal(AuthenticationStrings.Format("SQL_EmptyAccessToken"), ex.Message);
+        Assert.Equal(Strings.SQL_EmptyAccessToken, ex.Message);
         Assert.Null(ex.InnerException);
     }
 }
