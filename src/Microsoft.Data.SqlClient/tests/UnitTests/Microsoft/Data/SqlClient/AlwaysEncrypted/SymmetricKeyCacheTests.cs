@@ -246,6 +246,32 @@ namespace Microsoft.Data.SqlClient.UnitTests.AlwaysEncrypted
         }
 
         /// <summary>
+        /// After failover to a partner named by the primary server, a key path outside the
+        /// primary's trusted list is rejected before the provider is called or a key is cached.
+        /// </summary>
+        [Fact]
+        public async Task GetKey_FailedOverToServerProvidedPartner_RejectsKeyPathUntrustedForPrimary()
+        {
+            // Arrange
+            SymmetricKeyCache cache = SymmetricKeyCache.Instance;
+            using ServerProvidedPartnerFailoverScope failover = new(new[] { KeyPath });
+            TestKeyStoreProvider provider = new() { PlaintextKey = NewPlaintextKey(seed: 31) };
+            failover.Connection.RegisterColumnEncryptionKeyStoreProvidersOnConnection(
+                new Dictionary<string, SqlColumnEncryptionKeyStoreProvider> { [ProviderName] = provider });
+            SqlEncryptionKeyInfo keyInfo = NewKeyInfo(keyPath: "untrusted-key-path");
+
+            // Act
+            Func<Task> lookup = async () => await cache.GetKey(
+                keyInfo, failover.Connection, null, isAsync: true, CancellationToken.None);
+
+            // Assert
+            ArgumentException exception = await Assert.ThrowsAsync<ArgumentException>(lookup);
+            Assert.Contains(failover.PrimaryDataSource, exception.Message);
+            Assert.Equal(0, provider.DecryptCallCount);
+            Assert.Equal(0, provider.DecryptAsyncCallCount);
+        }
+
+        /// <summary>
         /// Async lookups must apply the current trust policy even when the CEK is already cached.
         /// </summary>
         [Theory]

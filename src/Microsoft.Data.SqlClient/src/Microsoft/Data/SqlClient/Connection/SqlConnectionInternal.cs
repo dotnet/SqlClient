@@ -590,6 +590,15 @@ namespace Microsoft.Data.SqlClient.Connection
         /// </remarks>
         internal string CurrentDataSource { get; set; }
 
+        /// <summary>
+        /// The data source this connection was configured to log in to first.
+        /// </summary>
+        /// <remarks>
+        /// Null if the connection is not open yet. Unlike <see cref="CurrentDataSource"/>, this
+        /// does not change to the partner when the connection fails over.
+        /// </remarks>
+        internal string PrimaryDataSource { get; private set; }
+
         internal SessionData CurrentSessionData
         {
             get
@@ -3869,6 +3878,7 @@ namespace Microsoft.Data.SqlClient.Connection
                 PoolGroupProviderInfo.FailoverCheck(false, connectionOptions, actualFailoverPartner);
             }
             CurrentDataSource = originalServerInfo.UserServerName;
+            PrimaryDataSource = originalServerInfo.UserServerName;
         }
 
         /// <summary>
@@ -4194,6 +4204,7 @@ namespace Microsoft.Data.SqlClient.Connection
             CurrentDataSource = useFailoverHost
                 ? failoverHost
                 : primaryServerInfo.UserServerName;
+            PrimaryDataSource = connectionOptions.DataSource;
         }
 
         /// <summary>
