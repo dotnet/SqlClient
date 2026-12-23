@@ -4,14 +4,48 @@
 
 using System;
 using System.Data;
+using System.Text;
+using Microsoft.Data.SqlClient.Tests.Common;
 using Microsoft.Data.SqlTypes;
 using Xunit;
 
 namespace Microsoft.Data.SqlClient.UnitTests;
 
-/// <summary>Verifies parameter coercion remains separate from vector reader projections.</summary>
+/// <summary>Verifies parameter coercion and wire type selection.</summary>
+[Collection(AppContextSwitchTestCollection.Name)]
 public sealed class SqlParameterTests
 {
+    /// <summary>
+    /// Verifies CP932 best fits promote only values that exceed the non-MAX byte limit.
+    /// </summary>
+    [Theory]
+    [InlineData(7998, true, false)]
+    [InlineData(7999, true, true)]
+    [InlineData(7999, false, false)]
+    public void GetAnsiTypeForWrite_Cp932BestFitAtByteLimit_SelectsWireType(
+        int asciiLength, bool enableBestFit, bool expectedMax)
+    {
+        // Arrange
+        using LocalAppContextSwitchesHelper switches = new();
+        switches.UseSqlServerCodePageConversion = enableBestFit;
+#if NET
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+#endif
+        Encoding encoding = Encoding.GetEncoding(932);
+        SqlParameter parameter = new("@value", SqlDbType.VarChar, asciiLength + 1)
+        {
+            Value = new string('a', asciiLength) + "\u3099"
+        };
+        parameter.Validate(0, isCommandProc: false);
+
+        // Act
+        MetaType type = parameter.GetAnsiTypeForWrite(parameter.InternalMetaType, encoding);
+
+        // Assert
+        Assert.Equal(expectedMax, type.IsPlp);
+        Assert.Equal(asciiLength + 1, parameter.Size);
+    }
+
     /// <summary>Supplies each native vector type and unsupported text parameter destination.</summary>
     public static TheoryData<SqlDbType, object> NativeVectorTextInputs
     {
