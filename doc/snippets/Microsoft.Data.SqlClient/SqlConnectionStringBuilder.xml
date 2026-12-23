@@ -551,11 +551,11 @@ This property corresponds to the "Connect Retry Count" key within the <xref:Micr
           You can also connect to a LocalDB database as follows: <c>server=(localdb)\\myInstance</c> . For more information about LocalDB, see <see href="https://learn.microsoft.com/sql/connect/ado-net/sql/sqlclient-support-localdb">SqlClient Support for LocalDB</see> . <b>Data Source</b> must use the TCP format or the Named Pipes format. TCP format is as follows:
         </para>
         <list type="bullet">
-          <item><description><c>tcp:\&lt;host name&gt;\\&lt;instance name&gt;</c></description></item>
-          <item><description><c>tcp:\&lt;host name&gt;,\&lt;TCP/IP port number&gt;</c></description></item>
+          <item><description><c>tcp:host\instance</c></description></item>
+          <item><description><c>tcp:host,port</c></description></item>
         </list>
         <para>
-          The TCP format must start with the prefix "tcp:" and is followed by the database instance, as specified by a host name and an instance name. This format is not applicable when connecting to Azure SQL Database. TCP is automatically selected for connections to Azure SQL Database when no protocol is specified.
+          Use the <c>tcp:</c> prefix to select TCP explicitly. TCP is automatically selected for connections to Azure SQL Database when no protocol is specified.
         </para>
         <para>
           The host name MUST be specified in one of the following ways:   
@@ -566,7 +566,13 @@ This property corresponds to the "Connect Retry Count" key within the <xref:Micr
           <item><description>IPv6Address</description></item>
         </list>
         <para>
-          The instance name is used to resolve to a particular TCP/IP port number on which a database instance is hosted. Alternatively, specifying a TCP/IP port number directly is also allowed. If both instance name and port number are not present, the default database instance is used.
+          For a TCP connection to a named instance without an explicit port, SqlClient uses the SQL Server Resolution Protocol (SSRP) to discover the instance's TCP port. This requires a response from SQL Server Browser over UDP port 1434. The reply supplies the port, not the destination host: SqlClient connects to the configured host on the returned port. If neither an instance name nor a port is specified for a regular TCP connection, SqlClient uses TCP port 1433 without querying SQL Server Browser.
+        </para>
+        <para>
+          To bypass SSRP, specify the instance's TCP port directly, for example <c>Data Source=tcp:myserver,1450</c>. Configure a static port on the server if the endpoint needs to remain stable across restarts. For a dedicated administrator connection, specify the DAC port directly with <c>Data Source=admin:host,port</c>.
+        </para>
+        <para>
+          SSRP discovers the port but does not authenticate the server. To require encryption and validate the server certificate before login, set <see cref="P:Microsoft.Data.SqlClient.SqlConnectionStringBuilder.Encrypt" /> to <see cref="P:Microsoft.Data.SqlClient.SqlConnectionEncryptOption.Mandatory" /> with <see cref="P:Microsoft.Data.SqlClient.SqlConnectionStringBuilder.TrustServerCertificate" /> set to <see langword="false" />, or use <see cref="P:Microsoft.Data.SqlClient.SqlConnectionEncryptOption.Strict" /> on supported servers. Specifying the port directly does not replace certificate validation.
         </para>
         <para>
           The Named Pipes format is as follows: -   
