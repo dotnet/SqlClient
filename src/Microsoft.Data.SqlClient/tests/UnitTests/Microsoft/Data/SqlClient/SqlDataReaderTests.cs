@@ -148,6 +148,8 @@ public class SqlDataReaderTests
     [InlineData(TdsEnums.SQLIMAGE)]
     [InlineData(TdsEnums.SQLTEXT)]
     [InlineData(TdsEnums.SQLNTEXT)]
+    // CI: The assertion waiting for the read to pend again returned false after three seconds.
+    [Trait("category", "flaky")]
     public async Task ReadAsync_FragmentedLegacyLob_ResumesValue(byte type)
     {
         // Arrange
