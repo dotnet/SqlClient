@@ -795,6 +795,9 @@
   <data name="SQL_BulkLoadInvalidVariantValue" xml:space="preserve">
     <value>Value cannot be converted to SqlVariant.</value>
   </data>
+  <data name="SQL_BulkLoadRowSourceOperationCanceled" xml:space="preserve">
+    <value>The bulk copy data source threw an OperationCanceledException that did not come from canceling the bulk copy operation. The current batch was aborted. See the inner exception for details.</value>
+  </data>
   <data name="SQL_BulkLoadExistingTransaction" xml:space="preserve">
     <value>Unexpected existing transaction.</value>
   </data>
