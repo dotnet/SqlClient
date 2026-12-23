@@ -167,6 +167,63 @@ variables:
     value: SqlServer.Artifacts
 
 stages:
+  # MDS build validation is required on ADO sync PRs, but GitHub CI has already
+  # built and tested their source SHA. This small gate lets verified sync PRs
+  # satisfy both required MDS policies without repeating the expensive jobs.
+  # Keep the stage successful on every invocation: skipping this dependency on
+  # ordinary runs makes downstream succeeded() conditions skip normal CI too.
+  - stage: verify_sync
+    displayName: Verify GitHub sync CI
+    dependsOn: []
+    jobs:
+      - job: verify_sync_job
+        displayName: Check sync eligibility and upstream CI
+        # If verification fails unexpectedly, do not block the ordinary MDS
+        # stages. Their output-variable condition skips them only on explicit
+        # verification success; a missing output therefore runs full CI.
+        continueOnError: true
+        pool:
+          name: ${{ parameters.defaultPoolName }}
+          demands:
+            - imageOverride -equals ADO-UB24
+        steps:
+          # Candidate sync PRs use the merge commit's second parent as the exact
+          # source iteration. Two commits are sufficient to compare their trees.
+          # Non-candidate events skip the verifier step and do no Git inspection.
+          - checkout: self
+            fetchDepth: 2 # The source commit is a parent of the PR merge commit.
+            fetchTags: false
+          # For eligible ADO sync PRs, confirm the source/target mapping and
+          # merge tree, then query upstream CI. Emit skipCi=true only when the
+          # exact source SHA has a successful run.
+          - pwsh: ./eng/pipelines/scripts/Check-VerifiedSync.ps1
+            displayName: Check eligibility and verify upstream result
+            # Filter at the step, not the stage. A skipped step leaves the stage
+            # successful, so downstream stages still run on ordinary CI events.
+            condition: |
+              and(
+                succeeded(),
+                eq(variables['System.TeamProject'], 'ADO.Net'),
+                eq(variables['Build.Repository.Provider'], 'TfsGit'),
+                eq(variables['Build.Repository.Name'], 'dotnet-sqlclient'),
+                eq(variables['Build.Reason'], 'PullRequest'),
+                startsWith(variables['System.PullRequest.SourceBranch'], 'refs/heads/dev/autosync/github-'),
+                or(
+                  eq(variables['System.PullRequest.TargetBranch'], 'refs/heads/internal/main'),
+                  startsWith(variables['System.PullRequest.TargetBranch'], 'refs/heads/internal/release/')
+                )
+              )
+            name: upstream
+            env:
+              # Used only to read upstream build records; grant the pipeline
+              # identity the corresponding View builds permission.
+              SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+
+  # Gate the two independent roots. Every build, verification and test stage
+  # depends on one or both roots (directly or transitively), so they all skip
+  # only when the gate explicitly verifies upstream CI. Ineligible events skip
+  # the verifier step, leave no success output, and proceed through full CI.
+
   # Compute all package versions up front. Build and test stages consume the
   # compute_versions_ci outputs directly, so no version parameters are passed here.
   - template: /eng/pipelines/stages/compute-versions-ci-stage.yml@self
@@ -181,6 +238,7 @@ stages:
       poolName: ${{ parameters.defaultPoolName }}
       poolImage: ADO-UB24
       debug: ${{ parameters.debug }}
+      verifySync: true
 
   # Build the SqlServer package, and publish it to the pipeline artifacts
   # under the given artifact name.  This runs in parallel with the Secrets
