@@ -122,6 +122,74 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             }
         }
 
+        /// <summary>
+        /// Verifies that consecutive JSON parameters preserve Unicode and PLP boundaries.
+        /// </summary>
+        [ConditionalTheory(typeof(DataTestUtility), nameof(DataTestUtility.IsJsonSupported))]
+        [InlineData(4095)]
+        [InlineData(4096)]
+        [InlineData(4097)]
+        [InlineData(262144)]
+        public void ExecuteScalar_JsonParameters_PreservesText(int length)
+        {
+            // Arrange
+            using SqlConnection connection = DataTestUtility.CreateConnection();
+            connection.Open();
+            using SqlCommand command = CreateJsonCommand(connection, length, out string expected);
+
+            // Act
+            object result = command.ExecuteScalar();
+
+            // Assert
+            Assert.Equal(expected, result);
+        }
+
+        /// <summary>
+        /// Checks that asynchronous packet writes finish consuming each buffer before reuse.
+        /// </summary>
+        [ConditionalTheory(typeof(DataTestUtility), nameof(DataTestUtility.IsJsonSupported))]
+        [InlineData(4095)]
+        [InlineData(4096)]
+        [InlineData(4097)]
+        [InlineData(262144)]
+        public async Task ExecuteScalarAsync_JsonParameters_PreservesText(int length)
+        {
+            // Arrange
+            using SqlConnection connection = DataTestUtility.CreateConnection();
+            await connection.OpenAsync();
+            using SqlCommand command = CreateJsonCommand(connection, length, out string expected);
+
+            // Act
+            object result = await command.ExecuteScalarAsync();
+
+            // Assert
+            Assert.Equal(expected, result);
+        }
+
+        /// <summary>
+        /// Sends CLR and SQL values together so incorrect chunk lengths also affect the next value.
+        /// </summary>
+        /// <param name="connection">Open connection to a JSON-capable server.</param>
+        /// <param name="length">Length of the ASCII JSON parameter in UTF-16 code units.</param>
+        /// <param name="expected">Concatenated text expected after server-side conversion.</param>
+        /// <returns>The command owned by the caller.</returns>
+        private static SqlCommand CreateJsonCommand(
+            SqlConnection connection, int length, out string expected)
+        {
+            string ascii = "[\"" + new string('a', length - 4) + "\"]";
+            // Place a surrogate pair across the first 4,096-character encoding boundary.
+            string unicode = "[\"" + new string('\u4E2D', 4093) + "\U0001F600" +
+                new string('\u00E9', length) + "\"]";
+            expected = ascii + unicode + unicode;
+            var command = new SqlCommand(
+                "SELECT CAST(@plain AS nvarchar(max)) + CAST(@sql AS nvarchar(max)) " +
+                "+ CAST(@json AS nvarchar(max))", connection);
+            command.Parameters.Add("@plain", SqlDbTypeExtensions.Json).Value = ascii;
+            command.Parameters.Add("@sql", SqlDbTypeExtensions.Json).Value = new SqlString(unicode);
+            command.Parameters.Add("@json", SqlDbTypeExtensions.Json).Value = new SqlJson(unicode);
+            return command;
+        }
+
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.IsJsonSupported))]
         public void TestJsonWrite()
         {
