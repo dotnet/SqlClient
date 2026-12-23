@@ -99,6 +99,37 @@ Flaky test quarantine:
 - Main test runs are not blocked by flaky failures
 - No code coverage collected for flaky runs
 - Configured in `common/templates/steps/build-and-run-tests-netcore-step.yml`, `build-and-run-tests-netfx-step.yml`, and `run-all-tests-step.yml`
+- Unified PR jobs also run quarantine steps, with separate TRX output and no coverage.
+
+### Consistent test failure gate
+
+The unified PR pipeline and both CI reference modes end with the shared
+`common/templates/stages/test-failure-gate-stage.yml` stage. It reads all published test
+results for the current build through `scripts/Test-FailureGate.ps1` using the job token.
+The build-service identity must have permission to read test runs and results.
+
+A case with at least one failure and no passes fails the gate, including quarantined cases
+and cases executed only once. Results are combined across the entire matrix and all published
+job attempts; any pass for the same case prevents this gate from failing it. Assemblies,
+fully qualified names, and theory inputs remain distinct. Skipped, aborted, and inconclusive
+results do not count as passes or failed executions.
+
+Individual quarantine steps remain nonblocking; regular-test failures remain blocking.
+PR and CI quarantine results are published separately with missing output and upload failures
+treated as blocking errors. CI requires output for each enabled suite and architecture, so
+another suite's TRX cannot hide a testhost startup failure. Quarantine publication uses the
+same setup-success guard as execution.
+Successful zero-test quarantine TRX files are validated before publication and retained as
+artifacts, but not uploaded as test runs because Azure DevOps rejects empty runs. Missing,
+malformed, or unsuccessful empty reports remain blocking.
+Run summaries and testhost errors are checked even when a report contains test results, so
+partial output from an aborted host cannot be accepted as a completed quarantine run.
+xUnit `[FAIL]` run diagnostics are treated as ordinary test failures only when their exact
+case name matches a failed result in that same TRX; unmatched run errors remain blocking.
+The final gate runs even after failed/skipped dependencies, but not after cancellation.
+Missing or inaccessible results, incomplete runs, and truncated result retrieval fail explicitly.
+Specialized stress, performance, Kerberos, managed-instance, and OneBranch pipelines do not
+use this gate.
 
 ### Platform-specific exclusions depend on runner filters
 

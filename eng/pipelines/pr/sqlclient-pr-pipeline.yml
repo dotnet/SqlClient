@@ -38,6 +38,7 @@ pr:
       - doc/*
       - eng/pipelines/common/*
       - eng/pipelines/pr/*
+      - eng/pipelines/scripts/*
       - eng/scripts/*
       - src/*
       - tools/*
@@ -164,3 +165,15 @@ stages:
       dependsOn:
         - ${{ each platform in parameters.platforms }}:
             - "test_${{ platform.displayName }}"
+
+  - template: /eng/pipelines/common/templates/stages/test-failure-gate-stage.yml@self
+    parameters:
+      poolName: $(general_purpose_pool_name)
+      poolImage: ADO-UB24
+      dependsOn:
+        - ${{ each platform in parameters.platforms }}:
+            - "test_${{ platform.displayName }}"
+        - ${{ variables.stageNamePackDebug }}
+        - ${{ variables.stageNamePackRelease }}
+        - validate_xml_docs
+        - collect_code_coverage
