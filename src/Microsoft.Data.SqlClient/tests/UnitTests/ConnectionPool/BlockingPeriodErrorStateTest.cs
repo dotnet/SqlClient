@@ -115,6 +115,94 @@ namespace Microsoft.Data.SqlClient.UnitTests.ConnectionPool
         }
 
         /// <summary>
+        /// Verifies that the blocking period caches its own copy of a <see cref="SqlException"/>.
+        /// The pool rethrows the original to the caller whose connection attempt failed, and that
+        /// caller owns it: it may add entries to <see cref="Exception.Data"/> before rethrowing.
+        /// Those entries must not reach the exceptions thrown to other callers.
+        /// </summary>
+        [Fact]
+        public void Enter_WithSqlException_DataAddedToOriginalAfterEnter_IsNotThrownToOtherCallers()
+        {
+            // Arrange
+            using var state = new BlockingPeriodErrorState(ownerPoolId: 1);
+            var original = SqlExceptionHelper.CreateSqlException("connection failed");
+            state.Enter(original);
+
+            // Act: the failing caller annotates the exception it received
+            original.Data["caller.key"] = "caller value";
+            var thrown = Assert.Throws<SqlException>(() => state.ThrowIfActive());
+
+            // Assert
+            Assert.False(thrown.Data.Contains("caller.key"));
+        }
+
+        /// <summary>
+        /// Verifies that <see cref="BlockingPeriodErrorState.ThrowIfActive"/> keeps throwing the
+        /// cached <see cref="SqlException"/> while the caller that received the original changes
+        /// its <see cref="Exception.Data"/> on another thread. Cloning must not enumerate a
+        /// dictionary that another thread is modifying. The loop is bounded by an iteration count
+        /// and a short time cap; without the fix it fails within milliseconds.
+        /// </summary>
+        [Fact]
+        public void Enter_WithSqlException_OriginalDataModifiedConcurrently_ThrowIfActiveThrowsSqlException()
+        {
+            // Arrange
+            const int MaxIterations = 20_000;
+            var fakeTime = new FakeTimeProvider();
+            using var state = new BlockingPeriodErrorState(ownerPoolId: 1, timeProvider: fakeTime);
+            var original = SqlExceptionHelper.CreateSqlException("connection failed");
+            state.Enter(original);
+
+            using var stop = new ManualResetEventSlim(false);
+            var writer = new Thread(() =>
+            {
+                while (!stop.IsSet)
+                {
+                    original.Data["caller.key"] = "caller value";
+                    original.Data.Remove("caller.key");
+                }
+            })
+            {
+                IsBackground = true,
+            };
+
+            Exception? unexpected = null;
+            int sqlExceptions = 0;
+            var elapsed = System.Diagnostics.Stopwatch.StartNew();
+
+            // Act
+            writer.Start();
+            try
+            {
+                for (int i = 0; i < MaxIterations && unexpected is null && elapsed.ElapsedMilliseconds < 500; i++)
+                {
+                    try
+                    {
+                        state.ThrowIfActive();
+                    }
+                    catch (SqlException)
+                    {
+                        // Expected: the cached error.
+                        sqlExceptions++;
+                    }
+                    catch (Exception ex)
+                    {
+                        unexpected = ex;
+                    }
+                }
+            }
+            finally
+            {
+                stop.Set();
+                writer.Join();
+            }
+
+            // Assert
+            Assert.Null(unexpected);
+            Assert.True(sqlExceptions > 0);
+        }
+
+        /// <summary>
         /// Verifies that <see cref="BlockingPeriodErrorState.Enter"/> signals the error wait
         /// handle after entering the blocking period.
         /// </summary>
