@@ -597,7 +597,7 @@ namespace Microsoft.Data.SqlClient.Server
             {
                 if (maxLength > MaxANSILength || maxLength < 0)
                 {
-                    throw ADP.Argument(StringsHelper.GetString(Strings.ADP_InvalidDataLength2, maxLength.ToString(CultureInfo.InvariantCulture)), nameof(maxLength));
+                    throw ADP.Argument(StringsHelper.Format(Strings.ADP_InvalidDataLength2, maxLength.ToString(CultureInfo.InvariantCulture)), nameof(maxLength));
                 }
                 lLocale = CultureInfo.CurrentCulture.LCID;
             }
@@ -605,7 +605,7 @@ namespace Microsoft.Data.SqlClient.Server
             {
                 if ((maxLength > MaxANSILength || maxLength < 0) && maxLength != Max)
                 {
-                    throw ADP.Argument(StringsHelper.GetString(Strings.ADP_InvalidDataLength2, maxLength.ToString(CultureInfo.InvariantCulture)), nameof(maxLength));
+                    throw ADP.Argument(StringsHelper.Format(Strings.ADP_InvalidDataLength2, maxLength.ToString(CultureInfo.InvariantCulture)), nameof(maxLength));
                 }
                 lLocale = CultureInfo.CurrentCulture.LCID;
             }
@@ -613,7 +613,7 @@ namespace Microsoft.Data.SqlClient.Server
             {
                 if (maxLength > MaxUnicodeLength || maxLength < 0)
                 {
-                    throw ADP.Argument(StringsHelper.GetString(Strings.ADP_InvalidDataLength2, maxLength.ToString(CultureInfo.InvariantCulture)), nameof(maxLength));
+                    throw ADP.Argument(StringsHelper.Format(Strings.ADP_InvalidDataLength2, maxLength.ToString(CultureInfo.InvariantCulture)), nameof(maxLength));
                 }
                 lLocale = CultureInfo.CurrentCulture.LCID;
             }
@@ -621,7 +621,7 @@ namespace Microsoft.Data.SqlClient.Server
             {
                 if ((maxLength > MaxUnicodeLength || maxLength < 0) && maxLength != Max)
                 {
-                    throw ADP.Argument(StringsHelper.GetString(Strings.ADP_InvalidDataLength2, maxLength.ToString(CultureInfo.InvariantCulture)), nameof(maxLength));
+                    throw ADP.Argument(StringsHelper.Format(Strings.ADP_InvalidDataLength2, maxLength.ToString(CultureInfo.InvariantCulture)), nameof(maxLength));
                 }
                 lLocale = CultureInfo.CurrentCulture.LCID;
             }
@@ -630,7 +630,7 @@ namespace Microsoft.Data.SqlClient.Server
                 // old-style lobs only allowed with Max length
                 if (SqlMetaData.Max != maxLength)
                 {
-                    throw ADP.Argument(StringsHelper.GetString(Strings.ADP_InvalidDataLength2, maxLength.ToString(CultureInfo.InvariantCulture)), nameof(maxLength));
+                    throw ADP.Argument(StringsHelper.Format(Strings.ADP_InvalidDataLength2, maxLength.ToString(CultureInfo.InvariantCulture)), nameof(maxLength));
                 }
                 lLocale = CultureInfo.CurrentCulture.LCID;
             }
@@ -638,14 +638,14 @@ namespace Microsoft.Data.SqlClient.Server
             {
                 if (maxLength > MaxBinaryLength || maxLength < 0)
                 {
-                    throw ADP.Argument(StringsHelper.GetString(Strings.ADP_InvalidDataLength2, maxLength.ToString(CultureInfo.InvariantCulture)), nameof(maxLength));
+                    throw ADP.Argument(StringsHelper.Format(Strings.ADP_InvalidDataLength2, maxLength.ToString(CultureInfo.InvariantCulture)), nameof(maxLength));
                 }
             }
             else if (SqlDbType.VarBinary == dbType)
             {
                 if ((maxLength > MaxBinaryLength || maxLength < 0) && maxLength != Max)
                 {
-                    throw ADP.Argument(StringsHelper.GetString(Strings.ADP_InvalidDataLength2, maxLength.ToString(CultureInfo.InvariantCulture)), nameof(maxLength));
+                    throw ADP.Argument(StringsHelper.Format(Strings.ADP_InvalidDataLength2, maxLength.ToString(CultureInfo.InvariantCulture)), nameof(maxLength));
                 }
             }
             else if (SqlDbType.Image == dbType)
@@ -653,7 +653,7 @@ namespace Microsoft.Data.SqlClient.Server
                 // old-style lobs only allowed with Max length
                 if (SqlMetaData.Max != maxLength)
                 {
-                    throw ADP.Argument(StringsHelper.GetString(Strings.ADP_InvalidDataLength2, maxLength.ToString(CultureInfo.InvariantCulture)), nameof(maxLength));
+                    throw ADP.Argument(StringsHelper.Format(Strings.ADP_InvalidDataLength2, maxLength.ToString(CultureInfo.InvariantCulture)), nameof(maxLength));
                 }
             }
             else
@@ -694,28 +694,28 @@ namespace Microsoft.Data.SqlClient.Server
             {
                 if (maxLength > MaxANSILength || maxLength < 0)
                 {
-                    throw ADP.Argument(StringsHelper.GetString(Strings.ADP_InvalidDataLength2, maxLength.ToString(CultureInfo.InvariantCulture)), nameof(maxLength));
+                    throw ADP.Argument(StringsHelper.Format(Strings.ADP_InvalidDataLength2, maxLength.ToString(CultureInfo.InvariantCulture)), nameof(maxLength));
                 }
             }
             else if (SqlDbType.VarChar == dbType)
             {
                 if ((maxLength > MaxANSILength || maxLength < 0) && maxLength != Max)
                 {
-                    throw ADP.Argument(StringsHelper.GetString(Strings.ADP_InvalidDataLength2, maxLength.ToString(CultureInfo.InvariantCulture)), nameof(maxLength));
+                    throw ADP.Argument(StringsHelper.Format(Strings.ADP_InvalidDataLength2, maxLength.ToString(CultureInfo.InvariantCulture)), nameof(maxLength));
                 }
             }
             else if (SqlDbType.NChar == dbType)
             {
                 if (maxLength > MaxUnicodeLength || maxLength < 0)
                 {
-                    throw ADP.Argument(StringsHelper.GetString(Strings.ADP_InvalidDataLength2, maxLength.ToString(CultureInfo.InvariantCulture)), nameof(maxLength));
+                    throw ADP.Argument(StringsHelper.Format(Strings.ADP_InvalidDataLength2, maxLength.ToString(CultureInfo.InvariantCulture)), nameof(maxLength));
                 }
             }
             else if (SqlDbType.NVarChar == dbType)
             {
                 if ((maxLength > MaxUnicodeLength || maxLength < 0) && maxLength != Max)
                 {
-                    throw ADP.Argument(StringsHelper.GetString(Strings.ADP_InvalidDataLength2, maxLength.ToString(CultureInfo.InvariantCulture)), nameof(maxLength));
+                    throw ADP.Argument(StringsHelper.Format(Strings.ADP_InvalidDataLength2, maxLength.ToString(CultureInfo.InvariantCulture)), nameof(maxLength));
                 }
             }
             else if (SqlDbType.NText == dbType || SqlDbType.Text == dbType)
@@ -723,7 +723,7 @@ namespace Microsoft.Data.SqlClient.Server
                 // old-style lobs only allowed with Max length
                 if (SqlMetaData.Max != maxLength)
                 {
-                    throw ADP.Argument(StringsHelper.GetString(Strings.ADP_InvalidDataLength2, maxLength.ToString(CultureInfo.InvariantCulture)), nameof(maxLength));
+                    throw ADP.Argument(StringsHelper.Format(Strings.ADP_InvalidDataLength2, maxLength.ToString(CultureInfo.InvariantCulture)), nameof(maxLength));
                 }
             }
             else

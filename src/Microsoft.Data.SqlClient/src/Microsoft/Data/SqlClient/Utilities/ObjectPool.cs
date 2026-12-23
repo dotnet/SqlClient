@@ -33,7 +33,7 @@ namespace Microsoft.Data.SqlClient.Utilities
                 return item;
             }
 
-            return _onCreate?.Invoke() ?? throw new InvalidOperationException(StringsHelper.GetString(Strings.SQL_ObjectPoolNoCreateDelegate));
+            return _onCreate?.Invoke() ?? throw new InvalidOperationException(Strings.SQL_ObjectPoolNoCreateDelegate);
         }
 
         public bool TryGet(out T item)

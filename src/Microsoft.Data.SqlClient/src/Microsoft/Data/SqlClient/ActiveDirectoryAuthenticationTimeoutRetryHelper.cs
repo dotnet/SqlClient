@@ -52,19 +52,19 @@ namespace Microsoft.Data.SqlClient
                         if (value != ActiveDirectoryAuthenticationTimeoutRetryState.Retrying
                             && value != ActiveDirectoryAuthenticationTimeoutRetryState.HasLoggedIn)
                         {
-                            throw new InvalidOperationException(StringsHelper.GetString(Strings.SQL_ActiveDirectoryInvalidStateTransition, _state, value));
+                            throw new InvalidOperationException(StringsHelper.Format(Strings.SQL_ActiveDirectoryInvalidStateTransition, _state, value));
                         }
                         break;
                     case ActiveDirectoryAuthenticationTimeoutRetryState.Retrying:
                         if (value != ActiveDirectoryAuthenticationTimeoutRetryState.HasLoggedIn)
                         {
-                            throw new InvalidOperationException(StringsHelper.GetString(Strings.SQL_ActiveDirectoryInvalidStateTransition, _state, value));
+                            throw new InvalidOperationException(StringsHelper.Format(Strings.SQL_ActiveDirectoryInvalidStateTransition, _state, value));
                         }
                         break;
                     case ActiveDirectoryAuthenticationTimeoutRetryState.HasLoggedIn:
-                        throw new InvalidOperationException(StringsHelper.GetString(Strings.SQL_ActiveDirectoryInvalidStateTransition, _state, value));
+                        throw new InvalidOperationException(StringsHelper.Format(Strings.SQL_ActiveDirectoryInvalidStateTransition, _state, value));
                     default:
-                        throw new InvalidOperationException(StringsHelper.GetString(Strings.SQL_ActiveDirectoryUnsupportedState, value));
+                        throw new InvalidOperationException(StringsHelper.Format(Strings.SQL_ActiveDirectoryUnsupportedState, value));
                 }
                 if (_sqlAuthLogger.IsLoggingEnabled)
                 {

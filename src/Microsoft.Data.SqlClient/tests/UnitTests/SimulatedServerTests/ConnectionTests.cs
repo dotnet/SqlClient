@@ -1292,8 +1292,7 @@ namespace Microsoft.Data.SqlClient.UnitTests.SimulatedServerTests
         {
             Func<SqlAuthenticationParameters, CancellationToken, Task<SqlAuthenticationToken>> callback =
                 (ctx, token) => Task.FromResult(new SqlAuthenticationToken("invalid", DateTimeOffset.MaxValue));
-            string expectedMessage = global::Microsoft.Data.StringsHelper.GetString(
-                global::System.Strings.ADP_InvalidMixedUsageOfAccessTokenProperties);
+            string expectedMessage = global::Microsoft.Data.SqlClient.Strings.ADP_InvalidMixedUsageOfAccessTokenProperties;
 
             // Token first, then provider.
             using (SqlConnection conn = new("Data Source=localhost"))
