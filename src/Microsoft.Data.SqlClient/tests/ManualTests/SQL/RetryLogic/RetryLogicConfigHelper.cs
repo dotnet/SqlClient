@@ -22,8 +22,6 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         private const string CreateExceptionMethodName = "CreateException";
         private const string AddMethodName = "Add";
 
-        private static readonly Random s_random = new Random();
-
         private static readonly Assembly s_sqlClientAssembly = typeof(SqlConnection).Assembly;
         private static readonly Type s_sqlretrylogicType = s_sqlClientAssembly.GetType(SqlRetryLogicTypeName);
         private static readonly Type s_sqlErrorType = typeof(SqlError);
@@ -73,15 +71,23 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             yield return new object[] { RetryMethodName_Exp.ToLower() };
         }
 
-        public static IEnumerable<object[]> GetIivalidTimes()
+#nullable enable
+        /// <summary>
+        /// Supplies fixed values outside the inclusive zero-to-120-second configuration range.
+        /// Deterministic arguments keep xUnit test identities stable across discoveries and runs.
+        /// </summary>
+        /// <returns>Invalid boundaries, representative intervals, and TimeSpan extremes.</returns>
+        public static TheoryData<TimeSpan> GetInvalidTimes() => new()
         {
-            var start = TimeSpan.FromSeconds(121);
-            var end = TimeSpan.FromHours(24);
-            for (int i = 0; i < 10; i++)
-            {
-                yield return new object[] { GenerateTimeSpan(start, end), GenerateTimeSpan(start, end), GenerateTimeSpan(start, end) };
-            }
-        }
+            TimeSpan.MinValue,
+            TimeSpan.FromSeconds(-1),
+            TimeSpan.FromTicks(-1),
+            TimeSpan.FromSeconds(120).Add(TimeSpan.FromTicks(1)),
+            TimeSpan.FromSeconds(121),
+            TimeSpan.FromHours(24),
+            TimeSpan.MaxValue
+        };
+#nullable disable
 
         public static SqlException CreateSqlException(int errorNumber)
         {
@@ -97,12 +103,6 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             SqlException sqlException = createExceptionMethod.Invoke(null, new object[] { sqlErrorCollection, string.Empty }) as SqlException;
 
             return sqlException;
-        }
-
-        private static TimeSpan GenerateTimeSpan(TimeSpan start, TimeSpan end)
-        {
-            int max = (int)(end - start).TotalSeconds;
-            return start.Add(TimeSpan.FromSeconds(s_random.Next(max)));
         }
     }
 }
