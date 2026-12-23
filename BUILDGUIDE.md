@@ -682,6 +682,10 @@ When connecting to a server, if a protocol lower than TLS 1.2 is negotiated, a s
 Driver test targets in `build.proj` collect coverage by default using the repository's
 runsettings. Set `-p:TestCodeCoverage=false` to disable collection.
 
+CI and PR pipelines merge coverage reports with the `dotnet-coverage` version pinned in
+[`dotnet-tools.json`](dotnet-tools.json). To use the same version locally, run
+`dotnet tool restore` and then `dotnet tool run dotnet-coverage -- merge` from the repository root.
+
 ### Using VSTest
 
 Select a test project and a target framework with an installed runtime:
