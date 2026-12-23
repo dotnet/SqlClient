@@ -68,11 +68,11 @@ public class EntryPointTests : IDisposable
         string helpOutput = WaitForCapturedOutput(_output, "--version");
 
         // Assert: sample property overrides remain documented in help text.
-        Assert.Contains("-p:AbstractionsVersion=1.0.1", helpOutput, StringComparison.Ordinal);
-        Assert.Contains("-p:AkvProviderVersion=7.0.1-preview2", helpOutput, StringComparison.Ordinal);
-        Assert.Contains("-p:AzureVersion=1.0.0-preview1", helpOutput, StringComparison.Ordinal);
-        Assert.Contains("-p:LoggingVersion=1.0.2", helpOutput, StringComparison.Ordinal);
-        Assert.Contains("-p:SqlClientVersion=7.0.0-preview4", helpOutput, StringComparison.Ordinal);
+        Assert.Contains("-p:AbstractionsVersion=8.0.0", helpOutput, StringComparison.Ordinal);
+        Assert.Contains("-p:AkvProviderVersion=8.0.0", helpOutput, StringComparison.Ordinal);
+        Assert.Contains("-p:AzureVersion=8.0.0", helpOutput, StringComparison.Ordinal);
+        Assert.Contains("-p:LoggingVersion=8.0.0", helpOutput, StringComparison.Ordinal);
+        Assert.Contains("-p:SqlClientVersion=8.0.0", helpOutput, StringComparison.Ordinal);
         Assert.Contains("-p:SqlServerVersion=1.0.0", helpOutput, StringComparison.Ordinal);
 
         // Assert: currently resolved package defaults are visible to aid troubleshooting.
