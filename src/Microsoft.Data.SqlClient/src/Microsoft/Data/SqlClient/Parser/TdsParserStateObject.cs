@@ -3687,7 +3687,26 @@ namespace Microsoft.Data.SqlClient.Parser
                 // synchronously and then call OnTimeoutSync to force an atomic change of state.
                 if (TimeoutHasExpired)
                 {
-                    OnTimeoutSync(asyncClose: true);
+                    // SNI can own locks while it runs this callback (SniMarsHandle does), and the
+                    // owner of the session lock may need them to send an attention. Waiting for the
+                    // session lock here could therefore deadlock. If it is taken, process the packet
+                    // as if it had arrived before the timeout.
+                    bool lockTaken = false;
+                    try
+                    {
+                        Monitor.TryEnter(this, ref lockTaken);
+                        if (lockTaken)
+                        {
+                            OnTimeoutSync(asyncClose: true);
+                        }
+                    }
+                    finally
+                    {
+                        if (lockTaken)
+                        {
+                            Monitor.Exit(this);
+                        }
+                    }
                 }
 
                 // try to change to the stopped state but only do so if currently in the running state
@@ -3804,7 +3823,7 @@ namespace Microsoft.Data.SqlClient.Parser
             {
                 // the return value is not useful here because no choice is going to be made using it
                 // we only want to make this call to set the state knowing that it will be seen later
-                OnTimeoutCore(TimeoutState.Running, TimeoutState.ExpiredAsync);
+                OnTimeoutCore(TimeoutState.Running, TimeoutState.ExpiredAsync, timeoutState.IdentityValue);
             }
             else
             {
@@ -3814,7 +3833,7 @@ namespace Microsoft.Data.SqlClient.Parser
 
         private bool OnTimeoutSync(bool asyncClose = false)
         {
-            return OnTimeoutCore(TimeoutState.Running, TimeoutState.ExpiredSync, asyncClose);
+            return OnTimeoutCore(TimeoutState.Running, TimeoutState.ExpiredSync, _timeoutIdentityValue, asyncClose);
         }
 
         /// <summary>
@@ -3823,21 +3842,31 @@ namespace Microsoft.Data.SqlClient.Parser
         /// </summary>
         /// <param name="expectedState">the state that is the expected current state, state will change only if this is correct</param>
         /// <param name="targetState">the state that will be changed to if the expected state is correct</param>
+        /// <param name="identityValue">the identity of the timeout that expired, state will change only if this is still the current timeout</param>
         /// <param name="asyncClose">any close action to be taken by an async task to avoid deadlock.</param>
         /// <returns>boolean value indicating whether the call changed the timeout state</returns>
-        private bool OnTimeoutCore(int expectedState, int targetState, bool asyncClose = false)
+        private bool OnTimeoutCore(int expectedState, int targetState, int identityValue, bool asyncClose = false)
         {
             Debug.Assert(targetState == TimeoutState.ExpiredAsync || targetState == TimeoutState.ExpiredSync, "OnTimeoutCore must have an expiry state as the targetState");
 
             bool retval = false;
-            if (Interlocked.CompareExchange(ref _timeoutState, targetState, expectedState) == expectedState)
+            // avoid taking the lock if the timeout was already handled or stopped
+            if (Volatile.Read(ref _timeoutState) == expectedState)
             {
-                retval = true;
                 // lock protects against Close and Cancel
                 lock (this)
                 {
-                    if (!_attentionSent)
+                    // The parser takes an expired state to mean that the timeout is reported, so
+                    // only change the state together with adding the timeout error, under this lock.
+                    // If Cancel has already sent the attention the state must stay the same,
+                    // otherwise the parser reports neither error.
+                    // The command may have completed and another one started while waiting for the
+                    // lock, so check that this timeout is still the current one.
+                    if (!_attentionSent
+                        && _timeoutIdentityValue == identityValue
+                        && Interlocked.CompareExchange(ref _timeoutState, targetState, expectedState) == expectedState)
                     {
+                        retval = true;
                         AddError(new SqlError(TdsEnums.TIMEOUT_EXPIRED, 0x00, TdsEnums.MIN_ERROR_CLASS, _parser.Server, _parser.Connection.TimeoutErrorInternal.GetErrorMessage(), "", 0, TdsEnums.SNI_WAIT_TIMEOUT));
 
                         // Grab a reference to the _networkPacketTaskSource in case it becomes null while we are trying to use it
