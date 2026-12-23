@@ -667,7 +667,7 @@ namespace Microsoft.Data.SqlClient
                     }
 
                     // For Date and DateTime2, return the CLR object directly without converting it to a SqlValue
-                    // GetMetaTypeOnly() will convert _value to a string in the case of char or char[], so only check
+                    // GetMetaTypeOnly() will convert _value to a string in the case of char, so only check
                     // the SqlDbType for DateTime. This is the only case when we might return the CLR value directly.
                     if (_value is DateTime)
                     {
@@ -855,7 +855,11 @@ namespace Microsoft.Data.SqlClient
                 {
                     throw ADP.InvalidOffsetValue(value);
                 }
-                _offset = value;
+                if (value != _offset)
+                {
+                    CharArrayBoundsChanging();
+                    _offset = value;
+                }
             }
         }
 
@@ -885,6 +889,7 @@ namespace Microsoft.Data.SqlClient
                     if (_metaType == null || _metaType.SqlDbType != SqlDbTypeExtensions.Vector)
                     {
                         PropertyChanging();
+                        CharArrayBoundsChanging();
                         _size = value;
                     }
                 }
@@ -896,6 +901,7 @@ namespace Microsoft.Data.SqlClient
             if (_size != 0)
             {
                 PropertyChanging();
+                CharArrayBoundsChanging();
                 _size = 0;
             }
         }
@@ -1725,7 +1731,21 @@ namespace Microsoft.Data.SqlClient
                 }
                 else
                 {
-                    _coercedValue = CoerceValue(Value, _internalMetaType, out bool coercedValueIsDataFeed, out bool typeChanged);
+                    object value = Value;
+                    if (value is char[] chars &&
+                        _internalMetaType.ClassType == typeof(string) &&
+                        TryGetBoundedCharCount(chars.Length, out int charCount))
+                    {
+                        // Only the characters before Offset + Size can be sent, so the rest
+                        // of the array is not copied.
+                        value = new string(chars, 0, charCount);
+                    }
+
+                    _coercedValue = CoerceValue(
+                        value,
+                        _internalMetaType,
+                        out bool coercedValueIsDataFeed,
+                        out bool typeChanged);
                     SetFlag(SqlParameterFlags.CoercedValueIsDataFeed, coercedValueIsDataFeed);
                     SetFlag(SqlParameterFlags.CoercedValueIsSqlType, HasFlag(SqlParameterFlags.IsSqlParameterSqlType) && (!typeChanged));  // Type changed always results in a CLR type
                     _actualSize = -1;
@@ -1965,16 +1985,18 @@ namespace Microsoft.Data.SqlClient
             if (_value != null && DBNull.Value != _value)
             {
                 // We have a value set by the user then just use that value
-                // char and char[] are not directly supported so we convert those values to string
+                // char and char[] are not directly supported so they are sent as a string
                 Type valueType = _value.GetType();
                 if (valueType == typeof(char))
                 {
                     _value = _value.ToString();
                     valueType = typeof(string);
                 }
-                else if (_value is char[] chars)
+                else if (valueType == typeof(char[]))
                 {
-                    _value = new string(chars);
+                    // Only the type is inferred here. The array stays in _value and
+                    // GetCoercedValue() converts it, because a conversion here would copy the
+                    // whole array, whatever Size is, each time the type is read.
                     valueType = typeof(string);
                 }
                 return MetaType.GetMetaTypeFromType(valueType);
@@ -2005,6 +2027,46 @@ namespace Microsoft.Data.SqlClient
             else if ((!ShouldSerializePrecision() && !ShouldSerializeScale()) && (_metaType.SqlDbType == SqlDbType.Decimal))
             {
                 throw ADP.PrepareParameterScale(cmd, SqlDbType.ToString());
+            }
+        }
+
+        /// <summary>
+        /// Gets the number of leading characters of a <see langword="char"/> array value that
+        /// <see cref="Size"/> and <see cref="Offset"/> allow to be sent.
+        /// </summary>
+        /// <param name="valueLength">The length of the array.</param>
+        /// <param name="charCount">
+        /// The number of leading characters to keep, when the method returns
+        /// <see langword="true"/>.
+        /// </param>
+        /// <returns>
+        /// <see langword="true"/> when fewer characters than the whole array are needed.
+        /// </returns>
+        private bool TryGetBoundedCharCount(int valueLength, out int charCount)
+        {
+            // A Size of 0 (not set) or -1 (maximum) does not limit the value. The comparison is
+            // written as a subtraction because _offset + _size can overflow. When it is true,
+            // _offset + _size is below valueLength.
+            if (_size > 0 && _size < valueLength - _offset)
+            {
+                charCount = _offset + _size;
+                return true;
+            }
+
+            charCount = valueLength;
+            return false;
+        }
+
+        /// <summary>
+        /// Discards the coerced form of a <see langword="char"/> array value, which holds only
+        /// the characters selected by <see cref="Size"/> and <see cref="Offset"/>.
+        /// </summary>
+        private void CharArrayBoundsChanging()
+        {
+            if (_value is char[])
+            {
+                _coercedValue = null;
+                _actualSize = -1;
             }
         }
 
