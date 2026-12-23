@@ -33,7 +33,7 @@ namespace Microsoft.Data.SqlClient.UnitTests.SimulatedServerTests;
 /// The server uses 512-byte packets and sends one row of two <c>nvarchar(max)</c> columns, laid out so the
 /// read takes this path, packet by packet with a pause between packets:
 /// <list type="bullet">
-///   <item>The value starts in packet 255. Its first chunk ends inside packet 256, which has ID 0.</item>
+///   <item>The value starts in packet 255 or 256. Its first chunk ends inside packet 256, which has ID 0.</item>
 ///   <item>Its second chunk ends exactly at the end of packet 257, the first point where the read can
 ///   capture a continue point, so the value is replayed from its beginning twice before that and the
 ///   first chunk is counted on packet 256 in both replays.</item>
@@ -73,12 +73,16 @@ public sealed class PlpPacketIdZeroTests
     public static TheoryData<int> ValueOffsets => new() { 16, 200, 480 };
 
     /// <summary>
-    /// Ensures an async read returns the stored value when its first chunk ends in a packet with ID 0
-    /// and the read replays and continues the value.
+    /// Ensures an async read returns the exact stored value after replaying the first PLP chunk,
+    /// including when the packet that completes the chunk has header ID 0.
     /// </summary>
     [Theory]
-    [MemberData(nameof(ValueOffsets))]
-    public async Task ReadAsync_FirstChunkEndsInPacketWithIdZero_ReturnsValue(int valueOffset)
+    [InlineData(16, PacketWithIdZero - 1, PacketWithIdZero)]  // First chunk spans the wrap from ID 255 to ID 0.
+    [InlineData(200, PacketWithIdZero - 1, PacketWithIdZero)] // Later start in the packet before the wrap.
+    [InlineData(480, PacketWithIdZero - 1, PacketWithIdZero)] // Start near the end of the packet before the wrap.
+    [InlineData(16, PacketWithIdZero, PacketWithIdZero)]     // First chunk starts and ends in the packet with ID 0.
+    [InlineData(200, 99, 100)]                               // Control with the same chunk split and nonzero IDs.
+    public async Task ReadAsync_ReplayedPlpValue_ReturnsValue(int valueOffset, int startPacket, int firstChunkEndPacket)
     {
         // Arrange
         // Packet multiplexing on: the async read continues from snapshots instead of restarting.
@@ -87,7 +91,7 @@ public sealed class PlpPacketIdZeroTests
             UseCompatibilityProcessSni = false,
             UseCompatibilityAsyncBehaviour = false,
         };
-        PacedValue value = new(valueOffset);
+        PacedValue value = new(valueOffset, startPacket, firstChunkEndPacket);
         using TdsServer server = CreateServer(value);
         server.Start();
         using SqlConnection connection = CreateConnection(server);
@@ -118,7 +122,7 @@ public sealed class PlpPacketIdZeroTests
             UseCompatibilityProcessSni = false,
             UseCompatibilityAsyncBehaviour = false,
         };
-        PacedValue value = new(valueOffset);
+        PacedValue value = new(valueOffset, PacketWithIdZero - 1, PacketWithIdZero);
         using TdsServer server = CreateServer(value);
         server.Start();
         using SqlConnection connection = CreateConnection(server);
@@ -181,14 +185,17 @@ public sealed class PlpPacketIdZeroTests
     private sealed class PacedValue
     {
         /// <summary>
-        /// Lays out a value whose data starts at <paramref name="valueOffset"/> in packet 255.
+        /// Lays out a value whose first chunk ends inside a packet and whose second ends at a packet boundary.
         /// </summary>
-        /// <param name="valueOffset">Where the value's data starts in packet 255.</param>
-        public PacedValue(int valueOffset)
+        /// <param name="valueOffset">Where the value's data starts within its first packet.</param>
+        /// <param name="startPacket">The one-based index of the packet where the value starts.</param>
+        /// <param name="firstChunkEndPacket">The one-based index of the packet where the first PLP chunk ends.</param>
+        public PacedValue(int valueOffset, int startPacket, int firstChunkEndPacket)
         {
             ValueOffset = valueOffset;
+            StartPacket = startPacket;
             int[] chunks = new int[2 + PacketChunks];
-            chunks[0] = PacketPayloadSize - valueOffset + FirstChunkEnd;
+            chunks[0] = ((firstChunkEndPacket - startPacket) * PacketPayloadSize) + FirstChunkEnd - valueOffset;
             chunks[1] = (2 * PacketPayloadSize) - FirstChunkEnd - ChunkLengthSize;
             for (int i = 2; i < chunks.Length; i++)
             {
@@ -212,9 +219,12 @@ public sealed class PlpPacketIdZeroTests
         }
 
         /// <summary>
-        /// Where the value's data starts in packet 255.
+        /// Where the value's data starts within its first packet.
         /// </summary>
         public int ValueOffset { get; }
+
+        /// <summary>The one-based index of the packet where the value starts.</summary>
+        public int StartPacket { get; }
 
         /// <summary>
         /// The sizes in bytes of the value's PLP chunks.
@@ -284,7 +294,7 @@ public sealed class PlpPacketIdZeroTests
             MemoryStream head = new();
             WriteColumnMetadata(head);
             head.WriteByte(0xD1);
-            int valueStart = ((PacketWithIdZero - 2) * PacketPayloadSize) + _value.ValueOffset;
+            int valueStart = ((_value.StartPacket - 1) * PacketPayloadSize) + _value.ValueOffset;
             int padLength = valueStart - (int)head.Length - (8 + ChunkLengthSize + ChunkLengthSize) - (8 + ChunkLengthSize);
             Assert.True(padLength >= 0 && padLength % 2 == 0, $"Invalid padding length {padLength}.");
             WritePlp(head, new byte[padLength]);
