@@ -51,4 +51,7 @@
   <data name="SQL_EmptyAccessToken" xml:space="preserve">
     <value>AccessToken must not be null or empty.</value>
   </data>
+  <data name="SQL_AuthenticationBootstrapTimeout" xml:space="preserve">
+    <value>Authentication provider bootstrap did not complete within {0:0.###} seconds. A bootstrap callback may be waiting for work that requires the authentication registry. Avoid waiting for registry-dependent work inside bootstrap callbacks.</value>
+  </data>
 </root>

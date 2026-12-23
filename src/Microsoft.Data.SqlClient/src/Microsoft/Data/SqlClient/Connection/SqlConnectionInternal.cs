@@ -3089,9 +3089,36 @@ namespace Microsoft.Data.SqlClient.Connection
         #nullable enable
 
         /// <summary>
-        /// Get the Federated Authentication Token.
+        /// Gets the federated authentication token for login.
         /// </summary>
-        /// <param name="fedAuthInfo">Information obtained from server as Federated Authentication Info.</param>
+        /// <param name="fedAuthInfo">Federated authentication information supplied by the server.</param>
+        /// <returns>The token to send to the server.</returns>
+        /// <exception cref="SqlException">
+        /// No provider or access-token callback is available, or token acquisition fails with a
+        /// non-retryable provider error or another catchable error (including an unsupported method).
+        /// </exception>
+        /// <exception cref="TimeoutException">
+        /// Another thread's provider bootstrap does not finish within the fixed 30-second lookup
+        /// limit, or a retryable token-acquisition error occurs after the login timeout expires.
+        /// The bootstrap wait is independent of the connection timeout and is not retried here.
+        /// </exception>
+        /// <exception cref="ThreadInterruptedException">
+        /// The thread performing the provider lookup or waiting before a token-acquisition retry
+        /// was interrupted.
+        /// </exception>
+        /// <remarks>
+        /// <para>
+        /// The documented exceptions are the expected failures. A provider-supplied expiration
+        /// that can't be converted to a file time is reported as a <see cref="SqlException"/>.
+        /// </para>
+        /// <para>
+        /// The following exceptions are not translated and propagate unchanged:
+        /// a <see cref="ThreadInterruptedException"/> raised while waiting for provider bootstrap
+        /// or sleeping before a retry;
+        /// unrecoverable exceptions that the driver's catchability filter excludes, such as
+        /// <see cref="OutOfMemoryException"/>; and unrecoverable provider-bootstrap failures.
+        /// </para>
+        /// </remarks>
         private SqlFedAuthToken GetFedAuthToken(SqlFedAuthInfo fedAuthInfo)
         {
             // Number of milliseconds to sleep for the initial back off, if a
@@ -3104,10 +3131,17 @@ namespace Microsoft.Data.SqlClient.Connection
             // Username to use in error messages.
             string? username = null;
 
-            SqlAuthenticationProvider? authProvider = SqlAuthenticationProvider.GetProvider(ConnectionOptions.Authentication);
-            if (authProvider == null && _accessTokenCallback == null)
+            // A token callback can't be combined with an Authentication keyword, so callback logins
+            // never use a registered provider and must not wait for provider bootstrap.
+            SqlAuthenticationProvider? authProvider = null;
+            if (_accessTokenCallback == null)
             {
-                throw SQL.CannotFindAuthProvider(ConnectionOptions.Authentication, this);
+                authProvider =
+                    SqlAuthenticationProvider.GetProvider(ConnectionOptions.Authentication);
+                if (authProvider == null)
+                {
+                    throw SQL.CannotFindAuthProvider(ConnectionOptions.Authentication, this);
+                }
             }
 
             // We will perform retries if the provider indicates an error that

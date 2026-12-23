@@ -9,7 +9,8 @@ See the LICENSE file in the project root for more information.
       <summary>Initializes authentication providers configured in app.config.</summary>
       <remarks>
         Configured initializers run synchronously during registry bootstrap without holding the
-        lookup/publication lock. Concurrent and reentrant calls observe providers published so far.
+        lookup/publication lock. Same-thread reentrant lookups can observe providers published so far;
+        other threads wait for bootstrap completion.
         Only registrations made on the initializer's own thread receive configuration precedence.
         This uses the current managed thread ID, not logical async context or causal ownership.
         Work queued to another thread, including Task.Run work that this method waits for, uses
@@ -19,6 +20,12 @@ See the LICENSE file in the project root for more information.
         Initializer status ends when Initialize returns or throws. The registry does not await
         queued work or async-void continuations, and failures from that work are not automatically
         captured as initializer failures. GetProvider does not use this thread-ID check.
+        Initializers and provider callbacks must not wait for work that requires the unfinished
+        authentication registry, and must not open connections or perform other registry-dependent
+        work themselves. On the bootstrap thread, such work observes partially initialized state
+        and is unsupported. A concurrent lookup waits for at most 30 seconds, independent of
+        any connection timeout, and throws a distinct timeout error if bootstrap is still in progress.
+        SetProvider remains available without waiting for bootstrap.
         Recoverable initialization or registration failures stop this initializer and are traced,
         but later configured providers are still attempted. Defaults cannot fill
         otherwise-unregistered methods after initializer failure because its intended methods
@@ -36,11 +43,14 @@ See the LICENSE file in the project root for more information.
     <Initialize>
       <summary>Registers application-configured authentication providers.</summary>
       <remarks>
-        This method executes without the lookup/publication lock. Concurrent and reentrant
-        lookups observe providers published so far and can return null before a method has been
-        initialized. Configuration precedence applies only to registrations made on this thread.
-        Complete required registrations synchronously before returning; asynchronous work does not
-        inherit initializer status through ExecutionContext flow.
+        This method executes without the lookup/publication lock. Same-thread reentrant lookups
+        observe providers published so far and can return null before a method has been initialized;
+        lookups on other threads wait for bootstrap. Do not wait for work that needs the unfinished
+        registry, and do not open connections from this method; a same-thread open observes
+        partially initialized state and is unsupported. Configuration precedence applies only to
+        registrations made on this thread. Complete required registrations synchronously before
+        returning; asynchronous work does not inherit initializer status through ExecutionContext
+        flow.
       </remarks>
     </Initialize>
   </members>
