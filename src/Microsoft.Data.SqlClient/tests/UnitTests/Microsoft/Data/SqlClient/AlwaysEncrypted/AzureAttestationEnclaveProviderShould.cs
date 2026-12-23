@@ -176,6 +176,35 @@ namespace Microsoft.Data.SqlClient.UnitTests.AlwaysEncrypted
             Assert.Single(validator.ForceRefreshCalls);
         }
 
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task Verify_ValidationFailsAfterRefresh_DoesNotWaitSecondRetryDelayBeforeThrowing(bool async)
+        {
+            var validator = new FakeValidator(
+                AzureAttestationTokenValidatorBinding.TokenValidationFailed,
+                AzureAttestationTokenValidatorBinding.TokenValidationFailed);
+            var retryDelay = TimeSpan.FromMilliseconds(200);
+            var provider = new AzureAttestationEnclaveProvider(validator.Binding, retryDelay);
+
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            if (async)
+            {
+                await Assert.ThrowsAsync<SqlException>(
+                    () => provider.VerifyAzureAttestationInfoAsync(AttestationUrl, EnclaveType.Vbs, Token, new EnclavePublicKey(s_enclavePublicKey), s_nonce, CancellationToken.None));
+            }
+            else
+            {
+                Assert.Throws<SqlException>(
+                    () => provider.VerifyAzureAttestationInfo(AttestationUrl, EnclaveType.Vbs, Token, new EnclavePublicKey(s_enclavePublicKey), s_nonce));
+            }
+            sw.Stop();
+
+            Assert.Equal(new[] { false, true }, validator.ForceRefreshCalls);
+            Assert.True(sw.Elapsed < TimeSpan.FromMilliseconds(380),
+                $"Expected a single {retryDelay.TotalMilliseconds}ms retry delay, but waited {sw.Elapsed.TotalMilliseconds:F0}ms.");
+        }
+
         #endregion
 
         #region Claims
