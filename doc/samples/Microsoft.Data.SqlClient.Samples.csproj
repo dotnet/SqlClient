@@ -18,6 +18,17 @@
     <PackageReference Include="Microsoft.SqlServer.Server" />
   </ItemGroup>
 
+  <!--
+    These samples use the connection encryption information API, which the referenced published
+    package does not contain yet. They are compiled against the in-repo driver by
+    ../apps/EncryptionInfoSamples. Remove this exclusion once the package version in
+    ../Directory.Packages.props includes the API.
+  -->
+  <ItemGroup>
+    <Compile Remove="SqlConnection_EncryptionInfo.cs" />
+    <Compile Remove="SqlException_EncryptionInfo.cs" />
+  </ItemGroup>
+
   <!-- Other package references. -->
   <ItemGroup>
     <PackageReference Include="Azure.Identity" />

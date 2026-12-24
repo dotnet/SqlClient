@@ -10,7 +10,7 @@
     </SqlConnectionEncryptionMode>
     <None>
       <summary>
-        No encryption was negotiated for the connection.
+        No encryption was negotiated for the connection. This value is distinct from a <see langword="null" /> <see cref="P:Microsoft.Data.SqlClient.SqlConnectionEncryptionInfo.NegotiatedEncryptionMode" /> property, which means that the outcome was not recorded.
       </summary>
     </None>
     <LoginOnly>

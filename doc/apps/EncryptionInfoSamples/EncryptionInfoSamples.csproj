@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Runs the SqlConnection.EncryptionInfo and SqlException.EncryptionInfo samples against the
+    SqlClient source in this repository.
+
+    Why this project exists: doc/samples/Microsoft.Data.SqlClient.Samples.csproj references a
+    published SqlClient package, which does not yet contain the connection encryption information
+    API, so it excludes these two samples. This project compiles the same sample files against
+    the in-repo driver. When a published package includes the API, bump the package in
+    doc/Directory.Packages.props, remove the Compile Remove entry from the samples project, and
+    delete this project.
+  -->
+  <PropertyGroup>
+    <TargetFrameworks>net10.0;net462</TargetFrameworks>
+    <OutputType>Exe</OutputType>
+    <StartupObject>EncryptionInfoSamples.Runner</StartupObject>
+    <RootNamespace>EncryptionInfoSamples</RootNamespace>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion>Latest</LangVersion>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\samples\SqlConnection_EncryptionInfo.cs" Link="Samples\SqlConnection_EncryptionInfo.cs" />
+    <Compile Include="..\..\samples\SqlException_EncryptionInfo.cs" Link="Samples\SqlException_EncryptionInfo.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\src\Microsoft.Data.SqlClient\src\Microsoft.Data.SqlClient.csproj" />
+  </ItemGroup>
+
+  <!-- Opt in to managed SNI on Windows (net10.0): dotnet run -p:UseManagedSniOnWindows=true -->
+  <ItemGroup Condition="'$(UseManagedSniOnWindows)' == 'true'">
+    <RuntimeHostConfigurationOption Include="Switch.Microsoft.Data.SqlClient.UseManagedNetworkingOnWindows" Value="true" />
+  </ItemGroup>
+
+</Project>

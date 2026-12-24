@@ -1392,9 +1392,24 @@ The following example creates a <xref:Microsoft.Data.SqlClient.SqlConnection> an
           This property never returns <see langword="null" /> and never throws, regardless of whether the connection has been opened, closed, or disposed. A <see langword="null" /> property value on the returned snapshot means the information was not available at the time the snapshot was obtained. Any snapshot may have any combination of <see langword="null" /> and non-null property values depending on the state of the underlying connection. The presence or absence of <see langword="null" /> property values does not indicate that encryption or certificate validation succeeded or failed.
         </para>
         <para>
-          Before the connection opens successfully, the snapshot is empty (all <see langword="null" /> properties) because it has no physical connection associated. Once opened, the snapshot describes the physical connection in use, including an existing physical connection obtained from a pool. Closing or disposing a connection resets this property to its initial empty snapshot. Snapshots are immutable, so a snapshot that was already obtained does not change.
+          Before the connection opens successfully, the snapshot is empty (all <see langword="null" /> properties) because it has no physical connection associated. Once opened, the snapshot describes the physical connection in use, including an existing physical connection obtained from a pool: a pooled connection reports the snapshot that its physical connection recorded when it logged in, without a new handshake. Closing or disposing a connection resets this property to its initial empty snapshot. Snapshots are immutable, so a snapshot that was already obtained does not change.
+        </para>
+        <para>
+          A connection that fails to open keeps an empty snapshot. To learn what the driver observed during a failed attempt, such as a certificate validation failure, read <see cref="P:Microsoft.Data.SqlClient.SqlException.EncryptionInfo" /> on the exception that the open threw. When the driver retries, follows a routing redirect, or tries a failover partner, the snapshot describes only the last attempt. If the connection transparently reconnects after the server drops an idle connection, the new login publishes a new snapshot, and a snapshot that was already obtained is unchanged.
+        </para>
+        <para>
+          Reading this property performs no handshake or certificate validation, and the snapshot is for diagnostics only: do not use it to make security decisions. See <see cref="T:Microsoft.Data.SqlClient.SqlConnectionEncryptionInfo" /> for how to interpret <see langword="null" /> values, pinning, and trust bypass, and for guidance on logging.
         </para>
       </remarks>
+      <example>
+        <format type="text/markdown">
+          <![CDATA[
+The following example opens a connection with <xref:Microsoft.Data.SqlClient.SqlConnection.Open%2A> and <xref:Microsoft.Data.SqlClient.SqlConnection.OpenAsync%2A>, and writes the negotiated encryption mode, TLS protocol, cipher suite, validation results, and the server certificate's subject. The example disposes the certificate that <xref:Microsoft.Data.SqlClient.SqlConnectionEncryptionInfo.GetServerCertificate%2A> returns.
+
+[!code-csharp[SqlConnection_EncryptionInfo#1](~/../sqlclient/doc/samples/SqlConnection_EncryptionInfo.cs#1)]
+
+]]></format>
+      </example>
     </EncryptionInfo>
     <FireInfoMessageEventOnUserErrors>
       <summary>

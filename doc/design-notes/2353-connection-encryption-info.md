@@ -3,14 +3,16 @@
 | | |
 |---|---|
 | **Issue** | [#2353](https://github.com/dotnet/SqlClient/issues/2353) |
-| **Status** | Public API approved; implementation in progress in slices (see [Implementation plan](#6-implementation-plan)) |
+| **Status** | Public API approved; managed (Managed SNI) and Windows native interop capture are merged. Native capture needs a `sni.dll` that exports the new functions; the SNI 8.0.0 package that this branch references does not (see [SNI dependency](#native-sni-certificate-capture)). Targets 8.1.0-preview1; unreleased. |
 | **Primary consumer** | SQL Server Management Studio (SSMS); the API is general-purpose |
 | **Public surface** | `SqlConnection.EncryptionInfo`, `SqlException.EncryptionInfo`, `SqlConnectionEncryptionInfo`, `SqlConnectionEncryptionMode`, `SqlServerCertificateValidationErrors` |
+| **User guidance** | [Connection encryption information](../connection-encryption-info.md); samples [`SqlConnection_EncryptionInfo.cs`](../samples/SqlConnection_EncryptionInfo.cs) and [`SqlException_EncryptionInfo.cs`](../samples/SqlException_EncryptionInfo.cs) |
 
 This note describes the approved API for exposing the encryption that a connection
 actually negotiated and the outcome of server certificate validation. Its public API
-shape was reviewed with the SSMS team. The implementation is being delivered in slices, as
-listed in the implementation plan.
+shape was reviewed with the SSMS team. The implementation was delivered as a stack of pull
+requests, listed in the implementation plan. This note is a design reference; the
+[user guidance](../connection-encryption-info.md) is the document for application developers.
 
 ---
 
@@ -260,7 +262,11 @@ configured file is not a completed pin comparison and is not reported as a misma
 - **Lifetime:** the connection snapshot is empty before opening, while opening, and after
   close or dispose. Previously retained snapshots and exception snapshots don't change.
   Pooled connections report the underlying physical connection's saved information;
-  retry and redirect results refer only to the terminal attempt.
+  retry and redirect results refer only to the terminal attempt. An idle connection
+  reconnect opens a new physical connection, so reading the property afterward returns the
+  new login's snapshot. When a pool's blocking period rethrows its cached `SqlException`
+  (`Pool Blocking Period=AlwaysBlock`), the clone carries the same snapshot as the original
+  failed attempt, because no new handshake took place.
 - **No additional validation:** reading these properties performs no handshake or
   certificate check and doesn't change trust decisions.
 - **No message changes:** snapshot values are not added to exception messages,
@@ -353,7 +359,12 @@ non-`SqlException` failures, keep `Empty`.
   (`Full`, or `Strict`), the server-selected protocol and the cipher suite, together with the
   certificate details (the tests assert this when the export is present). Observing the
   protocol does not mean the handshake completed. An older `sni.dll` without the export reports
-  only the mode, and the tests assert a `null` protocol and cipher suite in that case.
+  no certificate details and no cipher suite. It still reports the mode, and the protocol for
+  some failures only. Observed against the SNI 8.0.0 package that
+  this branch references: a host-name mismatch carries the mode and protocol, while an
+  untrusted chain carries the mode only. Which of these applies depends on that library's
+  validation behavior, so do not rely on the protocol being present.
+
 These rules only touch mode and protocol; certificate fields are never affected. Once login
 completes the accumulator is released, so SSL errors on an open connection never alter a published
 snapshot.
@@ -364,11 +375,10 @@ unchanged. On .NET Framework it is the IANA identifier as an `int?`; the propert
 values outside 0-0xFFFF instead of failing the login. On both, the setter stores `0`
 (`TLS_NULL_WITH_NULL_NULL`, which is never negotiated) as `null`. Likewise, the `Protocol`
 setter stores `SslProtocols.None` as `null`. The accumulator owns these reporting rules;
-transports pass values through as they observed them. Both cipher suite properties read the same value. Slice B adds
-only the plumbing: the value is reset with the other fields at the start of every physical login
+transports pass values through as they observed them. Both cipher suite properties read the same value. The value is reset with the other fields at the start of every physical login
 attempt and flows into the snapshot published on `SqlConnection` and attached to `SqlException`.
-Slice C records it from `SslStream.NegotiatedCipherSuite` in the Managed SNI validation callback,
-and Slice D from native SNI, which needs a new SNI contract. On failure an observed cipher suite is kept, like the protocol. A cipher suite is
+Managed SNI records it from `SslStream.NegotiatedCipherSuite` in its validation callback,
+and native SNI records it from `dwCipherSuite` (see the native section). On failure an observed cipher suite is kept, like the protocol. A cipher suite is
 only reported once a ServerHello selected it, so it is not dropped when the protocol is
 unavailable.
 
@@ -397,14 +407,17 @@ local reference in a `finally` when `EnableSsl` returns, so a late callback cann
 attempt's accumulator, and the handle keeps no handshake state. The callback runs before the
 authentication call completes, so no extra synchronization is needed. The parser does not read
 the protocol or cipher suite from the stream again. Only a transport that did not record the
-protocol during the handshake (native SNI in this slice) has it recorded from the completed
+protocol during the handshake (native SNI) has it recorded from the completed
 handshake instead.
 
-| Field | Source | `null` when |
+The accumulator's property names differ from the public snapshot's. The tables below use the
+accumulator names and give the public member in parentheses.
+
+| Accumulator property (public member) | Source | `null` when |
 | --- | --- | --- |
-| `PresentedServerCertificateRawData` / `GetServerCertificate()` | A copy of the presented leaf certificate's DER encoding (`X509Certificate2.RawDataMemory`, copied by the accumulator only when it is within the cap), stored as the accumulator's `ServerCertificateDerBytes` and shared by the snapshot without a further copy | No certificate was presented, its encoding could not be read, or it exceeds the 64 KiB cap (`EncryptionInfoAccumulator.MaxServerCertificateDerBytesSize`, matching native SNI's `SNI_CERT_MAX_CAPTURED_SIZE`; never truncated, see *Capture limit*). Captured even when `TrustServerCertificate` bypasses validation, and on validation failure. |
-| `ServerCertificateValidationErrors` | Effective SqlClient verdict: `ServerCertificateMissing`, `ChainError`, `HostNameMismatch` (after `HostNameInCertificate`), `PinnedCertificateMismatch` (`ServerCertificate`); `None` when validation passed | Validation was bypassed, or the configured `ServerCertificate` file could not be read. |
-| `ServerCertificateChainStatus` | Bitwise OR of the original callback chain's `ChainStatus` flags (no chain rebuild); `NoError` when the chain was evaluated cleanly | Validation was bypassed, `ServerCertificate` pinning is used (the chain isn't consulted), no certificate was presented, or the platform reported a chain error without flags. |
+| `ServerCertificateDerBytes` (`GetServerCertificate()`; the snapshot's internal field is `PresentedServerCertificateRawData`) | A copy of the presented leaf certificate's DER encoding (`X509Certificate2.RawDataMemory`, copied by the accumulator only when it is within the cap), shared by the snapshot without a further copy | No certificate was presented, its encoding could not be read, or it exceeds the 64 KiB cap (`EncryptionInfoAccumulator.MaxServerCertificateDerBytesSize`, matching native SNI's `SNI_CERT_MAX_CAPTURED_SIZE`; never truncated, see *Capture limit*). Captured even when `TrustServerCertificate` bypasses validation, and on validation failure. |
+| `ValidationErrors` (`ValidationErrors`) | Effective SqlClient verdict: `ServerCertificateMissing`, `ChainError`, `HostNameMismatch` (after `HostNameInCertificate`), `PinnedCertificateMismatch` (`ServerCertificate`); `None` when validation passed | Validation was bypassed, or the configured `ServerCertificate` file could not be read. |
+| `ChainStatus` (`ChainStatus`) | Bitwise OR of the original callback chain's `ChainStatus` flags (no chain rebuild); `NoError` when the chain was evaluated cleanly | Validation was bypassed, `ServerCertificate` pinning is used (the chain isn't consulted), no certificate was presented, or the platform reported a chain error without flags. |
 
 The host name check can throw before the final verdict is recorded. For example, Managed SNI
 named pipes validate against the target `.`, which `X509Certificate2.MatchesHostname` rejects
@@ -423,8 +436,8 @@ without a `try`/`catch`; only the certificate read is guarded, against `Cryptogr
 The record keeps the raw value; the accumulator treats a suite of `0` (`TLS_NULL_WITH_NULL_NULL`,
 nothing agreed) as unavailable, and `SslProtocols.None` likewise. Without TLS,
 the properties are `null`. `NegotiatedCipherSuiteId` returns the same IANA identifier. Managed SNI
-runs only on `net10.0`; on `net462` this capture is not compiled and `NegotiatedCipherSuiteId`
-stays `null` until native SNI support (Slice D).
+runs only on `net10.0`; on `net462` this capture is not compiled, so the cipher suite comes
+only from native SNI, which reports it through `NegotiatedCipherSuiteId`.
 
 ### Native SNI certificate capture
 
@@ -458,13 +471,13 @@ size; the accumulator stores its own copy. A size of 0 or above 64 KiB
 code (such as `ERROR_NOT_FOUND`, 1168), or a size that changed between the calls leaves the
 certificate `null`; the other fields are still reported.
 
-| Field | Native source (`dwAvailable` flag) | Mapping |
+| Accumulator property (public member) | Native source (`dwAvailable` flag) | Mapping |
 | --- | --- | --- |
-| `PresentedServerCertificateRawData` / `GetServerCertificate()` | `SNIGetServerCertificateWrapper` (`CERTIFICATE` 0x4) | DER bytes copied; 1 byte to 64 KiB |
-| `ServerCertificateValidationErrors` | `dwValidationErrors` (`VALIDATION_ERRORS`) | Same bit values; unknown bits preserved |
-| `ServerCertificateChainStatus` | `dwChainStatus` (`CHAIN_STATUS`) | Raw `CERT_TRUST_*` error status equals `X509ChainStatusFlags`; unknown bits preserved. `null` when `CHAIN_STATUS_LEAF_TIME_ONLY` (0x40) is also set: for a pinned certificate SNI checks only the leaf validity period and builds no chain, matching Managed SNI, which reports no chain status in pinned modes |
-| `NegotiatedProtocol` | `dwProtocol` (`PROTOCOL`) | `SP_PROT_*` client bits mapped as for the handshake result. When native SNI doesn't report it, `TdsParser.EnableSsl` records the protocol from the completed handshake instead. SNI reads it from the Schannel connection info after the server hello, so it is the version the server selected, not the client's offered set |
-| `NegotiatedCipherSuiteId` (and `NegotiatedCipherSuite` on .NET) | `dwCipherSuite` (`CIPHER_SUITE` 0x80) | 0 is reported as `null`; values above 0xFFFF are ignored by the accumulator. Exposed as `int?` `NegotiatedCipherSuiteId` on every target; on .NET, `NegotiatedCipherSuite` returns the same value as `TlsCipherSuite`, keeping identifiers with no named member |
+| `ServerCertificateDerBytes` (`GetServerCertificate()`) | `SNIGetServerCertificateWrapper` (`CERTIFICATE` 0x4) | DER bytes copied; 1 byte to 64 KiB |
+| `ValidationErrors` (`ValidationErrors`) | `dwValidationErrors` (`VALIDATION_ERRORS`) | Same bit values; unknown bits preserved |
+| `ChainStatus` (`ChainStatus`) | `dwChainStatus` (`CHAIN_STATUS`) | Raw `CERT_TRUST_*` error status equals `X509ChainStatusFlags`; unknown bits preserved. `null` when `CHAIN_STATUS_LEAF_TIME_ONLY` (0x40) is also set: for a pinned certificate SNI checks only the leaf validity period and builds no chain, matching Managed SNI, which reports no chain status in pinned modes |
+| `Protocol` (`NegotiatedEncryptionProtocol`) | `dwProtocol` (`PROTOCOL`) | `SP_PROT_*` client bits mapped as for the handshake result. When native SNI doesn't report it, `TdsParser.EnableSsl` records the protocol from the completed handshake instead. SNI reads it from the Schannel connection info after the server hello, so it is the version the server selected, not the client's offered set |
+| `CipherSuite` (`NegotiatedCipherSuiteId`, and `NegotiatedCipherSuite` on .NET) | `dwCipherSuite` (`CIPHER_SUITE` 0x80) | 0 is reported as `null`; values above 0xFFFF are ignored by the accumulator. Exposed as `int?` `NegotiatedCipherSuiteId` on every target; on .NET, `NegotiatedCipherSuite` returns the same value as `TlsCipherSuite`, keeping identifiers with no named member |
 
 The cipher suite is captured at the same points as the certificate and protocol: after a
 successful handshake, after a deferred-validation failure, and best effort after an
@@ -490,9 +503,12 @@ from HRESULTs or messages; a field whose availability flag isn't set stays `null
 exports (`SNIGetCertValidationInfoWrapper` with the 24-byte structure and
 `SNIGetServerCertificateWrapper`), deferred validation (SNI commit `b9d842c`), and the
 host-name verdict fix (SNI commit `55d318d`). These are introduced by an upcoming native SNI
-package (SNI PR 8573). Until it ships, or with any older `sni.dll`, Native SNI reports no
-certificate details and the fields remain `null`, as described for older `sni.dll` versions
-above.
+package (SNI PR 8573). The SNI 8.0.0 package that this branch references does not export them;
+against it, connections open and fail as before and these properties are `null`. With it, or
+with any older `sni.dll`, Native SNI reports no certificate details,
+validation results, chain status or cipher suite; those properties remain `null`, as
+described for older `sni.dll` versions above. This note does not name the package version
+that will carry them.
 
 ## 5. Scope
 
@@ -505,11 +521,15 @@ Native SNI, and TCP and Named Pipes where SqlClient uses TLS.
 
 ## 6. Implementation plan
 
-The feature is delivered as a stack of pull requests:
+The feature was delivered as a stack of pull requests, all merged:
 
-| Slice | Content |
-| --- | --- |
-| **A** | Public API surface only. Both getters return an empty snapshot. |
-| **B** | Capture the negotiated mode, TLS protocol and cipher suite, and attach the snapshot to `SqlException` when opening fails. |
-| **C** | Capture certificate details (presented certificate, validation errors, and chain status) in Managed SNI, on both successful and failed attempts. |
-| **D** | Native SNI interop for the certificate details and cipher suite, degrading gracefully with older `sni.dll` versions. |
+| Slice | Content | Pull request |
+| --- | --- | --- |
+| **A** | Public API surface only. Both getters return an empty snapshot. | [#4830](https://github.com/dotnet/SqlClient/pull/4830), [#5043](https://github.com/dotnet/SqlClient/pull/5043) |
+| **B** | Capture the negotiated mode, TLS protocol and cipher suite, and attach the snapshot to `SqlException` when opening fails. | [#4831](https://github.com/dotnet/SqlClient/pull/4831) |
+| **C** | Capture certificate details (presented certificate, validation errors, and chain status) in Managed SNI, on both successful and failed attempts. | [#4835](https://github.com/dotnet/SqlClient/pull/4835) |
+| **D** | Native SNI interop for the certificate details and cipher suite, degrading gracefully with older `sni.dll` versions. | [#4836](https://github.com/dotnet/SqlClient/pull/4836) |
+
+The remaining work for the feature is outside the driver: a native SNI package that exports the
+new functions (see [SNI dependency](#native-sni-certificate-capture)). The user guidance and samples
+describe the behavior with and without it.

@@ -7,27 +7,27 @@
     </SqlServerCertificateValidationErrors>
     <None>
       <summary>
-        Certificate validation ran and no errors were observed.
+        Certificate validation ran and no errors were observed. This value is distinct from a <see langword="null" /> <see cref="P:Microsoft.Data.SqlClient.SqlConnectionEncryptionInfo.ValidationErrors" /> property, which means that no result was captured.
       </summary>
     </None>
     <ServerCertificateMissing>
       <summary>
-        The server did not present a certificate.
+        The server did not present a certificate to the driver, so no certificate could be validated. This is a statement about the TLS handshake, not about a certificate file on the client. It is reported with <c>ServerCertificate</c> pinning as well as with platform validation.
       </summary>
     </ServerCertificateMissing>
     <HostNameMismatch>
       <summary>
-        The certificate presented by the server does not match the expected host name.
+        The certificate presented by the server does not match the expected host name. The expected host name is the <c>HostNameInCertificate</c> connection string value when one is supplied, and otherwise the server name that the connection targets.
       </summary>
     </HostNameMismatch>
     <ChainError>
       <summary>
-        The certificate chain could not be built or validated. See <see cref="P:Microsoft.Data.SqlClient.SqlConnectionEncryptionInfo.ChainStatus" /> for details.
+        The certificate chain could not be built or validated, for example because the root is not trusted or the certificate has expired. See <see cref="P:Microsoft.Data.SqlClient.SqlConnectionEncryptionInfo.ChainStatus" /> for details when they are available.
       </summary>
     </ChainError>
     <PinnedCertificateMismatch>
       <summary>
-        The certificate presented by the server does not match the certificate configured with the <c>ServerCertificate</c> connection string keyword.
+        The certificate presented by the server does not match the certificate configured with the <c>ServerCertificate</c> connection string keyword. A <c>ServerCertificate</c> file that cannot be read is a configuration error and is not reported as a mismatch.
       </summary>
     </PinnedCertificateMismatch>
   </members>
