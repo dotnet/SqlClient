@@ -466,6 +466,60 @@ namespace Microsoft.Data.SqlClient.UnitTests.ManagedSni
         }
 
         /// <summary>
+        /// The liveness check must not report a healthy MARS connection as closed when the
+        /// outstanding receive takes arriving data in the middle of a socket probe.
+        /// </summary>
+        [Fact]
+        public void CheckConnection_ReceiveDrainsSocketDuringProbe_ReturnsSuccess()
+        {
+            // Arrange
+            PacketReturnHandle handle = new();
+            SniMarsConnection mars = new(handle);
+            handle.DemuxerSync = mars.DemuxerSync;
+            Assert.Equal(TdsEnums.SNI_SUCCESS_IO_PENDING, mars.StartReceive());
+
+            // Act
+            uint result = mars.CheckConnection();
+
+            // Assert
+            Assert.Equal(TdsEnums.SNI_SUCCESS, result);
+        }
+
+        /// <summary>
+        /// Once the peer closes the connection, the outstanding MARS receive fails and the
+        /// liveness check must report that error, so the connection is recovered or discarded.
+        /// </summary>
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task CheckConnection_PeerClosed_ReturnsReceiveError(bool namedPipe)
+        {
+            // Arrange
+            using LocalConnection connection = new(namedPipe);
+            SniMarsConnection mars = new(connection.Handle);
+            TaskCompletionSource<SniError> completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            connection.Handle.SetAsyncCallbacks((packet, error) =>
+            {
+                SniError receiveError = SniLoadHandle.LastError;
+                mars.HandleReceiveComplete(packet, error);
+                completion.SetResult(receiveError);
+            }, null);
+            Assert.Equal(TdsEnums.SNI_SUCCESS_IO_PENDING, mars.StartReceive());
+            Assert.Equal(TdsEnums.SNI_SUCCESS, mars.CheckConnection());
+
+            // Act
+            connection.Peer.Dispose();
+            SniError expected = await completion.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            uint result = mars.CheckConnection();
+            // SNI errors are thread-static, so read the error before the thread can change.
+            SniError actual = SniLoadHandle.LastError;
+
+            // Assert
+            Assert.Equal(TdsEnums.SNI_ERROR, result);
+            Assert.Same(expected, actual);
+        }
+
+        /// <summary>
         /// Checks the demultiplexer lock boundary while using the real physical packet pool.
         /// </summary>
         private sealed class PacketReturnHandle : SniPhysicalHandle
@@ -491,7 +545,9 @@ namespace Microsoft.Data.SqlClient.UnitTests.ManagedSni
                 base.ReturnPacket(packet);
             }
 
-            public override uint CheckConnection() => throw new NotSupportedException();
+            // SniTcpHandle returns this for a healthy socket when a receive takes the data
+            // between its Poll and Available calls.
+            public override uint CheckConnection() => TdsEnums.SNI_ERROR;
 
             public override void DisableSsl() => throw new NotSupportedException();
 
