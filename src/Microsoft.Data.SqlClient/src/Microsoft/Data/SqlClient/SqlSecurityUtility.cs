@@ -505,6 +505,7 @@ namespace Microsoft.Data.SqlClient
             connection.HasColumnEncryptionKeyStoreProvidersRegistered ||
             (command is not null && command.HasColumnEncryptionKeyStoreProvidersRegistered);
 
+        #nullable enable
         /// <summary>
         /// Throws if a trusted key path list that applies to <paramref name="connection"/> does not
         /// contain <paramref name="keyPath"/>.
@@ -518,7 +519,7 @@ namespace Microsoft.Data.SqlClient
         internal static void ThrowIfKeyPathIsNotTrustedForConnection(SqlConnection connection, string keyPath)
         {
             string currentDataSource;
-            string primaryDataSource = null;
+            string? primaryDataSource = null;
             if (connection.InnerConnection is SqlConnectionInternal innerConnection)
             {
                 currentDataSource = innerConnection.CurrentDataSource;
@@ -526,6 +527,8 @@ namespace Microsoft.Data.SqlClient
             }
             else
             {
+                // The connection is closed or changing state, so DataSource is the data source
+                // from the connection string.
                 currentDataSource = connection.DataSource;
             }
 
@@ -537,6 +540,7 @@ namespace Microsoft.Data.SqlClient
                 ThrowIfKeyPathIsNotTrustedForServer(primaryDataSource, keyPath);
             }
         }
+        #nullable restore
 
         private static void ThrowIfKeyPathIsNotTrustedForServer(string serverName, string keyPath)
         {

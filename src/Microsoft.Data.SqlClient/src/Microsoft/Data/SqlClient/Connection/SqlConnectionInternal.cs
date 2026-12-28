@@ -590,6 +590,7 @@ namespace Microsoft.Data.SqlClient.Connection
         /// </remarks>
         internal string CurrentDataSource { get; set; }
 
+        #nullable enable
         /// <summary>
         /// The data source this connection was configured to log in to first.
         /// </summary>
@@ -597,7 +598,8 @@ namespace Microsoft.Data.SqlClient.Connection
         /// Null if the connection is not open yet. Unlike <see cref="CurrentDataSource"/>, this
         /// does not change to the partner when the connection fails over.
         /// </remarks>
-        internal string PrimaryDataSource { get; private set; }
+        internal string? PrimaryDataSource { get; private set; }
+        #nullable restore
 
         internal SessionData CurrentSessionData
         {

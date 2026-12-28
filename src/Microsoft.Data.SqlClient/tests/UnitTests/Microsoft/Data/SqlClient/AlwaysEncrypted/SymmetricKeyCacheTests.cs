@@ -363,6 +363,67 @@ namespace Microsoft.Data.SqlClient.UnitTests.AlwaysEncrypted
         }
 
         /// <summary>
+        /// After failover to a partner named by the primary server, a caller queued behind an
+        /// in-flight load rechecks the primary's trusted list before reusing the published key.
+        /// The partner has no list, so only the primary's revoked list can reject the waiter.
+        /// </summary>
+        [Fact]
+        public async Task GetKey_FailedOverPrimaryTrustRevokedWhileWaiting_ThrowsArgumentException()
+        {
+            // Arrange
+            SymmetricKeyCache cache = SymmetricKeyCache.Instance;
+            using ServerProvidedPartnerFailoverScope failover = new(new[] { KeyPath });
+            SqlConnection connection = failover.Connection;
+            TaskCompletionSource<byte[]> result =
+                new(TaskCreationOptions.RunContinuationsAsynchronously);
+            TestKeyStoreProvider provider = new() { DecryptAsyncCallback = _ => result.Task };
+            connection.RegisterColumnEncryptionKeyStoreProvidersOnConnection(
+                new Dictionary<string, SqlColumnEncryptionKeyStoreProvider>
+                {
+                    [ProviderName] = provider
+                });
+            SqlEncryptionKeyInfo keyInfo = NewKeyInfo();
+            Task<SymmetricKey>? owner = null;
+            Task<SymmetricKey>? waiter = null;
+            try
+            {
+                // The owner holds the load gate while its provider call is pending, so the waiter
+                // passes the initial trust check and queues behind it.
+                owner = cache.GetKey(
+                    keyInfo, connection, null, isAsync: true, CancellationToken.None).AsTask();
+                waiter = cache.GetKey(
+                    keyInfo, connection, null, isAsync: true, CancellationToken.None).AsTask();
+
+                // Act
+                SqlConnection.ColumnEncryptionTrustedMasterKeyPaths[failover.PrimaryDataSource] =
+                    Array.Empty<string>();
+                result.SetResult(provider.PlaintextKey);
+                await owner;
+
+                // Assert
+                ArgumentException exception =
+                    await Assert.ThrowsAsync<ArgumentException>(() => waiter);
+                Assert.Contains(failover.PrimaryDataSource, exception.Message);
+                Assert.Equal(1, provider.DecryptAsyncCallCount);
+                Assert.Equal(0, provider.DecryptCallCount);
+            }
+            finally
+            {
+                // Cleanup
+                result.TrySetResult(provider.PlaintextKey);
+                if (owner is not null)
+                {
+                    await owner;
+                }
+                if (waiter is not null)
+                {
+                    // Observe completion even if an earlier assertion failed.
+                    await Task.WhenAny(waiter);
+                }
+            }
+        }
+
+        /// <summary>
         /// A synchronously populated cache must still honor cancellation on async lookup.
         /// </summary>
         [Fact]

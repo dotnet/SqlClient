@@ -9,6 +9,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Data.ProviderBase;
 using Microsoft.Data.SqlClient.AlwaysEncrypted;
 using Microsoft.Data.SqlClient.Parser;
 using Microsoft.Data.SqlClient.UnitTests.Utilities;
@@ -1136,6 +1137,92 @@ namespace Microsoft.Data.SqlClient.UnitTests
             ArgumentException untrusted = Assert.IsType<ArgumentException>(error.InnerException);
             Assert.Contains(failover.PrimaryDataSource, untrusted.Message);
             Assert.Equal(0, provider.VerifyCallCount);
+        }
+
+        /// <summary>
+        /// A connection that failed over to a partner named by the primary server and was then
+        /// closed has no physical connection, so it reports the connection string's data source.
+        /// The primary's trusted list therefore still applies: a key path it does not trust is
+        /// rejected before the provider is called, although the partner has no list.
+        /// </summary>
+        [Fact]
+        public void DecryptSymmetricKey_ClosedAfterFailover_RejectsKeyPathUntrustedForPrimary()
+        {
+            // Arrange
+            using ServerProvidedPartnerFailoverScope failover = new(new[] { KeyPath });
+            TestKeyStoreProvider provider = new() { PlaintextKey = NewPlaintextKey(seed: 25) };
+            failover.Connection.RegisterColumnEncryptionKeyStoreProvidersOnConnection(
+                new Dictionary<string, SqlColumnEncryptionKeyStoreProvider>
+                {
+                    [ProviderName] = provider
+                });
+            SqlTceCipherInfoEntry entry = NewCipherInfoEntry(NewKeyInfo(keyPath: SecondKeyPath));
+
+            // Closing detaches the failed-over physical connection from the SqlConnection.
+            failover.Connection.Close();
+            Assert.Same(
+                DbConnectionClosedPreviouslyOpened.SingletonInstance,
+                failover.Connection.InnerConnection);
+
+            // Act
+            ValueTask<(SymmetricKey Key, SqlEncryptionKeyInfo KeyInfoChosen)> decrypt =
+                SqlSecurityUtility.DecryptSymmetricKey(
+                    entry, failover.Connection, null, isAsync: false, CancellationToken.None);
+
+            // Assert
+            ArgumentException error =
+                Assert.Throws<ArgumentException>(() => decrypt.GetAwaiter().GetResult());
+            Assert.Contains(SecondKeyPath, error.Message);
+            Assert.Contains(failover.PrimaryDataSource, error.Message);
+            Assert.Equal(0, provider.DecryptCallCount);
+        }
+
+        /// <summary>
+        /// A connection that failed over to a partner named by the primary server and was then
+        /// closed checks key paths against the connection string's data source, not the partner it
+        /// was last connected to. A key path the primary trusts is accepted, although the
+        /// partner's list does not contain it.
+        /// </summary>
+        [Fact]
+        public async Task DecryptSymmetricKey_ClosedAfterFailover_AcceptsKeyPathTrustedForPrimary()
+        {
+            // Arrange
+            using ServerProvidedPartnerFailoverScope failover = new(new[] { KeyPath });
+            TestKeyStoreProvider provider = new() { PlaintextKey = NewPlaintextKey(seed: 27) };
+            failover.Connection.RegisterColumnEncryptionKeyStoreProvidersOnConnection(
+                new Dictionary<string, SqlColumnEncryptionKeyStoreProvider>
+                {
+                    [ProviderName] = provider
+                });
+            SqlTceCipherInfoEntry entry = NewCipherInfoEntry(NewKeyInfo());
+
+            // Closing detaches the failed-over physical connection from the SqlConnection.
+            failover.Connection.Close();
+            Assert.Same(
+                DbConnectionClosedPreviouslyOpened.SingletonInstance,
+                failover.Connection.InnerConnection);
+
+            // The partner trusts a different key path.
+            SqlConnection.ColumnEncryptionTrustedMasterKeyPaths[failover.PartnerDataSource] =
+                new[] { SecondKeyPath };
+            try
+            {
+                // Act
+                (SymmetricKey key, SqlEncryptionKeyInfo chosen) =
+                    await SqlSecurityUtility.DecryptSymmetricKey(
+                        entry, failover.Connection, null, isAsync: true, CancellationToken.None);
+
+                // Assert
+                Assert.Equal(provider.PlaintextKey, key.RootKey);
+                Assert.Equal(KeyPath, chosen.keyPath);
+                Assert.Equal(1, provider.DecryptAsyncCallCount);
+            }
+            finally
+            {
+                // Cleanup
+                SqlConnection.ColumnEncryptionTrustedMasterKeyPaths.Remove(
+                    failover.PartnerDataSource);
+            }
         }
 
         /// <summary>Separately observes synchronous decryption and asynchronous provider calls.</summary>
