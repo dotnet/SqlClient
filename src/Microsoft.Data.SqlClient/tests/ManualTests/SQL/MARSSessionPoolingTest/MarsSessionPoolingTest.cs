@@ -236,8 +236,6 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         /// Disposing commands preserves their live readers and reserves a distinct MARS session
         /// for each reader, even when the server has already finished sending its results.
         /// </summary>
-        [Trait("category", "flaky")]
-        [Trait("category", "probation")]
         [ConditionalTheory(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup), nameof(DataTestUtility.IsNotAzureSynapse), nameof(DataTestUtility.IsNotManagedInstance))]
         [InlineData(CommandType.Text)]
         [InlineData(CommandType.StoredProcedure)]
