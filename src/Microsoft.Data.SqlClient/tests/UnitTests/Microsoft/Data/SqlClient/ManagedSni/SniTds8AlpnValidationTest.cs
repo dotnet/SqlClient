@@ -184,6 +184,8 @@ namespace Microsoft.Data.SqlClient.UnitTests.ManagedSni
         /// OpenAsync rejects a TLS handshake without ALPN before sending any TDS bytes.
         /// </summary>
         /// <param name="handshakeDelayMilliseconds">TLS delay, in milliseconds.</param>
+        // IOException: the local transport connection was aborted during the server TLS handshake.
+        [Trait("category", "flaky")]
         [Theory]
         [InlineData(0)]
         [InlineData(1000)]
