@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for more information.
 
 using System;
+using System.Collections.Generic;
 using System.Data;
 using System.Linq;
 using System.Threading;
@@ -13,6 +14,9 @@ using Xunit;
 
 namespace Microsoft.Data.SqlClient.ManualTesting.Tests
 {
+    /// <summary>
+    /// Verifies MARS session ownership and reuse across command, reader, and connection lifetimes.
+    /// </summary>
     [Trait("Set", "3")]
     public class MarsSessionPoolingTest
     {
@@ -228,47 +232,76 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             }
         }
 
-        [Trait("category", "flaky")] // Assert.Equal() Failure: Values differ
-                                     // Expected: 5
-                                     // Actual:   4
+        /// <summary>
+        /// Disposing commands preserves their live readers and reserves a distinct MARS session
+        /// for each reader, even when the server has already finished sending its results.
+        /// </summary>
+        [Trait("category", "flaky")]
+        [Trait("category", "probation")]
         [ConditionalTheory(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup), nameof(DataTestUtility.IsNotAzureSynapse), nameof(DataTestUtility.IsNotManagedInstance))]
         [InlineData(CommandType.Text)]
         [InlineData(CommandType.StoredProcedure)]
         public void ExecuteReader_DisposeCommand(CommandType commandType)
         {
             // Arrange
+            const string SessionQuery =
+                "SELECT connection_id FROM sys.dm_exec_requests " +
+                "WHERE session_id = @@SPID AND request_id = CURRENT_REQUEST_ID(); ";
             using SqlConnection connection = GetConnection();
-            using DisposableArray<SqlCommand> commands = GetCommands(connection, commandType);
-            using DisposableArray<SqlDataReader> readers = new DisposableArray<SqlDataReader>(commands.Length);
+            using DisposableArray<SqlCommand> commands = new(ConcurrentCommands);
+            using DisposableArray<SqlDataReader> readers = new(commands.Length);
+            HashSet<Guid> sessionIds = new();
+
+            for (int i = 0; i < commands.Length; i++)
+            {
+                string readerQuery = SessionQuery + $"SELECT {i};";
+                commands[i] = new SqlCommand
+                {
+                    CommandText = commandType == CommandType.StoredProcedure
+                        ? "sys.sp_executesql"
+                        : readerQuery,
+                    CommandType = commandType,
+                    Connection = connection
+                };
+                if (commandType == CommandType.StoredProcedure)
+                {
+                    commands[i].Parameters.Add("@stmt", SqlDbType.NVarChar, -1).Value = readerQuery;
+                }
+            }
             connection.Open();
 
-            // Act / Assert
             for (int i = 0; i < commands.Length; i++)
             {
                 // Act
-                // - Run command
+                // Leave the second result unread while subsequent commands acquire sessions.
                 readers[i] = commands[i].ExecuteReader();
-
-                // - Dispose the command
                 commands[i].Dispose();
 
                 // Assert
-                // - Count of open sessions/requests will increase with each iteration
-                //   Disposing of the command does *not* close the reader, meaning the MARS session
-                //   is left in an incomplete state. As such, with each command that's executed, a
-                //   new session is opened.
+                // A finished server request need not appear in the DMV. Its connection ID,
+                // captured by the request itself, must remain reserved for this live reader.
+                Assert.False(readers[i].IsClosed);
+                Assert.True(readers[i].Read());
+                Guid sessionId = readers[i].GetGuid(0);
+                Assert.True(
+                    sessionIds.Add(sessionId),
+                    $"MARS session {sessionId} was reused while its reader was open.");
+            }
 
-                // Flaky stack trace ------------------
-                // Assert.Equal() Failure: Values differ
-                // Expected: 5
-                // Actual:   4
-                // Stack Trace:
-                //    at Microsoft.Data.SqlClient.ManualTesting.Tests.MarsSessionPoolingTest.AssertSessionsAndRequests(SqlConnection connection, Int32 openMarsSessions, Int32 openRequests) in D:\a\_work\1\s\src\Microsoft.Data.SqlClient\tests\ManualTests\SQL\MARSSessionPoolingTest\MarsSessionPoolingTest.cs:line 368
-                //    at Microsoft.Data.SqlClient.ManualTesting.Tests.MarsSessionPoolingTest.ExecuteReader_DisposeCommand(CommandType commandType) in D:\a\_work\1\s\src\Microsoft.Data.SqlClient\tests\ManualTests\SQL\MARSSessionPoolingTest\MarsSessionPoolingTest.cs:line 256
-                //    at InvokeStub_MarsSessionPoolingTest.ExecuteReader_DisposeCommand(Object, Span`1)
-                //    at System.Reflection.MethodBaseInvoker.InvokeWithOneArg(Object obj, BindingFlags invokeAttr, Binder binder, Object[] parameters, CultureInfo culture)
+            for (int i = 0; i < readers.Length; i++)
+            {
+                // Act
+                // Consume each remaining result after all commands have been disposed.
+                SqlDataReader reader = readers[i];
 
-                AssertSessionsAndRequests(connection, openMarsSessions: i + 1, openRequests: i + 1);
+                // Assert
+                Assert.False(reader.IsClosed);
+                Assert.False(reader.Read());
+                Assert.True(reader.NextResult());
+                Assert.True(reader.Read());
+                Assert.Equal(i, reader.GetInt32(0));
+                Assert.False(reader.Read());
+                Assert.False(reader.NextResult());
             }
         }
 
