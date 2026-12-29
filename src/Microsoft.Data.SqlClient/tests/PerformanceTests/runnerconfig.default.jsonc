@@ -109,6 +109,26 @@
             "WarmupCount": 1,
             "RowCount": 1000
         },
+        // Opt in when both source revisions recognize the new MARS unit names.
+        "MarsTransferRunnerConfig": {
+            "Enabled": false,
+            "IterationCount": 5,
+            "RunStrategy": "Monitoring",
+            "TimeoutMinutes": 30
+        },
+        "MarsSessionRunnerConfig": {
+            "Enabled": false,
+            "RunStrategy": "Monitoring",
+            "CommandTimeoutSeconds": 30
+        },
+        // Dedicated lab only: up to 1,000 requests competing for 100 physical connections.
+        "MarsConcurrencyRunnerConfig": {
+            "Enabled": false,
+            "IterationCount": 3,
+            "RunStrategy": "Monitoring",
+            "CommandTimeoutSeconds": 30,
+            "TimeoutMinutes": 30
+        },
         "ParallelAsyncConnectionRunnerConfig": {
             "Enabled": true,
             "LaunchCount": 1,
