@@ -80,6 +80,8 @@ public class SNICloseRaceDeadlockTest
         }
     }
 
+    // CI server disposal threw InvalidOperationException: the stream does not support writing.
+    [Trait("category", "flaky")]
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

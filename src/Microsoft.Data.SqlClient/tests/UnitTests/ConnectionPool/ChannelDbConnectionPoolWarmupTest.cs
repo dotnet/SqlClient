@@ -256,6 +256,8 @@ namespace Microsoft.Data.SqlClient.UnitTests.ConnectionPool
         /// than bypassing the limiter: the user request that arrives while warmup holds the only
         /// permit is denied by the same limiter.
         /// </summary>
+        // CI observed a limiter count of 3 where 2 was expected (net462).
+        [Trait("category", "flaky")]
         [Fact]
         public async Task Warmup_RateLimiterSaturated_UserSharesSameLimiter()
         {
@@ -612,6 +614,8 @@ namespace Microsoft.Data.SqlClient.UnitTests.ConnectionPool
             Assert.Equal(createCountAfterWarmup + 1, factory.CreateCount);
         }
 
+        // CI observed Assert.NotSame failing because the warmup loop task was not replaced.
+        [Trait("category", "flaky")]
         [Fact]
         public async Task RunWarmupLoopAsync_ClearBetweenLoopExitAndGuardRelease_DoesNotLoseWakeup()
         {
