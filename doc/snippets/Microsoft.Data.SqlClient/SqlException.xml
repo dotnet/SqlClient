@@ -765,7 +765,7 @@
       <example>
         <format type="text/markdown">
           <![CDATA[
-The following example opens a connection with <xref:Microsoft.Data.SqlClient.SqlConnection.Open%2A> and <xref:Microsoft.Data.SqlClient.SqlConnection.OpenAsync%2A> with server certificate validation enforced, and writes what the driver observed when the open fails. It does not bypass validation, install trust, or register a callback.
+The following example opens a connection with <xref:Microsoft.Data.SqlClient.SqlConnection.Open%2A> and <xref:Microsoft.Data.SqlClient.SqlConnection.OpenAsync%2A> with server certificate validation enforced (the example sets <c>TrustServerCertificate=false</c>), and writes what the driver observed when the open fails. It does not install trust or register a callback.
 
 [!code-csharp[SqlException_EncryptionInfo#1](~/../sqlclient/doc/samples/SqlException_EncryptionInfo.cs#1)]
 

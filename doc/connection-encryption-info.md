@@ -84,17 +84,24 @@ checked.
 
 | Configuration | `ValidationErrors` | `ChainStatus` | Certificate |
 | --- | --- | --- | --- |
-| Default validation (`TrustServerCertificate=false`, no `ServerCertificate`) | The driver's verdict, `None` when it passes | The chain flags (`NoError` when clean) | Captured |
-| `HostNameInCertificate=<name>` | Same, with the host name checked against `<name>`. A name that `HostNameInCertificate` accepts is not a mismatch | Same | Captured |
-| `ServerCertificate=<file>` (pinning) | `None` when the certificates match, `PinnedCertificateMismatch` when they differ | `null`: no chain is consulted | Captured |
-| `TrustServerCertificate=true` (validation bypass) | `null` | `null` | Captured |
-| `Encrypt=Strict` | As for default validation. `TrustServerCertificate` is ignored | As for default validation | Captured |
+| Default validation (`TrustServerCertificate=false`, no `ServerCertificate`) | The driver's verdict, `None` when it passes | The chain flags (`NoError` when clean), when a chain was consulted | When the network layer captures it |
+| `HostNameInCertificate=<name>` | Same, with the host name checked against `<name>`. A name that `HostNameInCertificate` accepts is not a mismatch | Same | When the network layer captures it |
+| `ServerCertificate=<file>` (pinning) | `None` when the certificates match, `PinnedCertificateMismatch` when they differ | `null`: no chain is consulted | When the network layer captures it |
+| `TrustServerCertificate=true`, without `Encrypt=Strict` (validation bypass) | `null` | `null` | When the network layer captures it |
+| `Encrypt=Strict` | Validation is always performed, as for the rows above. `TrustServerCertificate` is ignored | As for the rows above | When the network layer captures it |
+
+Each row applies when TLS is negotiated and the network layer reports the value; see
+[Availability](#availability). A connection that negotiates no TLS has no certificate and no
+validation result. The table does not cover combinations of keywords, for example
+`ServerCertificate` together with `TrustServerCertificate=true`; those follow the rules in the
+connection string keyword reference.
 
 - A `ServerCertificate` file that cannot be read is a configuration error. It is not reported as
   `PinnedCertificateMismatch`.
-- With `TrustServerCertificate=true`, the driver still captures the certificate that the server
-  presented, but it did not validate it. A connection that opens in that configuration reports
-  `null` validation values. They are not a successful validation.
+- When `TrustServerCertificate=true` bypasses validation (it does not with `Encrypt=Strict`), the
+  network layer can still capture the certificate that the server presented, but the driver did not
+  validate it. A connection that opens in that configuration reports `null` validation values.
+  They are not a successful validation.
 - The snapshot does not enable, disable, or change any of these settings.
 
 ## The server certificate
@@ -145,13 +152,15 @@ if (certificate is not null)
 
 ## Logging and serialization
 
-- `SqlConnectionEncryptionInfo` does not override `ToString()`. Logging the object records only its
-  type name, so write the values you need explicitly.
+- Do not log or serialize the `SqlConnectionEncryptionInfo` object as a whole. It does not override
+  `ToString()`, so string formatting yields only its type name, but structured logging and
+  serializers can read its public properties. Select the values you need and write them
+  explicitly.
 - The values are never added to exception messages, traces, or default telemetry.
 - The certificate's subject, issuer, and subject alternative names can reveal host names. Treat them
   as environment information. Do not log the certificate bytes unless you need them.
-- The snapshot is not serialized. `SqlException.EncryptionInfo` is not part of the serialized
-  state of the exception; a deserialized exception returns an empty snapshot.
+- The snapshot is not part of the serialized state of `SqlException`: `SqlException.EncryptionInfo`
+  is not serialized, and a deserialized exception returns an empty snapshot.
 
 ## Availability
 
@@ -159,33 +168,43 @@ The values that are populated depend on the network layer:
 
 | Network layer | Mode | Protocol | Cipher suite | Certificate, validation errors, chain status |
 | --- | --- | --- | --- | --- |
-| Managed SNI (.NET on Linux and macOS, and on Windows when `Switch.Microsoft.Data.SqlClient.UseManagedNetworkingOnWindows` is enabled) | Yes | Yes | Yes | Yes |
-| Native SNI (Windows), with a native library that exports the capture functions | Yes | Yes | Yes | Yes |
-| Native SNI (Windows), with a library that does not export them | Yes | Only for some failures; always on success | No | No |
+| Managed SNI (.NET on Linux and macOS, and on Windows when `Switch.Microsoft.Data.SqlClient.UseManagedNetworkingOnWindows` is enabled) | Reported | Reported when TLS is negotiated | Reported when TLS is negotiated | Reported when TLS is negotiated and the configuration produces them |
+| Native SNI (Windows), with a native library that exports the capture functions | Reported | Reported when TLS is negotiated | Reported when TLS is negotiated | Reported when TLS is negotiated and the configuration produces them |
+| Native SNI (Windows), with a library that does not export them | Reported | Reported when TLS is negotiated and the attempt succeeds, and for some failures | Not reported | Not reported |
+
+"Reported" describes the capability of the network layer. A value is still `null` when the attempt
+did not reach the phase that produces it, and some values depend on the configuration:
+
+- A connection that negotiates no TLS (for example, `Encrypt=Optional` against a server that
+  explicitly reports that it does not support encryption) reports the mode `None`, and `null` for
+  the protocol, cipher suite, certificate, validation results and chain status. This differs from
+  `LoginOnly` (for example, `Encrypt=Optional` against a server that replies with encryption off),
+  where TLS protects only the login: the TLS values are then available as for other TLS
+  connections.
+- Validation results and chain status are `null` when the driver does not validate the certificate
+  (see [Pinning and bypass](#pinning-and-bypass)), and chain status is `null` when pinning.
+- The certificate is `null` when it is unavailable (see [The server certificate](#the-server-certificate)).
 
 Native SNI is shipped in the `Microsoft.Data.SqlClient.SNI` (.NET Framework) and
 `Microsoft.Data.SqlClient.SNI.runtime` (.NET on Windows) packages. The capture functions are new,
 and **the SNI 8.0.0 package that this repository references does not export them**. A native SNI
-package that does is not available from this repository yet, and nothing here names its version.
-The driver detects a missing export once per process and then returns `null` for the affected
-values. Connections are never affected: they open, fail, and report errors exactly as before.
+package that exports them is required for the values that the third row lists as not reported;
+nothing here names its version. The driver detects a missing export once per process and then
+returns `null` for the affected values. Connections are never affected: they open, fail, and
+report errors exactly as before.
 
-These outputs were observed from the samples on Windows, with the server name redacted:
+Example outputs from the samples on Windows, with the server name redacted. "Unavailable" means
+that the value was `null`:
 
 | Configuration | Mode | Protocol | Cipher | Validation errors | Chain status | Certificate |
 | --- | --- | --- | --- | --- | --- | --- |
-| Managed SNI, trusted certificate | `Full` | `Tls12` | `0xC030` | `None` | `NoError` | Captured |
-| Managed SNI, `TrustServerCertificate=true` | `Full` | `Tls12` | `0xC030` | unavailable | unavailable | Captured |
-| Managed SNI, `HostNameInCertificate` with a name that the certificate lacks | `Full` | `Tls12` | `0xC030` | `HostNameMismatch` | `NoError` | Captured |
-| Managed SNI, untrusted self-signed certificate | `Full` | `Tls12` | `0xC030` | `HostNameMismatch, ChainError` | `UntrustedRoot` | Captured |
-| SNI 8.0.0, success (.NET and .NET Framework) | `Full` | `Tls12` | unavailable | unavailable | unavailable | Not captured |
-| SNI 8.0.0, host name mismatch | `Full` | `Tls12` | unavailable | unavailable | unavailable | Not captured |
-| SNI 8.0.0, untrusted chain | `Full` | unavailable | unavailable | unavailable | unavailable | Not captured |
-
-Not verified from this repository: native SNI with a library that exports the capture functions
-(covered only by unit tests with substituted native delegates), managed SNI on Linux and macOS
-(Windows managed SNI was used instead), and `Encrypt=Strict` against a real server (covered only by
-simulated-server unit tests).
+| Managed SNI, trusted certificate | `Full` | `Tls12` | `0xC030` | `None` | `NoError` | Available |
+| Managed SNI, `TrustServerCertificate=true` | `Full` | `Tls12` | `0xC030` | unavailable | unavailable | Available |
+| Managed SNI, `HostNameInCertificate` with a name that the certificate lacks | `Full` | `Tls12` | `0xC030` | `HostNameMismatch` | `NoError` | Available |
+| Managed SNI, untrusted self-signed certificate | `Full` | `Tls12` | `0xC030` | `HostNameMismatch, ChainError` | `UntrustedRoot` | Available |
+| SNI 8.0.0, success (.NET and .NET Framework) | `Full` | `Tls12` | unavailable | unavailable | unavailable | Unavailable |
+| SNI 8.0.0, host name mismatch | `Full` | `Tls12` | unavailable | unavailable | unavailable | Unavailable |
+| SNI 8.0.0, untrusted chain | `Full` | unavailable | unavailable | unavailable | unavailable | Unavailable |
 
 Use `NegotiatedCipherSuiteId` in code that must also run on .NET Framework or be CLS-compliant.
 
@@ -195,7 +214,10 @@ Set `SQLCLIENT_SAMPLE_CONNECTION_STRING` to a connection string, then run the pr
 the samples against this repository's driver. See its
 [README](apps/EncryptionInfoSamples/README.md) for the commands.
 
-The samples never set `TrustServerCertificate`, install a certificate, or register a callback. To
+The samples do not enable `TrustServerCertificate`, install a certificate, or register a callback.
+The failure sample sets `TrustServerCertificate=false` so that validation is enforced (`Encrypt=Strict`
+always validates). The connection sample uses your connection string as given; see
+[Pinning and bypass](#pinning-and-bypass) for how its settings affect the validation results. To
 produce a certificate validation failure, connect to a server whose certificate your machine does
 not trust, or add `HostNameInCertificate=<a name that the certificate does not contain>`.
 

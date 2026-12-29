@@ -21,8 +21,12 @@ the two `Compile Remove` entries from the samples project, and delete this proje
 
 ## Run
 
-Set the connection string in an environment variable. The samples read nothing else, and never
-install a certificate or skip validation:
+Set the connection string in an environment variable. The samples read nothing else, and do not
+enable `TrustServerCertificate`, install a certificate, or register a callback. The `exception`
+sample sets `TrustServerCertificate=false` so that validation is enforced; the `connection` sample
+uses your connection string as given. See
+[Pinning and bypass](../../connection-encryption-info.md#pinning-and-bypass) for how the settings
+in that string affect the validation results:
 
 ```powershell
 $env:SQLCLIENT_SAMPLE_CONNECTION_STRING = "Server=<server>;Database=<db>;Integrated Security=true"
@@ -33,10 +37,10 @@ dotnet run --project doc\apps\EncryptionInfoSamples -f net462 -- connection   # 
 
 The argument is `connection`, `exception`, or `all` (the default).
 
-- `connection` succeeds when the server certificate validates. If it does not, the open throws and
-  you can use `exception`.
-- `exception` reports a failure only when the certificate does not validate. To produce one,
-  connect to a server whose certificate this machine does not trust, or add
+- `connection` reports the snapshot when the open succeeds. If the open throws, for example because
+  the server certificate does not validate, use `exception`.
+- `exception` reports a failure only when the open fails. To produce a certificate validation
+  failure, connect to a server whose certificate this machine does not trust, or add
   `HostNameInCertificate=<a name that the certificate does not contain>` to the connection string.
   If the certificate validates, the sample reports that the open succeeded.
 
@@ -47,7 +51,8 @@ On Windows the driver uses native SNI by default. To use managed SNI instead (ne
 dotnet run --project doc\apps\EncryptionInfoSamples -f net10.0 -p:UseManagedSniOnWindows=true -- all
 ```
 
-Managed SNI reports the certificate, validation errors, chain status and cipher suite. Native SNI
-reports them only when its library exports the new capture functions, which the SNI 8.0.0 package
-that this repository references does not, so those lines show "unavailable" or "not captured". See
+Managed SNI reports the certificate, validation errors, chain status and cipher suite when TLS is
+negotiated and the configuration produces them. Native SNI reports them only when its library
+exports the new capture functions, which the SNI 8.0.0 package that this repository references does
+not, so those lines show "unavailable" or "not captured". See
 [Availability](../../connection-encryption-info.md#availability).

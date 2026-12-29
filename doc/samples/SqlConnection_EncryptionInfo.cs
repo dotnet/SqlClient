@@ -7,24 +7,26 @@ namespace SqlConnection_EncryptionInfo;
 // - Reads the negotiated encryption mode, TLS protocol and cipher suite
 // - Distinguishes "not available" (null) from "validation ran and reported no errors" (None)
 // - Retrieves the server-presented leaf certificate and disposes it
-// - Writes only selected fields; the snapshot has no ToString that lists them
+// - Writes only selected fields; do not log or serialize the whole snapshot (it has no ToString
+//   that lists the values, and structured logging can read its public properties)
 //
 // Requirements:
 // - A Microsoft.Data.SqlClient build that includes SqlConnection.EncryptionInfo (targeted for
 //   8.1.0-preview1; not available in earlier releases)
 // - A connection string in the SQLCLIENT_SAMPLE_CONNECTION_STRING environment variable. The
-//   sample does not set TrustServerCertificate: use a server whose certificate this machine
-//   trusts to see validation results. Do not use TrustServerCertificate=true outside
-//   development; with it, ValidationErrors and ChainStatus are null because the driver did not
-//   evaluate the certificate.
+//   sample uses it as given and does not set TrustServerCertificate: use a server whose
+//   certificate this machine trusts to see validation results. Do not use
+//   TrustServerCertificate=true outside development; unless Encrypt=Strict (which ignores it),
+//   ValidationErrors and ChainStatus are then null because the driver did not evaluate the
+//   certificate.
 //
 // Not every value is available in every configuration. See the "Availability" section of
 // doc/connection-encryption-info.md.
+// <Snippet1>
 using System;
 using System.Globalization;
 using System.Security.Cryptography.X509Certificates;
 using System.Threading.Tasks;
-// <Snippet1>
 using Microsoft.Data.SqlClient;
 
 class Program
@@ -105,8 +107,10 @@ class Program
 #endif
 
         // ValidationErrors is null when the driver did not evaluate the certificate, for example
-        // when TrustServerCertificate is true, so null does not mean validation succeeded.
-        // SqlServerCertificateValidationErrors.None means validation ran and found no error.
+        // when TrustServerCertificate=true bypasses validation (Encrypt=Strict ignores it), or
+        // when the network layer does not report the result, so null does not mean validation
+        // succeeded. SqlServerCertificateValidationErrors.None means validation ran and found no
+        // error.
         Console.WriteLine(info.ValidationErrors is { } validationErrors
             ? $"  Certificate validation: {validationErrors}"
             : "  Certificate validation: not evaluated or not available");

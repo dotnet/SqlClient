@@ -270,8 +270,9 @@ configured file is not a completed pin comparison and is not reported as a misma
 - **No additional validation:** reading these properties performs no handshake or
   certificate check and doesn't change trust decisions.
 - **No message changes:** snapshot values are not added to exception messages,
-  `ToString()`, or default telemetry. Applications control their own display and
-  logging.
+  `ToString()`, or default telemetry. `SqlConnectionEncryptionInfo` has no `ToString()`
+  override, so structured logging and serializers can still read its public properties;
+  applications control their own display and logging.
 - **Serialization:** the snapshot is not serialized with `SqlException`; a deserialized
   exception returns an empty snapshot.
 - **Diagnostics only:** the snapshot must not be used to make security decisions; the
