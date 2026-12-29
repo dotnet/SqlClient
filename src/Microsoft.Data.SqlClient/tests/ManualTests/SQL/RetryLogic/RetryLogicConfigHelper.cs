@@ -140,15 +140,23 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             yield return new object[] { RetryMethodName_Exp.ToLower() };
         }
 
-        public static IEnumerable<object[]> GetIivalidTimes()
+#nullable enable
+        /// <summary>
+        /// Supplies fixed values outside the inclusive zero-to-120-second configuration range.
+        /// Deterministic arguments keep xUnit test identities stable across discoveries and runs.
+        /// </summary>
+        /// <returns>Invalid boundaries, representative intervals, and TimeSpan extremes.</returns>
+        public static TheoryData<TimeSpan> GetInvalidTimes() => new()
         {
-            var start = TimeSpan.FromSeconds(121);
-            var end = TimeSpan.FromHours(24);
-            for (int i = 0; i < 10; i++)
-            {
-                yield return new object[] { GenerateTimeSpan(start, end), GenerateTimeSpan(start, end), GenerateTimeSpan(start, end) };
-            }
-        }
+            TimeSpan.MinValue,
+            TimeSpan.FromSeconds(-1),
+            TimeSpan.FromTicks(-1),
+            TimeSpan.FromSeconds(120).Add(TimeSpan.FromTicks(1)),
+            TimeSpan.FromSeconds(121),
+            TimeSpan.FromHours(24),
+            TimeSpan.MaxValue
+        };
+#nullable disable
 
         public static object ReturnLoaderAndProviders(RetryLogicConfigs cnnCfg, RetryLogicConfigs cmdCfg, out SqlRetryLogicBaseProvider cnnProvider, out SqlRetryLogicBaseProvider cmdProvider)
         {
