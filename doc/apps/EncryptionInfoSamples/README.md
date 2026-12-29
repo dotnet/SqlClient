@@ -23,7 +23,8 @@ the two `Compile Remove` entries from the samples project, and delete this proje
 
 Set the connection string in an environment variable. The samples read nothing else, and do not
 enable `TrustServerCertificate`, install a certificate, or register a callback. The `exception`
-sample sets `TrustServerCertificate=false` so that validation is enforced; the `connection` sample
+sample sets `TrustServerCertificate=false` and, unless the string uses `Encrypt=Strict`,
+`Encrypt=Mandatory`, so that validation is enforced; the `connection` sample
 uses your connection string as given. See
 [Pinning and bypass](../../connection-encryption-info.md#pinning-and-bypass) for how the settings
 in that string affect the validation results:

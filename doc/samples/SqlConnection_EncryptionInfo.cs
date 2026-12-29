@@ -15,10 +15,12 @@ namespace SqlConnection_EncryptionInfo;
 //   8.1.0-preview1; not available in earlier releases)
 // - A connection string in the SQLCLIENT_SAMPLE_CONNECTION_STRING environment variable. The
 //   sample uses it as given and does not set TrustServerCertificate: use a server whose
-//   certificate this machine trusts to see validation results. Do not use
-//   TrustServerCertificate=true outside development; unless Encrypt=Strict (which ignores it),
-//   ValidationErrors and ChainStatus are then null because the driver did not evaluate the
-//   certificate.
+//   certificate this machine trusts, with Encrypt=Mandatory or Encrypt=Strict, to see validation
+//   results. Do not use TrustServerCertificate=true outside development; unless Encrypt=Strict
+//   (which ignores it), ValidationErrors and ChainStatus are then null because the driver did not
+//   evaluate the certificate. They are also null for login-only encryption (Encrypt=Optional
+//   against a server that does not require encryption) without a ServerCertificate pin or an
+//   access token.
 //
 // Not every value is available in every configuration. See the "Availability" section of
 // doc/connection-encryption-info.md.
@@ -107,10 +109,10 @@ class Program
 #endif
 
         // ValidationErrors is null when the driver did not evaluate the certificate, for example
-        // when TrustServerCertificate=true bypasses validation (Encrypt=Strict ignores it), or
-        // when the network layer does not report the result, so null does not mean validation
-        // succeeded. SqlServerCertificateValidationErrors.None means validation ran and found no
-        // error.
+        // when TrustServerCertificate=true bypasses validation (Encrypt=Strict ignores it) or when
+        // login-only encryption has no ServerCertificate pin or access token, or when the network
+        // layer does not report the result, so null does not mean validation succeeded.
+        // SqlServerCertificateValidationErrors.None means validation ran and found no error.
         Console.WriteLine(info.ValidationErrors is { } validationErrors
             ? $"  Certificate validation: {validationErrors}"
             : "  Certificate validation: not evaluated or not available");

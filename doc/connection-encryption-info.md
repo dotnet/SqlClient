@@ -58,7 +58,8 @@ property `null`) before it opens, while it opens, after it fails to open, and af
 
 `SqlServerCertificateValidationErrors` is a flags enumeration, so more than one value can apply:
 `ServerCertificateMissing` (the server presented no certificate), `HostNameMismatch` (after
-`HostNameInCertificate` is applied), `ChainError` (see `ChainStatus`), and
+`HostNameInCertificate` is applied), `ChainError` (see `ChainStatus`; for a pinned certificate see
+[Pinning and bypass](#pinning-and-bypass)), and
 `PinnedCertificateMismatch` (the certificate differs from the `ServerCertificate` keyword).
 
 Every value describes the connection attempt, which can fail before a value is known. When a
@@ -84,9 +85,10 @@ checked.
 
 | Configuration | `ValidationErrors` | `ChainStatus` | Certificate |
 | --- | --- | --- | --- |
-| Default validation (`TrustServerCertificate=false`, no `ServerCertificate`) | The driver's verdict, `None` when it passes | The chain flags (`NoError` when clean), when a chain was consulted | When the network layer captures it |
-| `HostNameInCertificate=<name>` | Same, with the host name checked against `<name>`. A name that `HostNameInCertificate` accepts is not a mismatch | Same | When the network layer captures it |
-| `ServerCertificate=<file>` (pinning) | `None` when the certificates match, `PinnedCertificateMismatch` when they differ | `null`: no chain is consulted | When the network layer captures it |
+| Default validation (`TrustServerCertificate=false`, no `ServerCertificate`), with `Full` or `Strict` encryption | The driver's verdict, `None` when it passes | The chain flags (`NoError` when clean), when a chain was consulted | When the network layer captures it |
+| `HostNameInCertificate=<name>`, with `Full` or `Strict` encryption | Same, with the host name checked against `<name>`. A name that `HostNameInCertificate` accepts is not a mismatch | Same | When the network layer captures it |
+| `LoginOnly` encryption, `TrustServerCertificate=false`, with or without `HostNameInCertificate`, and no `ServerCertificate`, access token or access token callback | `null`: the driver does not validate the certificate or check the host name | `null` | When the network layer captures it |
+| `ServerCertificate=<file>` (pinning) | `None` when the certificates match, `PinnedCertificateMismatch` when they differ. Native SNI that exports the capture functions also reports `ChainError` for a pinned leaf that is expired or not yet valid, even when it matches | `null`: no chain is consulted | When the network layer captures it |
 | `TrustServerCertificate=true`, without `Encrypt=Strict` (validation bypass) | `null` | `null` | When the network layer captures it |
 | `Encrypt=Strict` | Validation is always performed, as for the rows above. `TrustServerCertificate` is ignored | As for the rows above | When the network layer captures it |
 
@@ -96,6 +98,24 @@ validation result. The table does not cover combinations of keywords, for exampl
 `ServerCertificate` together with `TrustServerCertificate=true`; those follow the rules in the
 connection string keyword reference.
 
+- **Login-only encryption does not validate by default.** With `Encrypt=Optional` against a server
+  that replies with encryption off, the mode is `LoginOnly` and TLS protects only the login. The
+  driver then validates the certificate only when `TrustServerCertificate` is `false` and the
+  connection has a `ServerCertificate` pin, an access token (`SqlConnection.AccessToken`) or an
+  access token callback (`SqlConnection.AccessTokenCallback`). Without one of them it does not
+  validate, even when `TrustServerCertificate=false` and `HostNameInCertificate` is set:
+  the host name is not checked, and `ValidationErrors` and `ChainStatus` are `null`.
+  `HostNameInCertificate` changes only the name that is checked when validation runs; it does
+  not enable validation. Read `NegotiatedEncryptionMode` to see whether a connection used
+  `LoginOnly`.
+- **A pinned certificate's validity period depends on the network layer.** Managed SNI compares
+  the presented certificate with the `ServerCertificate` file byte for byte and does not evaluate
+  the validity period, so a matching certificate reports `None` even after it has expired. Native
+  SNI that exports the capture functions checks the validity period of a pinned leaf before the
+  comparison: a leaf that is expired or not yet valid is reported as `ChainError` even when it
+  matches the configured certificate. `ChainStatus` stays `null` rather than reporting
+  `NotTimeValid`, because no chain is built, so with a `ServerCertificate` the pair `ChainError`
+  and a `null` `ChainStatus` can mean that the leaf is outside its validity period.
 - A `ServerCertificate` file that cannot be read is a configuration error. It is not reported as
   `PinnedCertificateMismatch`.
 - When `TrustServerCertificate=true` bypasses validation (it does not with `Encrypt=Strict`), the
@@ -156,7 +176,12 @@ if (certificate is not null)
   `ToString()`, so string formatting yields only its type name, but structured logging and
   serializers can read its public properties. Select the values you need and write them
   explicitly.
-- The values are never added to exception messages, traces, or default telemetry.
+- Reading or populating the snapshot adds no logging, trace events, telemetry or exception-message
+  text. It does not change what the driver's existing diagnostics write, and those diagnostics can
+  already contain certificate details: for example, managed SNI traces can include the subject of
+  a validated certificate and certificate chain status text, and the exception for a certificate
+  validation failure can include chain status text. Apply your log retention and redaction rules
+  to them independently of this API.
 - The certificate's subject, issuer, and subject alternative names can reveal host names. Treat them
   as environment information. Do not log the certificate bytes unless you need them.
 - The snapshot is not part of the serialized state of `SqlException`: `SqlException.EncryptionInfo`
@@ -181,8 +206,9 @@ did not reach the phase that produces it, and some values depend on the configur
   `LoginOnly` (for example, `Encrypt=Optional` against a server that replies with encryption off),
   where TLS protects only the login: the TLS values are then available as for other TLS
   connections.
-- Validation results and chain status are `null` when the driver does not validate the certificate
-  (see [Pinning and bypass](#pinning-and-bypass)), and chain status is `null` when pinning.
+- Validation results and chain status are `null` when the driver does not validate the certificate,
+  for example with `TrustServerCertificate=true` or with `LoginOnly` encryption and no pin or access
+  token (see [Pinning and bypass](#pinning-and-bypass)), and chain status is `null` when pinning.
 - The certificate is `null` when it is unavailable (see [The server certificate](#the-server-certificate)).
 
 Native SNI is shipped in the `Microsoft.Data.SqlClient.SNI` (.NET Framework) and
@@ -215,11 +241,13 @@ the samples against this repository's driver. See its
 [README](apps/EncryptionInfoSamples/README.md) for the commands.
 
 The samples do not enable `TrustServerCertificate`, install a certificate, or register a callback.
-The failure sample sets `TrustServerCertificate=false` so that validation is enforced (`Encrypt=Strict`
-always validates). The connection sample uses your connection string as given; see
-[Pinning and bypass](#pinning-and-bypass) for how its settings affect the validation results. To
-produce a certificate validation failure, connect to a server whose certificate your machine does
-not trust, or add `HostNameInCertificate=<a name that the certificate does not contain>`.
+The failure sample sets `TrustServerCertificate=false` and, unless the string uses `Encrypt=Strict`,
+`Encrypt=Mandatory`, so that validation is enforced: `Encrypt=Optional` can negotiate `LoginOnly`
+encryption, which does not validate the certificate without a pin or access token. The connection
+sample uses your connection string as given; see [Pinning and bypass](#pinning-and-bypass) for how
+its settings affect the validation results. To produce a certificate validation failure, connect to
+a server whose certificate your machine does not trust, or add
+`HostNameInCertificate=<a name that the certificate does not contain>`.
 
 ## See also
 

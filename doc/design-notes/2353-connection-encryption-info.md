@@ -197,9 +197,8 @@ validity, subject alternative names, and any thumbprint the caller wants to comp
 - **Storage:** the snapshot shares the accumulator's private copy of the DER bytes, which is
   never mutated, so building a snapshot copies nothing. Each call parses them
   with `X509CertificateLoader.LoadCertificate` (from `Microsoft.Bcl.Cryptography` on .NET
-  Framework). Bytes that cannot be decoded are reported as `null`. The bytes are never
-  written to `ToString()`, exception messages, traces, or
-  serialization.
+  Framework). Bytes that cannot be decoded are reported as `null`. The snapshot API never
+  writes the bytes to `ToString()`, exception messages, traces, or serialization.
 - **Capture limit:** certificates larger than 64 KiB (65,536 bytes, DER) are not captured.
   - *Why a cap:* the DER bytes are retained on the connection, carried into the pooled
     connection's info, and attached to `SqlException`. TLS's 24-bit certificate length
@@ -241,7 +240,11 @@ validity, subject alternative names, and any thumbprint the caller wants to comp
 | `PinnedCertificateMismatch = 8` | The presented certificate did not match the certificate configured through `ServerCertificate`. |
 
 A pin mismatch is distinct from a chain error: the existing pin check compares
-certificate bytes, and this API does not change that comparison. A missing or unreadable
+certificate bytes, and this API does not change that comparison. Managed SNI does not
+evaluate the validity period of a pinned certificate, so a matching expired or not-yet-valid
+certificate reports `None`. Native SNI that exports the capture functions checks a pinned
+leaf's validity period before the comparison, so such a leaf reports `ChainError` even when it
+matches, and `ChainStatus` stays `null` because no chain is built. A missing or unreadable
 configured file is not a completed pin comparison and is not reported as a mismatch.
 
 ## 4. Behavior
@@ -254,7 +257,11 @@ configured file is not a completed pin comparison and is not reported as a misma
   Zero-valued `None` / `NoError` means the applicable validation ran without reporting
   errors. If `TrustServerCertificate` bypasses validation, the skipped validation fields
   remain `null`; a successful connection does not prove that certificate validation
-  occurred.
+  occurred. The same holds for login-only TLS (`LoginOnly`): the parser requests certificate
+  validation only for `Full` TLS (when `TrustServerCertificate=false`), or when
+  `TrustServerCertificate=false` and a `ServerCertificate` pin, an access token or an access
+  token callback is present. Without those, `HostNameInCertificate` is not applied either, and
+  both validation fields remain `null`.
 - **Only applicable results:** the driver reports its effective verdict, not raw errors
   that configured hostname or pin rules resolved. For a pin-only validation path,
   `ChainStatus` remains `null` rather than reporting an invented chain failure. Absence
@@ -269,8 +276,12 @@ configured file is not a completed pin comparison and is not reported as a misma
   failed attempt, because no new handshake took place.
 - **No additional validation:** reading these properties performs no handshake or
   certificate check and doesn't change trust decisions.
-- **No message changes:** snapshot values are not added to exception messages,
-  `ToString()`, or default telemetry. `SqlConnectionEncryptionInfo` has no `ToString()`
+- **No message changes:** the snapshot API adds no values to exception messages,
+  `ToString()`, traces or default telemetry, and adds no logging of its own. Existing
+  diagnostics are unchanged and can already contain certificate details (for example, managed
+  SNI traces include a validated certificate's subject and chain status text, and a
+  certificate validation exception can include chain status text), so this is not a guarantee
+  that such information never appears in logs. `SqlConnectionEncryptionInfo` has no `ToString()`
   override, so structured logging and serializers can still read its public properties;
   applications control their own display and logging.
 - **Serialization:** the snapshot is not serialized with `SqlException`; a deserialized
@@ -417,8 +428,8 @@ accumulator names and give the public member in parentheses.
 | Accumulator property (public member) | Source | `null` when |
 | --- | --- | --- |
 | `ServerCertificateDerBytes` (`GetServerCertificate()`; the snapshot's internal field is `PresentedServerCertificateRawData`) | A copy of the presented leaf certificate's DER encoding (`X509Certificate2.RawDataMemory`, copied by the accumulator only when it is within the cap), shared by the snapshot without a further copy | No certificate was presented, its encoding could not be read, or it exceeds the 64 KiB cap (`EncryptionInfoAccumulator.MaxServerCertificateDerBytesSize`, matching native SNI's `SNI_CERT_MAX_CAPTURED_SIZE`; never truncated, see *Capture limit*). Captured even when `TrustServerCertificate` bypasses validation, and on validation failure. |
-| `ValidationErrors` (`ValidationErrors`) | Effective SqlClient verdict: `ServerCertificateMissing`, `ChainError`, `HostNameMismatch` (after `HostNameInCertificate`), `PinnedCertificateMismatch` (`ServerCertificate`); `None` when validation passed | Validation was bypassed, or the configured `ServerCertificate` file could not be read. |
-| `ChainStatus` (`ChainStatus`) | Bitwise OR of the original callback chain's `ChainStatus` flags (no chain rebuild); `NoError` when the chain was evaluated cleanly | Validation was bypassed, `ServerCertificate` pinning is used (the chain isn't consulted), no certificate was presented, or the platform reported a chain error without flags. |
+| `ValidationErrors` (`ValidationErrors`) | Effective SqlClient verdict: `ServerCertificateMissing`, `ChainError`, `HostNameMismatch` (after `HostNameInCertificate`), `PinnedCertificateMismatch` (`ServerCertificate`); `None` when validation passed | Validation was bypassed (`TrustServerCertificate`, or login-only TLS without a pin, access token or access token callback, even with `HostNameInCertificate`), or the configured `ServerCertificate` file could not be read. |
+| `ChainStatus` (`ChainStatus`) | Bitwise OR of the original callback chain's `ChainStatus` flags (no chain rebuild); `NoError` when the chain was evaluated cleanly | Validation was bypassed (see above), `ServerCertificate` pinning is used (the chain isn't consulted), no certificate was presented, or the platform reported a chain error without flags. |
 
 The host name check can throw before the final verdict is recorded. For example, Managed SNI
 named pipes validate against the target `.`, which `X509Certificate2.MatchesHostname` rejects
@@ -475,7 +486,7 @@ certificate `null`; the other fields are still reported.
 | Accumulator property (public member) | Native source (`dwAvailable` flag) | Mapping |
 | --- | --- | --- |
 | `ServerCertificateDerBytes` (`GetServerCertificate()`) | `SNIGetServerCertificateWrapper` (`CERTIFICATE` 0x4) | DER bytes copied; 1 byte to 64 KiB |
-| `ValidationErrors` (`ValidationErrors`) | `dwValidationErrors` (`VALIDATION_ERRORS`) | Same bit values; unknown bits preserved |
+| `ValidationErrors` (`ValidationErrors`) | `dwValidationErrors` (`VALIDATION_ERRORS`) | Same bit values; unknown bits preserved. For a pinned leaf, the validity period is checked before the comparison with the pin: an expired or not-yet-valid leaf reports `ChainError` even when it matches the configured certificate (Managed SNI does not evaluate the validity period of a pinned certificate) |
 | `ChainStatus` (`ChainStatus`) | `dwChainStatus` (`CHAIN_STATUS`) | Raw `CERT_TRUST_*` error status equals `X509ChainStatusFlags`; unknown bits preserved. `null` when `CHAIN_STATUS_LEAF_TIME_ONLY` (0x40) is also set: for a pinned certificate SNI checks only the leaf validity period and builds no chain, matching Managed SNI, which reports no chain status in pinned modes |
 | `Protocol` (`NegotiatedEncryptionProtocol`) | `dwProtocol` (`PROTOCOL`) | `SP_PROT_*` client bits mapped as for the handshake result. When native SNI doesn't report it, `TdsParser.EnableSsl` records the protocol from the completed handshake instead. SNI reads it from the Schannel connection info after the server hello, so it is the version the server selected, not the client's offered set |
 | `CipherSuite` (`NegotiatedCipherSuiteId`, and `NegotiatedCipherSuite` on .NET) | `dwCipherSuite` (`CIPHER_SUITE` 0x80) | 0 is reported as `null`; values above 0xFFFF are ignored by the accumulator. Exposed as `int?` `NegotiatedCipherSuiteId` on every target; on .NET, `NegotiatedCipherSuite` returns the same value as `TlsCipherSuite`, keeping identifiers with no named member |

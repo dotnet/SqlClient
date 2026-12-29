@@ -17,12 +17,12 @@
     </ServerCertificateMissing>
     <HostNameMismatch>
       <summary>
-        The certificate presented by the server does not match the expected host name. The expected host name is the <c>HostNameInCertificate</c> connection string value when one is supplied, and otherwise the server name that the connection targets.
+        The certificate presented by the server does not match the expected host name. The expected host name is the <c>HostNameInCertificate</c> connection string value when one is supplied, and otherwise the server name that the connection targets. The host name is checked only when the driver validates the certificate; login-only encryption without a <c>ServerCertificate</c> pin or an access token does not validate, even when <c>HostNameInCertificate</c> is set.
       </summary>
     </HostNameMismatch>
     <ChainError>
       <summary>
-        The certificate chain could not be built or validated, for example because the root is not trusted or the certificate has expired. See <see cref="P:Microsoft.Data.SqlClient.SqlConnectionEncryptionInfo.ChainStatus" /> for details when they are available.
+        The certificate chain could not be built or validated, for example because the root is not trusted or the certificate has expired. See <see cref="P:Microsoft.Data.SqlClient.SqlConnectionEncryptionInfo.ChainStatus" /> for details when they are available. For a certificate pinned with <c>ServerCertificate</c>, native SNI that exports the capture functions reports this value when the pinned leaf is expired or not yet valid, even when it matches the configured certificate, and <see cref="P:Microsoft.Data.SqlClient.SqlConnectionEncryptionInfo.ChainStatus" /> remains <see langword="null" />.
       </summary>
     </ChainError>
     <PinnedCertificateMismatch>

@@ -17,8 +17,10 @@ namespace SqlException_EncryptionInfo;
 // To produce a certificate validation failure, connect to a server whose certificate this
 // machine does not trust (for example, a development instance with a self-signed certificate),
 // or add HostNameInCertificate=<a name that the certificate does not contain> to the connection
-// string. The sample sets TrustServerCertificate=false so validation is enforced; it never
-// installs a certificate, bypasses validation, or registers a callback.
+// string. The sample sets TrustServerCertificate=false and, unless the string uses
+// Encrypt=Strict, Encrypt=Mandatory so validation is enforced (Encrypt=Optional can negotiate
+// login-only encryption, which does not validate the certificate without a pin or access token);
+// it never installs a certificate, bypasses validation, or registers a callback.
 // If the server's certificate validates, the open succeeds and the sample says so.
 //
 // Not every value is available in every configuration. See the "Availability" section of
