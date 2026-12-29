@@ -306,8 +306,7 @@ namespace Microsoft.Data.SqlClient.ConnectionPool
         /// warmup pass to a deterministic completion instead of polling pool counters. May be null
         /// (warmup never requested) or reference an already-completed pass (requests are coalesced);
         /// a caller that only needs "some warmup pass has finished" can await it regardless. Only
-        /// consumed by unit tests, which read it after synchronously triggering warmup on their own
-        /// thread, so a plain auto-property is sufficient.
+        /// consumed by unit tests, which read it after requesting warmup or from the warmup hook.
         /// </summary>
         internal Task? WarmupLoopTask { get; private set; }
         #endregion
@@ -2079,15 +2078,16 @@ namespace Microsoft.Data.SqlClient.ConnectionPool
                 return;
             }
 
+            Task? previousWarmup = WarmupLoopTask;
             bool scheduled = false;
             try
             {
-                // Fire-and-forget on the thread pool so warmup never blocks the caller. The loop
-                // absorbs its own exceptions and always releases the single-loop guard on exit. The
-                // task is published so tests can await a warmup pass to a deterministic completion.
-                WarmupLoopTask = warmupCompleteAction is null
-                    ? Task.Run(() => RunWarmupLoopAsync(null))
-                    : Task.Run(() => RunWarmupLoopAsync(warmupCompleteAction));
+                // Publish before starting so a fast pass can't have its follow-up overwritten.
+                var loop = new Task<Task>(
+                    () => RunWarmupLoopAsync(warmupCompleteAction),
+                    TaskCreationOptions.DenyChildAttach);
+                WarmupLoopTask = loop.Unwrap();
+                loop.Start(TaskScheduler.Default);
                 scheduled = true;
 
                 SqlClientEventSource.Log.TryPoolerTraceEvent(
@@ -2103,6 +2103,7 @@ namespace Microsoft.Data.SqlClient.ConnectionPool
                 // Once scheduled, the loop owns the guard and releases it itself.
                 if (!scheduled)
                 {
+                    WarmupLoopTask = previousWarmup;
                     Interlocked.Exchange(ref _warmupLoopRunning, 0);
                 }
                 if (!ADP.IsCatchableExceptionType(ex))

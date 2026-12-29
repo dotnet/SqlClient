@@ -612,18 +612,29 @@ namespace Microsoft.Data.SqlClient.UnitTests.ConnectionPool
             Assert.Equal(createCountAfterWarmup + 1, factory.CreateCount);
         }
 
+        /// <summary>
+        /// Clearing the pool before the warmup guard is released schedules a follow-up pass.
+        /// </summary>
         [Fact]
         public async Task RunWarmupLoopAsync_ClearBetweenLoopExitAndGuardRelease_DoesNotLoseWakeup()
         {
+            // Arrange
             var factory = new ChannelDbConnectionPoolTest.CountingSuccessfulConnectionFactory();
             using var pool = ConstructPool(factory, minPoolSize: 2, maxPoolSize: 10);
+            var firstPass = new TaskCompletionSource<Task?>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
 
-            pool.Startup(pool.Clear);
+            // Act: Capture the initial task while its pass still owns the warmup guard.
+            pool.Startup(() =>
+            {
+                firstPass.SetResult(pool.WarmupLoopTask);
+                pool.Clear();
+            });
 
-            // Await the initial warmup task (during whose post-loop exit Clear() raced in while
-            // the guard was still held). Before firstTask completes, the post-finally re-check
-            // schedules a follow-up warmup task and assigns pool.WarmupLoopTask.
-            Task? firstTask = pool.WarmupLoopTask;
+            // Assert: The post-release re-check publishes the follow-up before the first pass ends.
+            Assert.Same(firstPass.Task, await Task.WhenAny(
+                firstPass.Task, Task.Delay(HandshakeTimeout)));
+            Task? firstTask = await firstPass.Task;
             Assert.NotNull(firstTask);
             await firstTask;
 
@@ -632,6 +643,7 @@ namespace Microsoft.Data.SqlClient.UnitTests.ConnectionPool
             Assert.NotSame(firstTask, followUpTask);
             await followUpTask;
 
+            // The follow-up replaces both cleared connections.
             Assert.Equal(2, pool.Count);
             Assert.Equal(4, factory.CreateCount);
         }
