@@ -206,30 +206,103 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             s_commandCRLTest.RetryExecuteFail(TcpCnnString, cmdProvider);
         }
 
+#nullable enable
+        /// <summary>
+        /// Verifies configuration rejects a retry delta outside zero to 120 seconds.
+        /// </summary>
+        /// <param name="deltaTime">The invalid retry delta.</param>
         [Theory]
-        [MemberData(nameof(RetryLogicConfigHelper.GetIivalidTimes), MemberType = typeof(RetryLogicConfigHelper))]
-        public void OutOfRangeTime(TimeSpan deltaTime, TimeSpan minTime, TimeSpan maxTime)
+        [MemberData(nameof(RetryLogicConfigHelper.GetInvalidTimes),
+            MemberType = typeof(RetryLogicConfigHelper))]
+        public void OutOfRangeTime_DeltaTime_Throws(TimeSpan deltaTime)
         {
-            RetryLogicConfigs cnnCfg = RetryLogicLoaderHelper.CreateRandomConfig(RetryLogicConfigHelper.RetryMethodName_Fix);
-            cnnCfg.DeltaTime = deltaTime;
-            RetryLogicConfigs cmdCfg = RetryLogicLoaderHelper.CreateRandomConfig(RetryLogicConfigHelper.RetryMethodName_Fix, @"Don't care!");
+            // Arrange
+            var cnnCfg = new RetryLogicConfigs
+            {
+                RetryMethodName = RetryLogicConfigHelper.RetryMethodName_Fix,
+                NumberOfTries = 1,
+                DeltaTime = deltaTime
+            };
+            var cmdCfg = new RetryLogicConfigs
+            {
+                RetryMethodName = RetryLogicConfigHelper.RetryMethodName_Fix,
+                NumberOfTries = 1
+            };
 
-            var ex = Assert.Throws<System.Reflection.TargetInvocationException>(() => RetryLogicLoaderHelper.ReturnLoaderAndProviders(cnnCfg, cmdCfg, out SqlRetryLogicBaseProvider cnnProvider, out SqlRetryLogicBaseProvider cmdProvider));
-            Assert.Equal(typeof(System.Configuration.ConfigurationErrorsException), ex.InnerException?.GetType());
-            Assert.Equal(typeof(ArgumentException), ex.InnerException?.InnerException?.GetType());
+            // Act
+            var ex = Assert.Throws<System.Reflection.TargetInvocationException>(() =>
+                RetryLogicLoaderHelper.ReturnLoaderAndProviders(cnnCfg, cmdCfg, out _, out _));
 
-            cnnCfg = RetryLogicLoaderHelper.CreateRandomConfig(RetryLogicConfigHelper.RetryMethodName_Fix);
-            cnnCfg.MinTimeInterval = minTime;
-            ex = Assert.Throws<System.Reflection.TargetInvocationException>(() => RetryLogicLoaderHelper.ReturnLoaderAndProviders(cnnCfg, cmdCfg, out SqlRetryLogicBaseProvider cnnProvider, out SqlRetryLogicBaseProvider cmdProvider));
-            Assert.Equal(typeof(System.Configuration.ConfigurationErrorsException), ex.InnerException?.GetType());
-            Assert.Equal(typeof(ArgumentException), ex.InnerException?.InnerException?.GetType());
-
-            cnnCfg = RetryLogicLoaderHelper.CreateRandomConfig(RetryLogicConfigHelper.RetryMethodName_Fix);
-            cnnCfg.MaxTimeInterval = maxTime;
-            ex = Assert.Throws<System.Reflection.TargetInvocationException>(() => RetryLogicLoaderHelper.ReturnLoaderAndProviders(cnnCfg, cmdCfg, out SqlRetryLogicBaseProvider cnnProvider, out SqlRetryLogicBaseProvider cmdProvider));
-            Assert.Equal(typeof(System.Configuration.ConfigurationErrorsException), ex.InnerException?.GetType());
-            Assert.Equal(typeof(ArgumentException), ex.InnerException?.InnerException?.GetType());
+            // Assert
+            var configError =
+                Assert.IsType<System.Configuration.ConfigurationErrorsException>(ex.InnerException);
+            Assert.IsType<ArgumentException>(configError.InnerException);
         }
+
+        /// <summary>
+        /// Verifies configuration rejects a minimum retry interval outside zero to 120 seconds.
+        /// </summary>
+        /// <param name="minTime">The invalid minimum retry interval.</param>
+        [Theory]
+        [MemberData(nameof(RetryLogicConfigHelper.GetInvalidTimes),
+            MemberType = typeof(RetryLogicConfigHelper))]
+        public void OutOfRangeTime_MinTimeInterval_Throws(TimeSpan minTime)
+        {
+            // Arrange
+            var cnnCfg = new RetryLogicConfigs
+            {
+                RetryMethodName = RetryLogicConfigHelper.RetryMethodName_Fix,
+                NumberOfTries = 1,
+                MinTimeInterval = minTime
+            };
+            var cmdCfg = new RetryLogicConfigs
+            {
+                RetryMethodName = RetryLogicConfigHelper.RetryMethodName_Fix,
+                NumberOfTries = 1
+            };
+
+            // Act
+            var ex = Assert.Throws<System.Reflection.TargetInvocationException>(() =>
+                RetryLogicLoaderHelper.ReturnLoaderAndProviders(cnnCfg, cmdCfg, out _, out _));
+
+            // Assert
+            var configError =
+                Assert.IsType<System.Configuration.ConfigurationErrorsException>(ex.InnerException);
+            Assert.IsType<ArgumentException>(configError.InnerException);
+        }
+
+        /// <summary>
+        /// Verifies configuration rejects a maximum retry interval outside zero to 120 seconds.
+        /// </summary>
+        /// <param name="maxTime">The invalid maximum retry interval.</param>
+        [Theory]
+        [MemberData(nameof(RetryLogicConfigHelper.GetInvalidTimes),
+            MemberType = typeof(RetryLogicConfigHelper))]
+        public void OutOfRangeTime_MaxTimeInterval_Throws(TimeSpan maxTime)
+        {
+            // Arrange
+            var cnnCfg = new RetryLogicConfigs
+            {
+                RetryMethodName = RetryLogicConfigHelper.RetryMethodName_Fix,
+                NumberOfTries = 1,
+                MaxTimeInterval = maxTime
+            };
+            var cmdCfg = new RetryLogicConfigs
+            {
+                RetryMethodName = RetryLogicConfigHelper.RetryMethodName_Fix,
+                NumberOfTries = 1
+            };
+
+            // Act
+            var ex = Assert.Throws<System.Reflection.TargetInvocationException>(() =>
+                RetryLogicLoaderHelper.ReturnLoaderAndProviders(cnnCfg, cmdCfg, out _, out _));
+
+            // Assert
+            var configError =
+                Assert.IsType<System.Configuration.ConfigurationErrorsException>(ex.InnerException);
+            Assert.IsType<ArgumentException>(configError.InnerException);
+        }
+#nullable disable
 
         [Theory]
         [InlineData(-1)]
