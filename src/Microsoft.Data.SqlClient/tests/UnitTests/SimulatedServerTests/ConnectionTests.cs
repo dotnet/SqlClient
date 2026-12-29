@@ -545,8 +545,6 @@ namespace Microsoft.Data.SqlClient.UnitTests.SimulatedServerTests
         /// <summary>
         /// Retries an aborted physical connection before the next pre-login response is released.
         /// </summary>
-        [Trait("category", "flaky")]
-        [Trait("category", "probation")]
         [Theory]
         [InlineData(false)]
         [InlineData(true)]
@@ -613,8 +611,6 @@ namespace Microsoft.Data.SqlClient.UnitTests.SimulatedServerTests
         /// <summary>
         /// Async open retries an aborted connection before the next pre-login response is released.
         /// </summary>
-        [Trait("category", "flaky")]
-        [Trait("category", "probation")]
         [Theory]
         [InlineData(false)]
         [InlineData(true)]
