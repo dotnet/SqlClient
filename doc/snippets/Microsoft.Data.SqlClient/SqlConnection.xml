@@ -962,6 +962,8 @@ The following example creates a <xref:Microsoft.Data.SqlClient.SqlConnection>, o
       </value>
       <remarks>
         Trusted key paths are validated even when the column encryption key is already cached. A cached key does not authorize an untrusted master key path or override a subsequent change to the trusted paths for the server.
+
+        The list for the connection's current <see cref="P:Microsoft.Data.SqlClient.SqlConnection.DataSource" /> applies. After a connection fails over to its partner, <see cref="P:Microsoft.Data.SqlClient.SqlConnection.DataSource" /> names the partner, and the list for the data source in the connection string also applies. The partner may be supplied by the server, so a key path must be trusted by every list that applies.
       </remarks>
     </ColumnEncryptionTrustedMasterKeyPaths>
     <CommandTimeout>

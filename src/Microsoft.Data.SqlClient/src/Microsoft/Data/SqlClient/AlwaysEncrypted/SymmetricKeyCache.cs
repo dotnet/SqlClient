@@ -64,7 +64,7 @@ namespace Microsoft.Data.SqlClient.AlwaysEncrypted
             cancellationToken.ThrowIfCancellationRequested();
             Debug.Assert(connection.DataSource is not null, @"serverName should not be null.");
             string serverName = connection.DataSource!;
-            SqlSecurityUtility.ThrowIfKeyPathIsNotTrustedForServer(serverName, keyInfo.keyPath);
+            SqlSecurityUtility.ThrowIfKeyPathIsNotTrustedForConnection(connection, keyInfo.keyPath);
             string cacheLookupKey = CreateCacheLookupKey(keyInfo, serverName);
 
             if (TryGetCachedKey(cacheLookupKey, out SymmetricKey? cachedKey))
@@ -76,7 +76,7 @@ namespace Microsoft.Data.SqlClient.AlwaysEncrypted
             if (cacheTtl == TimeSpan.Zero)
             {
                 return await LoadKey(
-                    keyInfo, connection, command, serverName, cacheLookupKey, cacheTtl,
+                    keyInfo, connection, command, cacheLookupKey, cacheTtl,
                     isAsync, cancellationToken)
                     .ConfigureAwait(false);
             }
@@ -95,7 +95,7 @@ namespace Microsoft.Data.SqlClient.AlwaysEncrypted
                 }
                 acquired = true;
                 return await LoadKey(
-                    keyInfo, connection, command, serverName, cacheLookupKey, cacheTtl,
+                    keyInfo, connection, command, cacheLookupKey, cacheTtl,
                     isAsync, cancellationToken)
                     .ConfigureAwait(false);
             }
@@ -113,14 +113,13 @@ namespace Microsoft.Data.SqlClient.AlwaysEncrypted
             SqlEncryptionKeyInfo keyInfo,
             SqlConnection connection,
             SqlCommand? command,
-            string serverName,
             string cacheLookupKey,
             TimeSpan cacheTtl,
             bool isAsync,
             CancellationToken cancellationToken)
         {
             // Trust may have changed while this caller waited for the key load gate.
-            SqlSecurityUtility.ThrowIfKeyPathIsNotTrustedForServer(serverName, keyInfo.keyPath);
+            SqlSecurityUtility.ThrowIfKeyPathIsNotTrustedForConnection(connection, keyInfo.keyPath);
 
             // Another caller may have published this key while we waited for the gate.
             if (TryGetCachedKey(cacheLookupKey, out SymmetricKey? cachedKey))
