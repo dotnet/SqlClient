@@ -62,31 +62,7 @@ jobs:
         parameters:
           debug: ${{ parameters.debug }}
 
-      # Install additional dotnet tools.
-      #
-      # We must work around a bug in the dotnet CLI that prevents tool installs
-      # when multiple project/solution files are present in the working
-      # directory:
-      #
-      # https://github.com/dotnet/sdk/issues/9623
-      #
-      # Our repo root (the default working directory for tasks) contains more
-      # than one project file.  However, we must also obey the NuGet.config in
-      # the repo root to ensure that tools are installed from the correct feeds.
-      # We accomplish this by copying the NuGet.config to a temp dir and then
-      # instructing the dotnet CLI tasks to run from that directory.  They will
-      # still install the tools globally for subsequent tasks to use.
-      #
-      - script: cp "$(Build.SourcesDirectory)/NuGet.config" "$(Agent.TempDirectory)/"
-        displayName: Copy NuGet.config for tool installs
-
-      - task: DotNetCoreCLI@2
-        displayName: Install dotnet-coverage tool
-        inputs:
-          command: custom
-          custom: tool
-          workingDirectory: $(Agent.TempDirectory)
-          arguments: install --global dotnet-coverage --version 18.3.2
+      - template: /eng/pipelines/common/steps/restore-dotnet-tools.yml@self
 
       - ${{if eq(parameters.debug, true)}}:
         - script: df -h
@@ -114,12 +90,13 @@ jobs:
 
       # Merge them all into a single Cobertura XML file.
       - script: >-
-          dotnet-coverage merge "$(workingDir)/originals/**/*.coverage"
+          dotnet tool run dotnet-coverage -- merge "$(workingDir)/originals/**/*.coverage"
           --output "$(workingDir)/merge/Cobertura.xml"
           --output-format cobertura
           --log-file "$(workingDir)/merge/merge.log"
           --log-level Verbose
         displayName: Merge coverage files to Cobertura XML
+        workingDirectory: $(Build.SourcesDirectory)
 
       - ${{if eq(parameters.debug, true)}}:
         - script: df -h
