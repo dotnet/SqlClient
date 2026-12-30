@@ -1727,6 +1727,12 @@ namespace Microsoft.Data.SqlClient.Parser
                     return result;
                 }
 
+                // Unlike a string decoder, the byte[] consumer has no separate logical length.
+                if (buf.Length > length)
+                {
+                    Array.Resize(ref buf, length);
+                }
+
                 AssertValidState();
             }
             else
@@ -2372,13 +2378,13 @@ namespace Microsoft.Data.SqlClient.Parser
                 AssertValidState();
                 if (writeDataSizeToSnapshot && canContinue && _snapshot != null)
                 {
-                    // if there is a snapshot which it contains a stored plp buffer take it
-                    // and try to use it if it is the right length
+                    // The column header reader may have consumed the terminator on continuation.
                     byte[] existingBuff = TryTakeSnapshotStorage() as byte[];
                     if (existingBuff != null)
                     {
                         buff = existingBuff;
                         totalBytesRead = _snapshot.GetPacketDataOffset();
+                        ClearSnapshotDataSize();
                     }
                 }
                 return TdsOperationStatus.Done;       // No data
@@ -2389,36 +2395,27 @@ namespace Microsoft.Data.SqlClient.Parser
 
             int bytesLeft = len;
 
-            // If total length is known up front, allocate the whole buffer in one shot instead of realloc'ing and copying over each time
-            if (buff == null && _longlen != TdsEnums.SQL_PLP_UNKNOWNLEN)
+            // Only whole-value reads own the buffer. Replay reuses its capacity from byte zero;
+            // a continuation resumes after the payload already copied at the packet boundary.
+            bool materializing = buff == null;
+            if (materializing)
             {
                 if (_snapshot != null)
                 {
-                    if (compatibilityMode && _snapshotStatus != SnapshotStatus.NotActive)
+                    buff = TryTakeSnapshotStorage() as byte[];
+                    if (buff != null && writeDataSizeToSnapshot && IsSnapshotContinuing())
                     {
-                        // legacy replay path perf optimization
-                        // if there is a snapshot which contains a stored plp buffer take it
-                        // and try to use it if it is the right length
-                        buff = TryTakeSnapshotStorage() as byte[];
-                    }
-                    else
-                    {
-                        // if there is a snapshot which it contains a stored plp buffer take it
-                        // and try to use it if it is the right length
-                        buff = TryTakeSnapshotStorage() as byte[];
-                        if (buff != null && writeDataSizeToSnapshot && canContinue)
-                        {
-                            offset = _snapshot.GetPacketDataOffset();
-                            totalBytesRead = offset;
-                        }
+                        offset = GetSnapshotTotalSize();
+                        totalBytesRead = offset;
+                        bytesLeft -= offset;
                     }
                 }
 
-
-                if ((ulong)(buff?.Length ?? 0) != _longlen)
+                if (_longlen != TdsEnums.SQL_PLP_UNKNOWNLEN &&
+                    (ulong)(buff?.Length ?? 0) != _longlen)
                 {
-                    // if the buffer is null or the wrong length create one to use
-                    buff = new byte[(Math.Min((int)_longlen, len))];
+                    // Known lengths need only one allocation.
+                    buff = new byte[Math.Min((int)_longlen, len)];
                 }
             }
 
@@ -2427,6 +2424,12 @@ namespace Microsoft.Data.SqlClient.Parser
                 TdsOperationStatus result = TryReadPlpLength(false, out _);
                 if (result != TdsOperationStatus.Done || _longlenleft == 0)
                 {
+                    if (materializing && result != TdsOperationStatus.Done && _snapshot != null)
+                    {
+                        SetSnapshotStorage(buff);
+                        RequestContinue(false);
+                        return result;
+                    }
                     if (_snapshot != null)
                     {
                         if (writeDataSizeToSnapshot && canContinue && buff != null)
@@ -2448,13 +2451,28 @@ namespace Microsoft.Data.SqlClient.Parser
             while (bytesLeft > 0)
             {
                 int bytesToRead = (int)Math.Min(_longlenleft, (ulong)bytesLeft);
-                if (buff.Length < (offset + bytesToRead))
+                int required = checked(offset + bytesToRead);
+                if (buff.Length < required)
                 {
-                    // Grow the array
-                    byte[] newbuf = new byte[offset + bytesToRead];
+                    // Keep small values exact: a value around the default packet size often
+                    // needs only one resize, and spare capacity would force a final copy.
+                    const int SmallValueLimit = 8 * 1024;
+                    int capacity = required;
+                    if (materializing && _longlen == TdsEnums.SQL_PLP_UNKNOWNLEN &&
+                        required > SmallValueLimit)
+                    {
+                        // Round up independently of where the first packet happened to end.
+                        uint rounded = SmallValueLimit;
+                        while (rounded < required)
+                        {
+                            rounded <<= 1;
+                        }
+                        // Above 1 GiB the next power of two no longer fits in an array length.
+                        capacity = rounded <= int.MaxValue ? (int)rounded : required;
+                    }
+                    byte[] newbuf = new byte[capacity];
                     Buffer.BlockCopy(buff, 0, newbuf, 0, offset);
                     buff = newbuf;
-                    newbuf = null;
                 }
 
                 TdsOperationStatus result = TryReadByteArray(buff.AsSpan(offset), bytesToRead, out int bytesRead);
@@ -2467,31 +2485,32 @@ namespace Microsoft.Data.SqlClient.Parser
                 _longlenleft -= (ulong)bytesRead;
                 if (result != TdsOperationStatus.Done)
                 {
-                    if (_snapshot != null)
+                    if (_snapshot != null && (materializing || compatibilityMode || canContinue))
                     {
-                        if (compatibilityMode)
+                        SetSnapshotStorage(buff);
+                        if (materializing)
                         {
-                            // legacy replay path perf optimization
-                            // a partial read has happened so store the target buffer in the snapshot
-                            // so it can be re-used when another packet arrives and we read again
-                            SetSnapshotStorage(buff);
+                            // A previous chunk boundary is not a resume point inside this chunk.
+                            RequestContinue(false);
                         }
-                        else if (canContinue)
+                        else if (writeDataSizeToSnapshot && canContinue)
                         {
-                            // a partial read has happened so store the target buffer in the snapshot
-                            // so it can be re-used when another packet arrives and we read again
-                            SetSnapshotStorage(buff);
-                            if (writeDataSizeToSnapshot)
-                            {
-                                AddSnapshotDataSize(bytesRead);
-                            }
+                            AddSnapshotDataSize(bytesRead);
                         }
                     }
                     return result;
                 }
                 if (writeDataSizeToSnapshot && canContinue)
                 {
-                    AddSnapshotDataSize(bytesRead);
+                    if (materializing)
+                    {
+                        // One packet may end several chunks, and a chunk may span packets.
+                        _snapshot.SetPlpBytesRead(totalBytesRead);
+                    }
+                    else
+                    {
+                        AddSnapshotDataSize(bytesRead);
+                    }
                 }
 
                 if (_longlenleft == 0)
@@ -2500,18 +2519,14 @@ namespace Microsoft.Data.SqlClient.Parser
                     result = TryReadPlpLength(false, out _);
                     if (result != TdsOperationStatus.Done)
                     {
-                        if (_snapshot != null)
+                        if (_snapshot != null &&
+                            (compatibilityMode || result == TdsOperationStatus.NeedMoreData))
                         {
-                            if (compatibilityMode)
+                            SetSnapshotStorage(buff);
+                            if (materializing && _bTmpRead != 0)
                             {
-                                // a partial read has happened so store the target buffer in the snapshot
-                                // so it can be re-used when another packet arrives and we read again
-                                SetSnapshotStorage(buff);
-                            }
-                            else if (result == TdsOperationStatus.NeedMoreData)
-                            {
-                                SetSnapshotStorage(buff);
-                                // data bytes read from the current packet must be 0 here so do not save the snapshot data size
+                                // A split length (including the terminator) needs full replay.
+                                RequestContinue(false);
                             }
                         }
                         return result;
@@ -5278,6 +5293,10 @@ namespace Microsoft.Data.SqlClient.Parser
             {
                 _continueRequested = value;
             }
+
+            /// <summary>Records the payload offset for the next PLP continuation.</summary>
+            internal void SetPlpBytesRead(int totalBytesRead) =>
+                _current.RunningDataSize = totalBytesRead;
 
             internal void SetPacketDataSize(int size)
             {
