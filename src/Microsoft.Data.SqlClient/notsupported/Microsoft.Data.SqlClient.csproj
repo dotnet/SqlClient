@@ -197,7 +197,8 @@
 
   <Target Name="GenerateNotSupportedSource"
           BeforeTargets="CoreCompile"
-          DependsOnTargets="ResolveReferences">
+          DependsOnTargets="ResolveReferences"
+          Condition="'$(DesignTimeBuild)' != 'true'">
 
     <!-- Verify that GenAPI and ref projects were built successfully -->
     <Error Text="Ref project output was not found at: '$(RefArtifactPath)'"
@@ -237,6 +238,15 @@
     <!-- Include the "Not Supported" source file into this project -->
     <ItemGroup>
       <Compile Include="$(NotSupportedSourceFile)" />
+    </ItemGroup>
+  </Target>
+
+  <Target Name="_IncludeExistingNotSupportedSourceForDesignTime"
+          BeforeTargets="CoreCompile"
+          Condition="'$(DesignTimeBuild)' == 'true'">
+    <ItemGroup>
+      <Compile Include="$(NotSupportedSourceFile)"
+               Condition="Exists('$(NotSupportedSourceFile)')" />
     </ItemGroup>
   </Target>
 </Project>

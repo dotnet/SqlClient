@@ -89,7 +89,9 @@
           DependsOnTargets="_CheckPwshToolRestored"
           Inputs="$(DocumentationFile);$(TrimDocsScript)"
           Outputs="$(IntermediateOutputPath)trimmed/$(TargetName).xml"
-          Condition="'$(IsCrossTargetingBuild)' != 'true' AND '$(GenerateDocumentationFile)' == 'true'">
+          Condition="'$(DesignTimeBuild)' != 'true'
+                     AND '$(IsCrossTargetingBuild)' != 'true'
+                     AND '$(GenerateDocumentationFile)' == 'true'">
 
     <MakeDir Directories="$(IntermediateOutputPath)trimmed" />
 
@@ -128,7 +130,9 @@
   <Target Name="PublishTrimmedDocsForIntelliSense"
           DependsOnTargets="TrimDocsForIntelliSense"
           BeforeTargets="CopyFilesToOutputDirectory"
-          Condition="'$(IsCrossTargetingBuild)' != 'true' AND '$(GenerateDocumentationFile)' == 'true'">
+          Condition="'$(DesignTimeBuild)' != 'true'
+                     AND '$(IsCrossTargetingBuild)' != 'true'
+                     AND '$(GenerateDocumentationFile)' == 'true'">
 
     <ItemGroup>
       <DocFileItem Remove="@(DocFileItem)" />
@@ -147,7 +151,9 @@
           AfterTargets="CopyFilesToOutputDirectory"
           Inputs="$(DocumentationFile)"
           Outputs="$(OutputPath)untrimmed/$(TargetName).xml"
-          Condition="'$(IsCrossTargetingBuild)' != 'true' AND '$(GenerateDocumentationFile)' == 'true'">
+          Condition="'$(DesignTimeBuild)' != 'true'
+                     AND '$(IsCrossTargetingBuild)' != 'true'
+                     AND '$(GenerateDocumentationFile)' == 'true'">
 
     <Copy SourceFiles="$(DocumentationFile)"
           DestinationFiles="$(OutputPath)untrimmed/$(TargetName).xml"
