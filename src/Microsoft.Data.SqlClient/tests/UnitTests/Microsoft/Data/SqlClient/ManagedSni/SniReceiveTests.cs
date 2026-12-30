@@ -5,6 +5,8 @@
 #if NET
 
 using System;
+using System.Collections.Concurrent;
+using System.Diagnostics.Tracing;
 using System.IO;
 using System.IO.Pipes;
 using System.Net;
@@ -391,6 +393,69 @@ namespace Microsoft.Data.SqlClient.UnitTests.ManagedSni
         }
 
         /// <summary>
+        /// With SNI tracing enabled, a failed re-arm after a complete SMUX frame must trace
+        /// the receive error rather than throw a format exception from the trace message.
+        /// </summary>
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task MarsReceiveComplete_TracingEnabledRearmFails_TracesError(bool namedPipe)
+        {
+            // Arrange
+            // Create one MARS session so the received FIN frame passes session validation.
+            using LocalConnection connection = new(namedPipe);
+            SniMarsConnection mars = new(connection.Handle);
+            TdsParser parser = new(MARS: true, fAsynchronous: true);
+            TdsParserStateObjectManaged callback = new(parser);
+            SniPacket? packet = null;
+            try
+            {
+                byte[] syn = new byte[SniSmuxHeader.HEADER_LENGTH];
+                using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(5));
+                // Consume the synchronous SYN write even when the pipe has no buffer space.
+                Task readSyn = connection.Peer.ReadExactlyAsync(syn, timeout.Token).AsTask();
+                using CancellationTokenRegistration abort = timeout.Token.Register(connection.Peer.Dispose);
+                mars.CreateMarsSession(callback, async: true);
+                await readSyn;
+
+                // Build a complete FIN frame, leaving no data in the packet once it is parsed.
+                byte[] header = new byte[SniSmuxHeader.HEADER_LENGTH];
+                new SniSmuxHeader
+                {
+                    SMID = 83,
+                    flags = (byte)SniSmuxFlags.SMUX_FIN,
+                    length = SniSmuxHeader.HEADER_LENGTH,
+                }.Write(header);
+                packet = connection.Handle.RentPacket(0, header.Length);
+                packet.SetAsyncIOCompletionCallback(mars.HandleReceiveComplete);
+                packet.AppendData(header, header.Length);
+
+                // Enable SNI tracing and dispose the transport so the re-arm fails.
+                using SniTraceListener listener = new();
+                connection.Handle.Dispose();
+
+                // Act
+                mars.HandleReceiveComplete(packet, TdsEnums.SNI_SUCCESS);
+
+                // Assert
+                Assert.True(packet.IsInvalid);
+                Assert.IsType<ObjectDisposedException>(SniLoadHandle.LastError.exception);
+                Assert.Contains(listener.Messages, message =>
+                    message.Contains($"packet.DataLeft 0, SNI error {TdsEnums.SNI_ERROR}", StringComparison.Ordinal));
+            }
+            finally
+            {
+                // Cleanup
+                if (packet is not null && !packet.IsInvalid)
+                {
+                    connection.Handle.ReturnPacket(packet);
+                }
+                callback.Dispose();
+                parser._physicalStateObj.Dispose();
+            }
+        }
+
+        /// <summary>
         /// Re-arming a receive holds the demultiplexer lock only for the transport call,
         /// not while returning the consumed packet to the physical handle's pool.
         /// </summary>
@@ -576,6 +641,35 @@ namespace Microsoft.Data.SqlClient.UnitTests.ManagedSni
             {
                 Handle.Dispose();
                 Peer.Dispose();
+            }
+        }
+
+        /// <summary>
+        /// Enables the driver's SNI trace keyword and captures the formatted trace messages.
+        /// </summary>
+        private sealed class SniTraceListener : EventListener
+        {
+            private const EventKeywords SniTraceKeyword = (EventKeywords)2048;
+
+            // Initialized before the base constructor can deliver events for existing sources.
+            private readonly ConcurrentQueue<string> _messages = new();
+
+            public string[] Messages => _messages.ToArray();
+
+            protected override void OnEventSourceCreated(EventSource eventSource)
+            {
+                if (eventSource.Name == "Microsoft.Data.SqlClient.EventSource")
+                {
+                    EnableEvents(eventSource, EventLevel.Informational, SniTraceKeyword);
+                }
+            }
+
+            protected override void OnEventWritten(EventWrittenEventArgs eventData)
+            {
+                if (eventData.Payload is { Count: > 0 } && eventData.Payload[0] is string message)
+                {
+                    _messages.Enqueue(message);
+                }
             }
         }
     }
