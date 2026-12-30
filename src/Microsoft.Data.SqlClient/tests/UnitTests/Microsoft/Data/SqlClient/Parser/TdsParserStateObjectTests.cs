@@ -3,20 +3,20 @@
 // See the LICENSE file in the project root for more information.
 
 using System;
-using System.Reflection;
 using Microsoft.Data.SqlClient.Parser;
 using Microsoft.Data.SqlClient.Tests.Common;
 using Xunit;
 
 #if NET
-using Microsoft.Data.SqlClient.Internal;
+using System.Linq;
 using Microsoft.Data.SqlClient.ManagedSni;
+using Microsoft.Data.SqlClient.UnitTests.Utilities;
 #endif
 
 namespace Microsoft.Data.SqlClient.UnitTests;
 
 /// <summary>
-/// Verifies that every parser buffer is drained before the connection can upgrade to TLS.
+/// Verifies parser receive buffering, snapshot replay, and TLS transition checks.
 /// </summary>
 [Collection(AppContextSwitchTestCollection.Name)]
 public sealed class TdsParserStateObjectTests
@@ -76,29 +76,6 @@ public sealed class TdsParserStateObjectTests
     }
 
     /// <summary>
-    /// Plaintext retained outside the active buffer must also prevent TLS on every framework.
-    /// </summary>
-    [Fact]
-    public void EnsureNoUnreadDataBeforeTls_PendingPartialPacket_ThrowsParsingError()
-    {
-        // Arrange
-        using ParserFixture fixture = new();
-        typeof(TdsParserStateObject).GetField("_partialPacket",
-            BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(fixture.State, new Packet
-            {
-                Buffer = new byte[] { 0x04 },
-                CurrentLength = 1
-            });
-
-        // Act
-        Action upgrade = fixture.State.EnsureNoUnreadDataBeforeTls;
-
-        // Assert
-        InvalidOperationException error = Assert.Throws<InvalidOperationException>(upgrade);
-        Assert.Contains("Error state: 18", error.Message);
-    }
-
-    /// <summary>
     /// An empty parser must not block an otherwise valid TLS upgrade.
     /// </summary>
     [Fact]
@@ -116,29 +93,47 @@ public sealed class TdsParserStateObjectTests
 
 #if NET
     /// <summary>
-    /// A controlled receive containing PRELOGIN and a partial header, incomplete payload, or
-    /// complete trailing packet must be rejected in both packet-processing implementations.
+    /// Trailing data in the compatibility receive buffer must prevent TLS after PRELOGIN is consumed.
     /// </summary>
     [Theory]
-    [InlineData(true, 1)]
-    [InlineData(true, 8)]
-    [InlineData(true, 9)]
-    [InlineData(false, 1)]
-    [InlineData(false, 8)]
-    [InlineData(false, 9)]
-    public void EnsureNoUnreadDataBeforeTls_BufferedDataAfterPreLogin_ThrowsParsingError(
-        bool useCompatibilityProcessSni, int trailingLength)
+    [InlineData(1)]
+    [InlineData(TdsEnums.HEADER_LEN)]
+    [InlineData(TdsEnums.HEADER_LEN + 1)]
+    public void EnsureNoUnreadDataBeforeTls_BufferedDataAfterPreLogin_ThrowsParsingError(int trailingLength)
     {
         // Arrange
         using ParserFixture fixture = new();
-        fixture.Switches.UseCompatibilityProcessSni = useCompatibilityProcessSni;
+        fixture.Switches.UseCompatibilityProcessSni = true;
         fixture.ReceivePreLogin(trailingLength);
 
         // Act
-        Action upgrade = fixture.State.EnsureNoUnreadDataBeforeTls;
+        InvalidOperationException error = Assert.Throws<InvalidOperationException>(
+            fixture.State.EnsureNoUnreadDataBeforeTls);
 
         // Assert
-        InvalidOperationException error = Assert.Throws<InvalidOperationException>(upgrade);
+        Assert.Contains("Error state: 18", error.Message);
+    }
+
+    /// <summary>
+    /// The multiplexer can retain a partial header, an incomplete payload, or a complete packet
+    /// after the parser consumes PRELOGIN. Any of these must prevent the TLS upgrade.
+    /// </summary>
+    [Theory]
+    [InlineData(1)]                       // PartialPacket holds the first byte of the header.
+    [InlineData(TdsEnums.HEADER_LEN)]     // PartialPacket holds the full header and still awaits the payload.
+    [InlineData(TdsEnums.HEADER_LEN + 1)] // PartialPacket holds the complete trailing packet.
+    public void EnsureNoUnreadDataBeforeTls_PendingPartialPacket_ThrowsParsingError(int trailingLength)
+    {
+        // Arrange
+        using ParserFixture fixture = new();
+        fixture.Switches.UseCompatibilityProcessSni = false;
+        fixture.ReceivePreLogin(trailingLength);
+
+        // Act
+        InvalidOperationException error = Assert.Throws<InvalidOperationException>(
+            fixture.State.EnsureNoUnreadDataBeforeTls);
+
+        // Assert
         Assert.Contains("Error state: 18", error.Message);
     }
 
@@ -161,6 +156,68 @@ public sealed class TdsParserStateObjectTests
 
         // Assert
         Assert.Null(error);
+    }
+
+    /// <summary>Snapshot replay delivers both packets from a coalesced receive exactly once and in wire order.</summary>
+    [Fact]
+    public void ProcessSniPacket_CoalescedSnapshotReceive_ReplaysEachPacketOnce()
+    {
+        // Arrange
+        using ParserFixture fixture = new();
+        fixture.Switches.UseCompatibilityProcessSni = false;
+        byte[] second = TdsPacketTestData.CreateResponse(new byte[] { 0x21 }, packetId: 2, status: 0);
+        byte[] third = TdsPacketTestData.CreateResponse(new byte[] { 0x31 }, packetId: 3);
+
+        // Start the snapshot at the first packet so replay crosses the later receive boundary.
+        fixture.Receive(TdsPacketTestData.CreateResponse(new byte[] { 0x11 }, status: 0));
+        fixture.State.SetSnapshot();
+
+        // Act
+        fixture.Receive(second.Concat(third).ToArray());
+
+        // The next read can drain the queued packet without a new SNI receive.
+        Assert.True(fixture.State.MultiplexerHasCompletePacket);
+        fixture.State.ProcessSniPacket(default, TdsEnums.SNI_SUCCESS);
+
+        // A distinct later packet makes any duplicated coalesced packet observable in replay.
+        fixture.Receive(TdsPacketTestData.CreateResponse(new byte[] { 0x41 }));
+        fixture.State.PrepareReplaySnapshot();
+        byte[] actual = new byte[4];
+        TdsOperationStatus status = fixture.State.TryReadByteArray(actual, actual.Length);
+
+        // Assert
+        Assert.Equal(TdsOperationStatus.Done, status);
+        Assert.Equal(new byte[] { 0x11, 0x21, 0x31, 0x41 }, actual);
+    }
+
+    /// <summary>An attention acknowledgement stays readable in the active buffer and is also available on replay.</summary>
+    [Fact]
+    public void ProcessSniPacket_AttentionDuringSnapshot_RetainsActiveAndReplayData()
+    {
+        // Arrange
+        using ParserFixture fixture = new();
+        fixture.Switches.UseCompatibilityProcessSni = false;
+        fixture.Receive(TdsPacketTestData.CreateResponse(new byte[] { 0x11 }));
+        fixture.State.SetSnapshot();
+        byte[] attentionPayload = { TdsEnums.SQLDONE, TdsEnums.DONE_ATTN, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+        byte[] attention = TdsPacketTestData.CreateResponse(attentionPayload, status: TdsEnums.ST_EOM | TdsEnums.ST_AACK);
+
+        // Act
+        fixture.Receive(attention);
+        byte[] active = new byte[attentionPayload.Length];
+        TdsOperationStatus activeStatus = fixture.State.TryReadByteArray(active, active.Length);
+
+        // Append a later response so replay detects a duplicated acknowledgement.
+        fixture.Receive(TdsPacketTestData.CreateResponse(new byte[] { 0x31 }));
+        fixture.State.PrepareReplaySnapshot();
+        byte[] replay = new byte[attentionPayload.Length + 2];
+        TdsOperationStatus replayStatus = fixture.State.TryReadByteArray(replay, replay.Length);
+
+        // Assert
+        Assert.Equal(TdsOperationStatus.Done, activeStatus);
+        Assert.Equal(attentionPayload, active);
+        Assert.Equal(TdsOperationStatus.Done, replayStatus);
+        Assert.Equal(new byte[] { 0x11 }.Concat(attentionPayload).Append((byte)0x31), replay);
     }
 #endif
 
@@ -204,16 +261,22 @@ public sealed class TdsParserStateObjectTests
                 preLoginPayload.Length);
             Buffer.BlockCopy(trailingPacket, 0, response, preLoginLength, trailingLength);
 
+            Receive(response);
+            byte[] payload = new byte[preLoginPayload.Length];
+            Assert.Equal(TdsOperationStatus.Done, State.TryReadByteArray(payload, payload.Length));
+            Assert.Equal(preLoginPayload, payload);
+        }
+
+        /// <summary>Feeds one receive into the managed SNI packet-processing path without a network read.</summary>
+        /// <param name="response">The bytes received together.</param>
+        public void Receive(byte[] response)
+        {
             SniPacket packet = new(owner: null, id: 1);
             packet.Allocate(headerLength: 0, dataLength: response.Length);
             try
             {
                 packet.AppendData(response, response.Length);
                 State.ProcessSniPacket(PacketHandle.FromManagedPacket(packet), TdsEnums.SNI_SUCCESS);
-                byte[] payload = new byte[preLoginPayload.Length];
-                Assert.Equal(TdsOperationStatus.Done,
-                    State.TryReadByteArray(payload, payload.Length));
-                Assert.Equal(preLoginPayload, payload);
             }
             finally
             {

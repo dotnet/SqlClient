@@ -1431,12 +1431,11 @@ namespace Microsoft.Data.SqlClient.Parser
 
         internal void EnsureNoUnreadDataBeforeTls()
         {
-            // The packet multiplexer can hold data received after the pre-login response in
-            // _partialPacket, so it must be rejected along with the active buffer state.
+            // The multiplexer can retain trailing data after the parser drains the active pre-login buffer.
             if (_inBytesUsed != _inBytesRead ||
                 _inBytesPacket != 0 ||
                 _partialHeaderBytesRead != 0 ||
-                _partialPacket != null)
+                _multiplexer?.PartialPacket != null)
             {
                 throw SQL.ParsingError(ParsingErrorState.CorruptedTdsStream);
             }
@@ -3551,7 +3550,7 @@ namespace Microsoft.Data.SqlClient.Parser
             }
 
             PacketHandle readPacket = default;
-            bool readFromNetwork = !PartialPacketContainsCompletePacket();
+            bool readFromNetwork = !MultiplexerHasCompletePacket;
             uint error;
 
             bool shouldDecrement = false;
@@ -3665,7 +3664,7 @@ namespace Microsoft.Data.SqlClient.Parser
                 // Closing a MARS connection can complete and clear a session's task before
                 // its pending error callback arrives. It must still retire the callback count.
                 Debug.Assert(
-                    (packet.Type == 0 && PartialPacketContainsCompletePacket()) ||
+                    (packet.Type == 0 && MultiplexerHasCompletePacket) ||
                     (CheckPacket(packet, source) && source != null) ||
                     (source == null && error != 0 && _parser.MARSOn &&
                         (_parser.State == TdsParserState.Closed || _parser.State == TdsParserState.Broken)),
@@ -4001,7 +4000,7 @@ namespace Microsoft.Data.SqlClient.Parser
                 {
                     handle = SessionHandle;
 
-                    readFromNetwork = !PartialPacketContainsCompletePacket();
+                    readFromNetwork = !MultiplexerHasCompletePacket;
                     if (readFromNetwork)
                     {
                         if (!handle.IsNull)
@@ -4124,7 +4123,7 @@ namespace Microsoft.Data.SqlClient.Parser
                             {
                                 Interlocked.Increment(ref _readingCount);
                                 shouldDecrement = true;
-                                readFromNetwork = !PartialPacketContainsCompletePacket();
+                                readFromNetwork = !MultiplexerHasCompletePacket;
                                 if (readFromNetwork)
                                 {
                                     syncReadPacket = ReadSyncOverAsync(stateObj.GetTimeoutRemaining(), out error);
