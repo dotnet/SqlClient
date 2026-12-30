@@ -1200,5 +1200,32 @@ INSERT INTO [{tableName}] (Data) VALUES (@data);";
                 }
             }
         }
+
+        [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup))]
+        public static async Task GetFieldValue_TimeColumn_ReturnsTimeSpanOrThrowsOnNull()
+        {
+            // Arrange
+            using SqlConnection connection = new(DataTestUtility.TCPConnectionString);
+            await connection.OpenAsync();
+            using SqlCommand command = new(
+                "SELECT CAST('13:14:15.1234567' AS time(7)), " +
+                "CAST(CAST('13:14:15.1234567' AS time(7)) AS sql_variant), " +
+                "CAST(NULL AS time(7))",
+                connection);
+            using SqlDataReader reader = await command.ExecuteReaderAsync();
+            Assert.True(await reader.ReadAsync());
+            TimeSpan expected = new TimeSpan(13, 14, 15) + TimeSpan.FromTicks(1234567);
+
+            // Act
+            TimeSpan value = reader.GetFieldValue<TimeSpan>(0);
+            TimeSpan variant = reader.GetFieldValue<TimeSpan>(1);
+            TimeSpan asyncValue = await reader.GetFieldValueAsync<TimeSpan>(0);
+
+            // Assert
+            Assert.Equal(expected, value);
+            Assert.Equal(expected, variant);
+            Assert.Equal(expected, asyncValue);
+            Assert.Throws<SqlNullValueException>(() => reader.GetFieldValue<TimeSpan>(2));
+        }
     }
 }
