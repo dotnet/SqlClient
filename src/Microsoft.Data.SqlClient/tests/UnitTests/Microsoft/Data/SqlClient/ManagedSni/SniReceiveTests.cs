@@ -14,6 +14,7 @@ using System.Threading.Tasks;
 using Microsoft.Data.ProviderBase;
 using Microsoft.Data.SqlClient.ManagedSni;
 using Microsoft.Data.SqlClient.Parser;
+using Microsoft.Data.SqlClient.UnitTests.Utilities;
 using Xunit;
 
 namespace Microsoft.Data.SqlClient.UnitTests.ManagedSni
@@ -385,6 +386,70 @@ namespace Microsoft.Data.SqlClient.UnitTests.ManagedSni
                 {
                     callback.Dispose();
                 }
+                parser._physicalStateObj.Dispose();
+            }
+        }
+
+        /// <summary>
+        /// When re-arming the receive after a complete ACK fails, the SNI error trace must format
+        /// without throwing and report the error code. Only reachable with SNI tracing enabled.
+        /// </summary>
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task MarsReceiveComplete_AckThenReceiveFails_TracesSniError(bool namedPipe)
+        {
+            // Arrange
+            // Enable SNI tracing so the error-path trace message is formatted.
+            using SniTraceListener listener = new("packet.DataLeft 0, SNI error");
+            using LocalConnection connection = new(namedPipe);
+            SniMarsConnection mars = new(connection.Handle);
+            TdsParser parser = new(MARS: true, fAsynchronous: true);
+            TdsParserStateObjectManaged callback = new(parser);
+            callback.TimeoutTime = long.MaxValue;
+            SniPacket? packet = null;
+            try
+            {
+                // Open session 0, consuming its SYN so the named-pipe write cannot block.
+                byte[] syn = new byte[SniSmuxHeader.HEADER_LENGTH];
+                using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(5));
+                Task readSyn = connection.Peer.ReadExactlyAsync(syn, timeout.Token).AsTask();
+                using CancellationTokenRegistration abort = timeout.Token.Register(connection.Peer.Dispose);
+                mars.CreateMarsSession(callback, async: true);
+                await readSyn;
+
+                // A header-only ACK at the initial highwater sends nothing and leaves the packet
+                // empty, so the demultiplexer re-arms the receive on the disposed handle.
+                byte[] header = new byte[SniSmuxHeader.HEADER_LENGTH];
+                new SniSmuxHeader
+                {
+                    SMID = 83,
+                    flags = (byte)SniSmuxFlags.SMUX_ACK,
+                    length = SniSmuxHeader.HEADER_LENGTH,
+                    highwater = 4,
+                }.Write(header);
+                packet = connection.Handle.RentPacket(0, header.Length);
+                packet.SetAsyncIOCompletionCallback(mars.HandleReceiveComplete);
+                packet.AppendData(header, header.Length);
+                parser.State = TdsParserState.Broken;
+                connection.Handle.Dispose();
+
+                // Act
+                mars.HandleReceiveComplete(packet, TdsEnums.SNI_SUCCESS);
+
+                // Assert
+                Assert.True(packet.IsInvalid);
+                Assert.Contains(listener.Messages, message =>
+                    message.Contains($"packet.DataLeft 0, SNI error {TdsEnums.SNI_ERROR}", StringComparison.Ordinal));
+            }
+            finally
+            {
+                // Cleanup
+                if (packet is not null && !packet.IsInvalid)
+                {
+                    connection.Handle.ReturnPacket(packet);
+                }
+                callback.Dispose();
                 parser._physicalStateObj.Dispose();
             }
         }
