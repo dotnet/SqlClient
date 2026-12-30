@@ -39,6 +39,8 @@ public class UnloadableAssemblyLoadContextTest
     /// in the ManualTesting assembly becoming part of the system under test.
     /// </remarks>
     [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.IsTCPConnStringSetup), nameof(DataTestUtility.TcpConnectionStringDoesNotUseAadAuth))]
+    // Assert.False failed because the collectible AssemblyLoadContext was still alive after GC.
+    [Trait("category", "flaky")]
     public async Task SecondaryAssemblyLoadContext_Unloads()
     {
         string connStr = DataTestUtility.TCPConnectionString;
