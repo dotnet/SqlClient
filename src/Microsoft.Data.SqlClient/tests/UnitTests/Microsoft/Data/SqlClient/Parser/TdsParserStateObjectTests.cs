@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for more information.
 
 using System;
+using System.IO;
 using System.Reflection;
 using Microsoft.Data.SqlClient.Parser;
 using Microsoft.Data.SqlClient.Tests.Common;
@@ -16,7 +17,7 @@ using Microsoft.Data.SqlClient.ManagedSni;
 namespace Microsoft.Data.SqlClient.UnitTests;
 
 /// <summary>
-/// Verifies that every parser buffer is drained before the connection can upgrade to TLS.
+/// Verifies parser buffer handling during TLS upgrades and value reads.
 /// </summary>
 [Collection(AppContextSwitchTestCollection.Name)]
 public sealed class TdsParserStateObjectTests
@@ -229,7 +230,81 @@ public sealed class TdsParserStateObjectTests
         }
     }
 
+    /// <summary>
+    /// Replay must overwrite the saved buffer from the beginning, not append to stale bytes or
+    /// allocate a fresh buffer for each retry.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TryReadByteArrayWithContinue_UnknownLengthReplay_ReusesBuffer(bool compatibility)
+    {
+        // Arrange
+        using ParserFixture fixture = new();
+        fixture.Switches.UseCompatibilityProcessSni = compatibility;
+        fixture.Switches.UseCompatibilityAsyncBehaviour = compatibility;
+        TdsParserStateObject state = fixture.State;
+        // The first chunk header has already been consumed. A second chunk and terminator follow.
+        byte[] packet = { 4, 1, 0, 20, 0, 0, 1, 0, 1, 2, 2, 0, 0, 0, 3, 4, 0, 0, 0, 0 };
+        state.SetBuffer(packet, TdsEnums.HEADER_LEN, packet.Length);
+        state._inBytesPacket = packet.Length - TdsEnums.HEADER_LEN;
+        state._longlen = TdsEnums.SQL_PLP_UNKNOWNLEN;
+        state._longlenleft = 2;
+        state.SetSnapshot();
+        byte[] saved = { 9, 9, 9, 9 };
+        state.SetSnapshotStorage(saved);
+        state.PrepareReplaySnapshot();
+
+        // Act
+        TdsOperationStatus result = state.TryReadByteArrayWithContinue(2, true, out byte[] value);
+
+        // Assert
+        Assert.Equal(TdsOperationStatus.Done, result);
+        Assert.Same(saved, value);
+        Assert.Equal(new byte[] { 1, 2, 3, 4 }, value);
+        Assert.Null(state.TryTakeSnapshotStorage());
+    }
+
 #if NET
+    /// <summary>
+    /// Materializing many PLP chunks must not allocate the entire prefix for each chunk.
+    /// Per-thread allocation measurement is available only on modern .NET.
+    /// </summary>
+    [Fact]
+    public void TryReadByteArrayWithContinue_ManyUnknownLengthChunks_BoundsAllocations()
+    {
+        // Arrange
+        using ParserFixture fixture = new();
+        TdsParserStateObject state = fixture.State;
+        using var stream = new MemoryStream();
+        using var writer = new BinaryWriter(stream);
+        byte[] expected = new byte[31 * 1024];
+        new Random(42).NextBytes(expected);
+        writer.Write(TdsEnums.SQL_PLP_UNKNOWNLEN);
+        for (int offset = 0; offset < expected.Length; offset += 1024)
+        {
+            writer.Write(1024);
+            writer.Write(expected, offset, 1024);
+        }
+        writer.Write(TdsEnums.SQL_PLP_CHUNK_TERMINATOR);
+        byte[] payload = stream.ToArray();
+        state.SetBuffer(payload, 0, payload.Length);
+        state._inBytesPacket = payload.Length;
+        Assert.Equal(TdsOperationStatus.Done, state.TryReadPlpLength(true, out ulong firstChunk));
+
+        // Act
+        long start = GC.GetAllocatedBytesForCurrentThread();
+        TdsOperationStatus result = state.TryReadByteArrayWithContinue(
+            (int)firstChunk, true, out byte[] value);
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - start;
+
+        // Assert
+        Assert.Equal(TdsOperationStatus.Done, result);
+        Assert.Equal(expected, value);
+        // Allow for growth, an exact-sized result, and array overhead, but not 31 prefix copies.
+        Assert.True(allocated < 6 * expected.Length, $"Allocated {allocated} bytes.");
+    }
+
     /// <summary>Valid non-PLP lengths produce one exact-sized value buffer.</summary>
     [Theory]
     [InlineData(0)]
