@@ -11,6 +11,9 @@ using Xunit;
 namespace Microsoft.Data.SqlClient.ManualTesting.Tests
 {
 
+    /// <summary>
+    /// Verifies distributed transaction completion and preservation across pooled connection reuse.
+    /// </summary>
     [Trait("Set", "3")]
     [PlatformSpecific(TestPlatforms.Windows)]
     public class DistributedTransactionTestWindows
@@ -51,7 +54,11 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         **/
         private static bool s_EnlistedTransactionPreservedWhilePooledCondition => DataTestUtility.AreConnStringsSetup() && DataTestUtility.IsNotX86Architecture && DataTestUtility.IsNotManagedInstance();
 
+        /// <summary>
+        /// Verifies that killing the root session prevents pooled enlisted writes from committing.
+        /// </summary>
         [Trait("category", "flaky")]
+        [Trait("category", "probation")]
         [ConditionalFact(nameof(s_EnlistedTransactionPreservedWhilePooledCondition), Timeout = 10000)]
         public async Task Test_EnlistedTransactionPreservedWhilePooled()
         {
@@ -65,17 +72,22 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             await RunTestSet(EnlistedTransactionPreservedWhilePooled);
         }
 
+        #nullable enable
         private async Task EnlistedTransactionPreservedWhilePooled()
         {
-            Exception commandException = null;
-            Exception transactionException = null;
+            // Arrange
+            Exception? commandException;
+            Exception? transactionException;
 
-            try
+            using (SqlConnection rootConnection = DataTestUtility.CreateConnection(ConnectionString))
+            using (SqlConnection enlistedConnection = DataTestUtility.CreateConnection(ConnectionString))
             {
-                using (TransactionScope txScope = new TransactionScope(TransactionScopeOption.Required, TimeSpan.MaxValue))
+                using (TransactionScope txScope = new(
+                    TransactionScopeOption.Required,
+                    TimeSpan.MaxValue,
+                    TransactionScopeAsyncFlowOption.Enabled))
                 {
                     // Leave first connection open so that the transaction is promoted
-                    SqlConnection rootConnection = DataTestUtility.CreateConnection(ConnectionString);
                     await rootConnection.OpenAsync();
                     using (SqlCommand command = rootConnection.CreateCommand())
                     {
@@ -85,10 +97,32 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
 
                     // Closing and reopening cycles the connection through the pool.
                     // We want to verify that the transaction state is preserved through this cycle.
-                    SqlConnection enlistedConnection = DataTestUtility.CreateConnection(ConnectionString);
                     enlistedConnection.Open();
+                    int enlistedServerProcessId = enlistedConnection.ServerProcessId;
+                    Transaction? transaction = Transaction.Current;
+                    Assert.NotNull(transaction);
+                    Assert.NotEqual(
+                        Guid.Empty,
+                        transaction.TransactionInformation.DistributedIdentifier);
+
+                    // Act
                     enlistedConnection.Close();
                     enlistedConnection.Open();
+                    Assert.Equal(enlistedServerProcessId, enlistedConnection.ServerProcessId);
+
+                    // Exercise reset before abort notification can prevent a command from reaching
+                    // the server. This successful pooled write must also roll back after KILL.
+                    using (SqlCommand command = enlistedConnection.CreateCommand())
+                    {
+                        command.CommandText =
+                            $"INSERT INTO {TestTableName} VALUES ({InputCol1}, '{InputCol2}')";
+                        Assert.Equal(1, command.ExecuteNonQuery());
+                    }
+
+                    // Leave another reset pending for the original post-KILL command scenario.
+                    enlistedConnection.Close();
+                    enlistedConnection.Open();
+                    Assert.Equal(enlistedServerProcessId, enlistedConnection.ServerProcessId);
 
                     // Forcibly kill the root connection to mimic gateway's behavior when using the proxy connection policy
                     // https://techcommunity.microsoft.com/blog/azuredbsupport/azure-sql-database-idle-sessions-are-killed-after-about-30-minutes-when-proxy-co/3268601
@@ -99,30 +133,29 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                     using (SqlCommand command = enlistedConnection.CreateCommand())
                     {
                         command.CommandText = $"INSERT INTO {TestTableName} VALUES ({InputCol1}, '{InputCol2}')";
-                        try
-                        {
-                            command.ExecuteNonQuery();
-                        }
-                        catch (Exception ex)
-                        {
-                            commandException = ex;
-                        }
+                        commandException = Record.Exception(() => command.ExecuteNonQuery());
                     }
 
                     txScope.Complete();
+                    // Capture only completion failure; setup and KILL failures must propagate.
+                    transactionException = Record.Exception(txScope.Dispose);
                 }
             }
-            catch (Exception ex)
-            {
-                transactionException = ex;
-            }
 
+            // Assert
             // Even if an application swallows the command exception, completing the transaction should indicate that it failed.
             Type[] expectedTransactionExceptions = new[] { typeof(TransactionAbortedException), typeof(TransactionInDoubtException) };
+            Assert.NotNull(transactionException);
             Assert.Contains(transactionException.GetType(), expectedTransactionExceptions);
 
-            Type[] expectedCommandExceptions = new[] { typeof(SqlException), typeof(InvalidOperationException) };
-            Assert.Contains(commandException.GetType(), expectedCommandExceptions);
+            // KILL does not wait for abort notification on the enlisted session. The command may
+            // finish before that notification, but its write must still roll back with the scope.
+            if (commandException is not null)
+            {
+                Type[] expectedCommandExceptions =
+                    new[] { typeof(SqlException), typeof(InvalidOperationException) };
+                Assert.Contains(commandException.GetType(), expectedCommandExceptions);
+            }
 
             if (commandException is SqlException exception)
             {
@@ -135,9 +168,12 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             }
 
             // Verify that nothing made it into the database
-            DataTable result = DataTestUtility.RunQuery(ConnectionString, $"select col2 from {TestTableName} where col1 = {InputCol1}");
+            using DataTable result = DataTestUtility.RunQuery(
+                ConnectionString,
+                $"select col2 from {TestTableName} where col1 = {InputCol1}");
             Assert.Equal(0, result.Rows.Count);
         }
+        #nullable disable
 
         private void KillProcess(int serverProcessId)
         {
