@@ -65,8 +65,11 @@
         Sets the allowed maximum gap time interval as a <see cref="T:System.TimeSpan" /> object.
       </summary>
       <value>
-        <see cref="T:System.TimeSpan" /> The maximum upcoming gap time interval before the next execution attempt; must be between 0 and 120 seconds.
+        <see cref="T:System.TimeSpan" /> The maximum upcoming gap time interval before the next execution attempt; the default value is <b>zero</b> and must be between 0 and 120 seconds.
       </value>
+      <remarks>
+        If this property and <see cref="P:Microsoft.Data.SqlClient.SqlRetryLogicOption.MinTimeInterval" /> are both zero, the fixed, incremental, and exponential retry providers of <see cref="T:Microsoft.Data.SqlClient.SqlConfigurableRetryFactory" /> retry without a delay, whatever the value of <see cref="P:Microsoft.Data.SqlClient.SqlRetryLogicOption.DeltaTime" />. If this property is less than <see cref="P:Microsoft.Data.SqlClient.SqlRetryLogicOption.MinTimeInterval" />, the methods that create these providers throw an <see cref="T:System.ArgumentOutOfRangeException" />.
+      </remarks>
     </MaxTimeInterval>
     <TransientErrors>
       <summary>
