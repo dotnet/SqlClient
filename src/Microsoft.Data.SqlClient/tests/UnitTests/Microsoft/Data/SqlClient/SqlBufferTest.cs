@@ -4,6 +4,8 @@
 
 using System;
 using System.Data.SqlTypes;
+using System.Text;
+using Microsoft.Data.SqlTypes;
 using Xunit;
 
 namespace Microsoft.Data.SqlClient.UnitTests;
@@ -19,6 +21,68 @@ namespace Microsoft.Data.SqlClient.UnitTests;
 public sealed class SqlBufferTest
 {
     private readonly SqlBuffer _target = new();
+
+    /// <summary>A caller modifying its JSON bytes cannot change later text or byte reads.</summary>
+    [Fact]
+    public void GetJsonBytes_ModifiedResult_PreservesJsonValue()
+    {
+        // Arrange
+        const string Json = "[\"\u754C\"]";
+        _target.SetToJson(Encoding.UTF8.GetBytes(Json));
+
+        // Act
+        byte[] bytes = _target.GetJsonBytes();
+        bytes[0] = 0;
+        string text = _target.SqlString.Value;
+        byte[] afterTextRead = _target.GetJsonBytes();
+
+        // Assert
+        Assert.Equal(Json, text);
+        Assert.Equal(Encoding.UTF8.GetBytes(Json), afterTextRead);
+    }
+
+    /// <summary>SQL NULL is not returned as an empty JSON document or byte array.</summary>
+    [Fact]
+    public void GetJsonBytes_SqlNull_ThrowsSqlNullValueException()
+    {
+        // Arrange
+        _target.SetToNullOfType(SqlBuffer.StorageType.Json);
+
+        // Act
+        Action read = () => _target.GetJsonBytes();
+
+        // Assert
+        Assert.Throws<SqlNullValueException>(read);
+    }
+
+    /// <summary>SqlJson decodes the stored UTF-8 bytes without requiring a prior text read.</summary>
+    [Fact]
+    public void SqlJson_Utf8Bytes_ReturnsOriginalJson()
+    {
+        // Arrange
+        const string Json = "[\"\u754C\"]";
+        _target.SetToJson(Encoding.UTF8.GetBytes(Json));
+
+        // Act
+        string value = _target.SqlJson.Value;
+
+        // Assert
+        Assert.Equal(Json, value);
+    }
+
+    /// <summary>A SQL NULL JSON field remains null when read as SqlJson.</summary>
+    [Fact]
+    public void SqlJson_SqlNull_ReturnsSqlJsonNull()
+    {
+        // Arrange
+        _target.SetToNullOfType(SqlBuffer.StorageType.Json);
+
+        // Act
+        SqlJson value = _target.SqlJson;
+
+        // Assert
+        Assert.True(value.IsNull);
+    }
 
     /// <summary>
     /// Verifies that if a SqlBuffer is directly assigned the value of SqlGuid.Null, accessing its Guid property
