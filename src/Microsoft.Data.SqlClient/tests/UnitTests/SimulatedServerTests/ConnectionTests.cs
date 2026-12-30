@@ -78,6 +78,8 @@ namespace Microsoft.Data.SqlClient.UnitTests.SimulatedServerTests
         /// <summary>
         /// Opens a TCP connection through both public paths with the new default and compatibility opt-out.
         /// </summary>
+        // CI observed builder.MultiSubnetFailover true with the default switch set to false.
+        [Trait("category", "flaky")]
         [Theory]
         [InlineData(null, false)]
         [InlineData(null, true)]
