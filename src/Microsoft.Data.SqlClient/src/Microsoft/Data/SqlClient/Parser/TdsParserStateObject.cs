@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for more information.
 
 using System;
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -2180,6 +2181,7 @@ namespace Microsoft.Data.SqlClient.Parser
                 _parser.ThrowUnsupportedCollationEncountered(this);
             }
             byte[] buf = null;
+            byte[] rentedBuf = null;
             int offset = 0;
             RequestContinue(true);
             (bool canContinue, bool isStarting, bool isContinuing) = GetSnapshotStatuses();
@@ -2187,7 +2189,17 @@ namespace Microsoft.Data.SqlClient.Parser
             if (isPlp)
             {
                 bool compatibilityMode = LocalAppContextSwitches.UseCompatibilityAsyncBehaviour;
-                TdsOperationStatus result = TryReadPlpBytes(ref buf, 0, int.MaxValue, out length, canContinue && !compatibilityMode, canContinue && !compatibilityMode, compatibilityMode);
+                int readLimit = int.MaxValue;
+
+                // The bytes are only needed until they are decoded. Without a snapshot the read
+                // cannot pend and be replayed, so a pooled buffer can hold them.
+                if (_snapshot == null && _longlen != TdsEnums.SQL_PLP_UNKNOWNLEN && _longlen != 0 && _longlen <= int.MaxValue)
+                {
+                    buf = rentedBuf = ArrayPool<byte>.Shared.Rent((int)_longlen);
+                    readLimit = rentedBuf.Length;
+                }
+
+                TdsOperationStatus result = TryReadPlpBytes(ref buf, 0, readLimit, out length, canContinue && !compatibilityMode, canContinue && !compatibilityMode, compatibilityMode);
                 if (result != TdsOperationStatus.Done)
                 {
                     value = null;
@@ -2215,7 +2227,14 @@ namespace Microsoft.Data.SqlClient.Parser
 
                     if (buf == null || buf.Length < length)
                     {
-                        buf = new byte[length];
+                        if (_snapshot == null)
+                        {
+                            buf = rentedBuf = ArrayPool<byte>.Shared.Rent(length);
+                        }
+                        else
+                        {
+                            buf = new byte[length];
+                        }
                     }
 
                     TdsOperationStatus result = TryReadByteArray(buf, length, out _, startOffset, canContinue);
@@ -2249,6 +2268,10 @@ namespace Microsoft.Data.SqlClient.Parser
 
             // BCL optimizes to not use char[] underneath
             value = encoding.GetString(buf, offset, length);
+            if (rentedBuf != null)
+            {
+                ArrayPool<byte>.Shared.Return(rentedBuf);
+            }
             return TdsOperationStatus.Done;
         }
 

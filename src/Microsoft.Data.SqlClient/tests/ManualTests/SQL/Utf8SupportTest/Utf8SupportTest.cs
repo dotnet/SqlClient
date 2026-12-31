@@ -92,5 +92,41 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             cmd.CommandText = sb.ToString();
             cmd.ExecuteNonQuery();
         }
+
+        [ConditionalTheory(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup), nameof(DataTestUtility.IsUTF8Supported), nameof(DataTestUtility.IsNotAzureSynapse))]
+        [InlineData("max")]
+        [InlineData("8000")]
+        public static void GetString_Utf8ValuesAcrossPackets_ReturnsValues(string size)
+        {
+            // Arrange: lengths around the packet size, so that values are split between packets
+            // and decoded from a temporary buffer. Each value is shorter than the one before it,
+            // so that leftovers in a reused buffer would show up.
+            int[] repeats = { 2600, 2000, 1334, 1000, 700, 1, 0 };
+            StringBuilder query = new();
+            for (int i = 0; i < repeats.Length; i++)
+            {
+                query.Append(i == 0 ? "" : " UNION ALL ");
+                query.Append($"SELECT {i} AS Id, CAST(REPLICATE(CAST(N'\u00e8' AS nvarchar(max)) + N'a', {repeats[i]}) " +
+                    $"COLLATE Latin1_General_100_CI_AS_SC_UTF8 AS varchar({size})) AS Value");
+            }
+            query.Append(" ORDER BY Id");
+
+            SqlConnectionStringBuilder builder = new(DataTestUtility.TCPConnectionString) { PacketSize = 512 };
+            using SqlConnection connection = new(builder.ConnectionString);
+            connection.Open();
+            using SqlCommand command = new(query.ToString(), connection);
+            using SqlDataReader reader = command.ExecuteReader();
+
+            foreach (int repeat in repeats)
+            {
+                // Act
+                Assert.True(reader.Read());
+                string value = reader.GetString(1);
+
+                // Assert
+                Assert.Equal(new StringBuilder().Insert(0, "\u00e8a", repeat).ToString(), value);
+            }
+            Assert.False(reader.Read());
+        }
     }
 }
