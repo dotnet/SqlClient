@@ -153,3 +153,6 @@ node_modules/
 # Python bytecode caches
 __pycache__/
 *.py[cod]
+
+# IDE-generated resource accessors; builds generate their own copy under obj.
+src/Microsoft.Data.SqlClient/src/Resources/Strings.Designer.cs

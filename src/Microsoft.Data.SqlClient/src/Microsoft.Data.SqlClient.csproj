@@ -240,25 +240,30 @@
       <LogicalName>Microsoft.Data.SqlClient.SqlMetaData.xml</LogicalName>
     </EmbeddedResource>
 
-    <!-- Base strings in English -->
+    <!-- MSBuild generates the accessors compiled into the assembly. The IDE custom tool writes an
+         untracked Resources\Strings.Designer.cs that is compiled only by design-time builds, which
+         don't run MSBuild resource generation. -->
     <EmbeddedResource Update="Resources\Strings.resx">
       <LogicalName>Microsoft.Data.SqlClient.Resources.Strings.resources</LogicalName>
+      <StronglyTypedLanguage>C#</StronglyTypedLanguage>
+      <StronglyTypedNamespace>System</StronglyTypedNamespace>
+      <StronglyTypedClassName>Strings</StronglyTypedClassName>
+      <StronglyTypedManifestPrefix>Microsoft.Data.SqlClient.Resources</StronglyTypedManifestPrefix>
+      <StronglyTypedFileName>$(IntermediateOutputPath)Strings.Designer.cs</StronglyTypedFileName>
       <Generator>ResXFileCodeGenerator</Generator>
       <LastGenOutput>Strings.Designer.cs</LastGenOutput>
-      <CustomToolNamespace>System</CustomToolNamespace>
+      <CustomToolNamespace>%(StronglyTypedNamespace)</CustomToolNamespace>
     </EmbeddedResource>
 
     <!-- Include all strings that have been translated -->
     <EmbeddedResource Update="Resources\Strings.*.resx">
       <LogicalName>Microsoft.Data.SqlClient.Resources.%(Filename).resources</LogicalName>
     </EmbeddedResource>
+  </ItemGroup>
 
-    <!-- Strings designer that depends on the resx -->
-    <Compile Update="Resources\Strings.Designer.cs">
-      <DesignTime>True</DesignTime>
-      <AutoGen>True</AutoGen>
-      <DependentUpon>Strings.resx</DependentUpon>
-    </Compile>
+  <ItemGroup>
+    <Compile Update="Resources\Strings.Designer.cs" AutoGen="True" DesignTime="True" DependentUpon="Strings.resx" />
+    <Compile Remove="Resources\Strings.Designer.cs" Condition="'$(DesignTimeBuild)' != 'true'" />
   </ItemGroup>
 
   <!-- References ====================================================== -->
