@@ -102,14 +102,60 @@ After servicing branches migrate, retire the legacy pipeline. To roll back main,
 disable the new pipeline and queue the legacy pipeline using a servicing branch's
 definition, with `githubBranch=main` and `targetBranch=internal/main`.
 
+## ADO sync PR build validation
+
+Keep the automatic MDS CI branch policies enabled. Where those pipelines use
+the shared CI template, every run starts with a small verification stage. The
+stage must not be skipped on ordinary builds because downstream stages use
+`succeeded()`, which also considers indirect dependencies; a skipped stage
+could skip normal CI. The verification step runs only for PRs in the ADO mirror
+with a sync source branch and supported target. For other events, that step is
+skipped and the stage succeeds, so full validation continues. For GitHub `main`
+and `release/*` sync PRs, the step requires the exact source/target mapping
+shown above, including any nested release branch name. It checks that the PR
+merge tree is identical to its GitHub source tree and that one of the latest
+100 completed `sqlclient-ci-github` builds on the corresponding GitHub branch
+passed (success or success with warnings) for the exact source SHA. It does
+not trust the PR title or assume that a manually queued sync passed upstream
+CI.
+
+Both pipelines' build-service identities need **View builds** on
+`sqlclient-ci-github` (2375) for the `System.AccessToken` lookup. If the job cannot
+verify the SHA or the merge tree has different content, MDS builds and tests run
+as usual. Other PRs, post-merge pushes, schedules, and manual MDS runs continue
+through the full build and test stages after the eligibility check. After rollout,
+verify that the required policies pass on qualifying
+main and servicing sync PRs with only the verification stage run, and that
+ordinary PRs still run full validation. Servicing branches need the gate in
+their CI YAML before they can short-circuit.
+
 ## Local validation
 
 From the repository root, with Pester available:
 
 ```console
-pwsh -NoProfile -Command 'Invoke-Pester ./eng/pipelines/scripts/tests/GitHub-Sync.Tests.ps1 -Output Detailed -CI'
+pwsh -NoProfile -Command '
+  Invoke-Pester -Path @(
+    "./eng/pipelines/scripts/tests/GitHub-Sync.Tests.ps1"
+    "./eng/pipelines/scripts/tests/Verified-Sync.Tests.ps1"
+  ) -Output Detailed -CI
+'
 ```
 
 These tests mock ADO REST calls. Mocked-git cases cover orchestration and failure
 handling; local temporary-repository cases verify exact-commit pushes and real
 branch ancestry without contacting GitHub or ADO.
+
+The verifier-stage YAML regression test can be run separately:
+
+```console
+pwsh -NoProfile -Command '
+  $config = New-PesterConfiguration
+  $config.Run.Path = "./eng/pipelines/scripts/tests/Pipeline-Platforms.Tests.ps1"
+  $config.Filter.FullName = @(
+    "*Stress pipeline sync-verification dependency*"
+    "*CI sync-verification stage execution*"
+  )
+  Invoke-Pester -Configuration $config
+'
+```

@@ -38,7 +38,13 @@ parameters:
 stages:
   - stage: compute_versions_ci
     displayName: "Compute Package Versions"
-    dependsOn: []
+    dependsOn: verify_sync
+    condition: |
+      and(
+        not(canceled()),
+        or(succeeded(), eq(dependencies.verify_sync.result, 'Skipped')),
+        ne(dependencies.verify_sync.outputs['verify_sync_job.upstream.skipCi'], 'true')
+      )
 
     jobs:
       - job: compute_versions_job

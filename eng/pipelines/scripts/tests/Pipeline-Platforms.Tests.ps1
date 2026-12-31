@@ -78,6 +78,58 @@ Describe 'CI platform selection in <RelativePath>' -ForEach @(
     }
 }
 
+Describe 'Stress pipeline sync-verification dependency' {
+    It 'opts the shared secrets stage into verification only from the MDS CI core' {
+        # Arrange
+        $pipelineRoot = Join-Path $PSScriptRoot '../..'
+        $stageTemplate = Get-Content -LiteralPath (Join-Path $pipelineRoot 'stages/generate-secrets-ci-stage.yml') -Raw
+        $coreTemplate = Get-Content -LiteralPath (Join-Path $pipelineRoot 'dotnet-sqlclient-ci-core.yml') -Raw
+        $stressTemplate = Get-Content -LiteralPath (Join-Path $pipelineRoot 'ci/stress/sqlclient-ci-stress-pipeline.yml') -Raw
+        $coreCall = [regex]::Match($coreTemplate, '(?ms)^  - template: /eng/pipelines/stages/generate-secrets-ci-stage\.yml@self\r?\n(?<call>.*?)(?=^  - template:|\z)').Groups['call'].Value
+        $stressCall = [regex]::Match($stressTemplate, '(?ms)^  - template: /eng/pipelines/stages/generate-secrets-ci-stage\.yml@self\r?\n(?<call>.*?)(?=^  - template:|\z)').Groups['call'].Value
+        $verifySyncBranch = [regex]::Match($stageTemplate, '(?ms)^[ ]{4}\$\{\{ if eq\(parameters\.verifySync, true\) \}\}:\r?\n(?<branch>.*?)(?=^[ ]{4}\$\{\{ else \}\}:)').Groups['branch'].Value
+
+        # Act
+        $hasConditionalDependency = $verifySyncBranch -match '(?m)^[ ]{6}dependsOn: verify_sync\s*$'
+        $hasOptionalCondition = $verifySyncBranch -match '(?ms)^[ ]{6}condition: \|.*dependencies\.verify_sync\.outputs'
+        $verificationIsDisabledByDefault = $stageTemplate -match '(?ms)^[ ]{2}- name: verifySync\r?\n[ ]{4}type: boolean\r?\n[ ]{4}default: false'
+        $disabledBranchHasNoDependencies = $stageTemplate -match '(?ms)^[ ]{4}\$\{\{ else \}\}:\r?\n[ ]{6}#.*\r?\n[ ]{6}#.*\r?\n[ ]{6}dependsOn: \[\]'
+        $coreEnablesVerification = $coreCall -match '(?m)^\s+verifySync: true\s*$'
+        $stressUsesDefaultDependencies = $stressCall -notmatch '(?m)^\s+dependsOn:'
+        $stressDoesNotEnableVerification = $stressCall -notmatch '(?m)^\s+verifySync: true\s*$'
+
+        # Assert
+        $hasConditionalDependency | Should -BeTrue
+        $hasOptionalCondition | Should -BeTrue
+        $verificationIsDisabledByDefault | Should -BeTrue
+        $disabledBranchHasNoDependencies | Should -BeTrue
+        $coreEnablesVerification | Should -BeTrue
+        $stressUsesDefaultDependencies | Should -BeTrue
+        $stressDoesNotEnableVerification | Should -BeTrue
+    }
+}
+
+Describe 'CI sync-verification stage execution' {
+    It 'does not skip the verifier stage on ordinary pipeline runs' {
+        # Arrange
+        $pipelineRoot = Join-Path $PSScriptRoot '../..'
+        $coreTemplate = Get-Content -LiteralPath (Join-Path $pipelineRoot 'dotnet-sqlclient-ci-core.yml') -Raw
+        $verifyStage = [regex]::Match($coreTemplate, '(?ms)^  - stage: verify_sync\r?\n(?<stage>.*?)(?=^  - template:|\z)').Groups['stage'].Value
+
+        # Act
+        $hasNoDependencies = $verifyStage -match '(?m)^    dependsOn: \[\]\s*$'
+        $hasNoStageCondition = $verifyStage -notmatch '(?m)^    condition:'
+        $hasStepCondition = $verifyStage -match '(?ms)pwsh: ./eng/pipelines/scripts/Check-VerifiedSync\.ps1.*?condition: \|'
+        $filtersForAdoSyncPullRequests = $verifyStage -match "(?ms)^\s+condition: \|.*System\.TeamProject.*System\.PullRequest\.SourceBranch.*System\.PullRequest\.TargetBranch"
+
+        # Assert
+        $hasNoDependencies | Should -BeTrue
+        $hasNoStageCondition | Should -BeTrue
+        $hasStepCondition | Should -BeTrue
+        $filtersForAdoSyncPullRequests | Should -BeTrue
+    }
+}
+
 Describe 'Unified PR platform selection' {
     It 'runs only Windows and Linux tests' {
         $pipelineRoot = Join-Path $PSScriptRoot '../..'
