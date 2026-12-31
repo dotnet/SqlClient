@@ -6,6 +6,7 @@ using System;
 using System.Data;
 using System.Data.SqlTypes;
 using System.Text;
+using Microsoft.Data.SqlClient.TestCommon;
 using Xunit;
 using Microsoft.SqlServer.Server;
 
@@ -85,8 +86,8 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.IsUdtTestDatabasePresent), nameof(DataTestUtility.AreConnStringsSetup))]
         public void UDTParams_Invalid2()
         {
-            string spInsertCustomer = DataTestUtility.GetLongName("spUdtTest2_InsertCustomer");
-            string tableName = DataTestUtility.GetLongName("UdtTest2");
+            string spInsertCustomer = NameUtilities.GenerateLongName("spUdtTest2_InsertCustomer");
+            string tableName = NameUtilities.GenerateLongName("UdtTest2");
 
             using (SqlConnection conn = new SqlConnection(_connStr))
             using (SqlCommand cmd = conn.CreateCommand())
@@ -144,8 +145,8 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.IsUdtTestDatabasePresent), nameof(DataTestUtility.AreConnStringsSetup))]
         public void UDTParams_TypedNull()
         {
-            string spInsertCustomer = DataTestUtility.GetLongName("spUdtTest2_InsertCustomer");
-            string tableName = DataTestUtility.GetLongName("UdtTest2_Customer");
+            string spInsertCustomer = NameUtilities.GenerateLongName("spUdtTest2_InsertCustomer");
+            string tableName = NameUtilities.GenerateLongName("UdtTest2_Customer");
 
             using (SqlConnection conn = new SqlConnection(_connStr))
             using (SqlCommand cmd = conn.CreateCommand())
@@ -189,8 +190,8 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.IsUdtTestDatabasePresent), nameof(DataTestUtility.AreConnStringsSetup))]
         public void UDTParams_NullInput()
         {
-            string spInsertCustomer = DataTestUtility.GetLongName("spUdtTest2_InsertCustomer");
-            string tableName = DataTestUtility.GetLongName("UdtTest2_Customer");
+            string spInsertCustomer = NameUtilities.GenerateLongName("spUdtTest2_InsertCustomer");
+            string tableName = NameUtilities.GenerateLongName("UdtTest2_Customer");
 
             using (SqlConnection conn = new SqlConnection(_connStr))
             using (SqlCommand cmd = conn.CreateCommand())
@@ -236,8 +237,8 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.IsUdtTestDatabasePresent), nameof(DataTestUtility.AreConnStringsSetup))]
         public void UDTParams_InputOutput()
         {
-            string spInsertCity = DataTestUtility.GetLongName("spUdtTest2_InsertCity");
-            string tableName = DataTestUtility.GetLongName("UdtTest2");
+            string spInsertCity = NameUtilities.GenerateLongName("spUdtTest2_InsertCity");
+            string tableName = NameUtilities.GenerateLongName("UdtTest2");
 
             using (SqlConnection conn = new SqlConnection(_connStr))
             {

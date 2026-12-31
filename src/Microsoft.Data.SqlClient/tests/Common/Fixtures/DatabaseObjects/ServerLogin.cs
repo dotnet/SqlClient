@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for more information.
 
 using System.Security.Cryptography;
+using Microsoft.Data.SqlClient.TestCommon;
 
 namespace Microsoft.Data.SqlClient.Tests.Common.Fixtures.DatabaseObjects;
 
@@ -21,7 +22,7 @@ public sealed class ServerLogin : DatabaseObject<string>
     /// <param name="namePrefix">The prefix for the login name.</param>
     /// <param name="defaultDatabase">The default database for the login. If null, not set.</param>
     public ServerLogin(SqlConnection connection, string namePrefix, string? defaultDatabase = null)
-        : this(connection, GenerateLongName(namePrefix), GeneratePassword(), defaultDatabase)
+        : this(connection, NameUtilities.GenerateLongName(namePrefix), GeneratePassword(), defaultDatabase)
     {
     }
 
@@ -94,7 +95,7 @@ public sealed class ServerLogin : DatabaseObject<string>
     {
         // NOTE: The name is passed to SUSER_ID() as a parameter rather than being interpolated into
         //   a string literal, because it embeds Environment.UserName/MachineName (see
-        //   DatabaseObject.GenerateLongName) and an apostrophe in either would break the batch.
+        //   NameUtilities.GenerateLongName) and an apostrophe in either would break the batch.
         //   The identifier in DROP LOGIN is already bracket-quoted by GenerateLongName.
         using SqlCommand dropCommand = new($"IF SUSER_ID(@name) IS NOT NULL DROP LOGIN {Name}", Connection);
 

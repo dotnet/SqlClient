@@ -5,6 +5,7 @@
 using System;
 using System.Data;
 using System.IO;
+using Microsoft.Data.SqlClient.TestCommon;
 using Microsoft.Data.SqlTypes;
 using Xunit;
 
@@ -229,7 +230,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                         fileStreamDir += "\\";
                     }
 
-                    string dbName = DataTestUtility.GetShortName("FS", false);
+                    string dbName = NameUtilities.GenerateShortName("FS", escape: false);
                     string createDBQuery = @$"CREATE DATABASE [{dbName}]
                                          ON PRIMARY
                                           (NAME = PhotoLibrary_data,
@@ -274,7 +275,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         private static string SetupTable(string connString)
         {
             // Generate random table name
-            string tempTable = DataTestUtility.GetLongName("fs");
+            string tempTable = NameUtilities.GenerateLongName("fs");
             // Create table
             string createTable = $"CREATE TABLE {tempTable} (EmployeeId INT  NOT NULL  PRIMARY KEY, Photo VARBINARY(MAX) FILESTREAM  NULL, RowGuid UNIQUEIDENTIFIER NOT NULL ROWGUIDCOL UNIQUE DEFAULT NEWID() ) ";
             ExecuteNonQueryCommand(createTable, connString);

@@ -14,6 +14,7 @@ using System.Threading.Tasks;
 using Microsoft.Data.SqlClient.AlwaysEncrypted.AzureKeyVaultProvider;
 using Microsoft.Data.SqlClient.ManualTesting.Tests.AlwaysEncrypted.Setup;
 using Microsoft.Data.SqlClient.ManualTesting.Tests.SystemDataInternals;
+using Microsoft.Data.SqlClient.TestCommon;
 using Microsoft.Data.SqlClient.Tests.Common;
 using Xunit;
 
@@ -172,8 +173,8 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests.AlwaysEncrypted
             const string firstColumnName = @"firstColumn";
             const string secondColumnName = @"secondColumn";
             const string thirdColumnName = @"thirdColumn";
-            string inputProcedureName = DataTestUtility.GetShortName("InputProc").ToString();
-            string outputProcedureName = DataTestUtility.GetShortName("OutputProc").ToString();
+            string inputProcedureName = NameUtilities.GenerateShortName("InputProc");
+            string outputProcedureName = NameUtilities.GenerateShortName("OutputProc");
             const int charColumnSize = 100;
             const int decimalColumnPrecision = 38;
             const int decimalColumnScale = 4;
@@ -738,7 +739,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests.AlwaysEncrypted
             await connection.OpenAsync();
 
             // - Drop and create table with 52 columns (ID, name, ColumnName0..49)
-            string tableName = DataTestUtility.GetShortName("VeryLongTestTableName_", withBracket: false);
+            string tableName = NameUtilities.GenerateShortName("VeryLongTestTableName_", escape: false);
             const int columnsCount = 50;
             using CommonObjects.Table wideTable = new(connection, tableName, GenerateBitTableDefinition(columnsCount));
 
@@ -910,8 +911,8 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests.AlwaysEncrypted
             using SqlCommand sqlCommand = new("", sqlConnection, transaction: null,
                 columnEncryptionSetting: SqlCommandColumnEncryptionSetting.Enabled);
 
-            string procWithoutParams = DataTestUtility.GetShortName("EnclaveWithoutParams", withBracket: false);
-            string procWithParam = DataTestUtility.GetShortName("EnclaveWithParams", withBracket: false);
+            string procWithoutParams = NameUtilities.GenerateShortName("EnclaveWithoutParams", escape: false);
+            string procWithParam = NameUtilities.GenerateShortName("EnclaveWithParams", escape: false);
 
             try
             {

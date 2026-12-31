@@ -8,6 +8,7 @@ using System.Data;
 using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Data.SqlClient.TestCommon;
 using Xunit;
 
 namespace Microsoft.Data.SqlClient.ManualTesting.Tests
@@ -650,7 +651,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         [Trait("category", "flaky")]
         public static void MarsConcurrencyTest()
         {
-            var table = DataTestUtility.GetShortName("MarsConcurrencyTest", withBracket: false);
+            var table = NameUtilities.GenerateShortName("MarsConcurrencyTest", escape: false);
             using (var conn = DataTestUtility.CreateConnection())
             {
                 conn.Open();

@@ -6,6 +6,7 @@ using System;
 using System.Data.Common;
 using System.Threading.Tasks;
 using Microsoft.Data.SqlClient.ManualTesting.Tests;
+using Microsoft.Data.SqlClient.TestCommon;
 using Xunit;
 
 namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
@@ -26,8 +27,8 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
         public void Test()
         {
             string srcConstr = DataTestUtility.TCPConnectionString;
-            string dstTable = DataTestUtility.GetShortName("SqlBulkCopyTest_OrderHintAsync", false);
-            string dstTable2 = DataTestUtility.GetShortName("SqlBulkCopyTest_OrderHintAsync2", false);
+            string dstTable = NameUtilities.GenerateShortName("SqlBulkCopyTest_OrderHintAsync", escape: false);
+            string dstTable2 = NameUtilities.GenerateShortName("SqlBulkCopyTest_OrderHintAsync2", escape: false);
             Task t = TestAsync(srcConstr, dstTable, dstTable2);
             t.Wait();
             Assert.True(t.IsCompleted, "Task did not complete! Status: " + t.Status);

@@ -6,6 +6,7 @@ using System;
 using System.Data;
 using System.Text;
 using Microsoft.Data.SqlClient.ManualTesting.Tests;
+using Microsoft.Data.SqlClient.TestCommon;
 using Xunit;
 
 namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
@@ -29,7 +30,7 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
             srcConstr = DataTestUtility.TCPConnectionString;
 
             Connection = new SqlConnection(srcConstr);
-            TableName = DataTestUtility.GetLongName("SqlBulkCopyTest_CopyStringToIntTest_");
+            TableName = NameUtilities.GenerateLongName("SqlBulkCopyTest_CopyStringToIntTest_");
             InitialTable(Connection, TableName);
         }
 

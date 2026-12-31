@@ -2,6 +2,8 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
+using Microsoft.Data.SqlClient.TestCommon;
+
 namespace Microsoft.Data.SqlClient.Tests.Common.Fixtures.DatabaseObjects;
 
 /// <summary>
@@ -36,7 +38,7 @@ public sealed class TemporalTable : DatabaseObject
     /// SYSTEM_VERSIONING option naming the history table is appended automatically.
     /// </param>
     public TemporalTable(SqlConnection connection, string prefix, string historyPrefix, string columns)
-        : this(connection, GenerateLongName(prefix), $"[dbo].{GenerateLongName(historyPrefix)}", columns, NameIsVerbatim.Yes)
+        : this(connection, NameUtilities.GenerateLongName(prefix), $"[dbo].{NameUtilities.GenerateLongName(historyPrefix)}", columns, NameIsVerbatim.Yes)
     {
     }
 
@@ -60,7 +62,7 @@ public sealed class TemporalTable : DatabaseObject
     {
         // NOTE: The name is passed to OBJECT_ID() as a parameter rather than being interpolated
         //   into a string literal, because it embeds Environment.UserName/MachineName (see
-        //   DatabaseObject.GenerateLongName) and an apostrophe in either would break the batch.
+        //   NameUtilities.GenerateLongName) and an apostrophe in either would break the batch.
         //   The identifier in ALTER/DROP TABLE is already bracket-quoted by GenerateLongName.
         //
         //   Ordering is load-bearing: SYSTEM_VERSIONING must be switched off before the period can

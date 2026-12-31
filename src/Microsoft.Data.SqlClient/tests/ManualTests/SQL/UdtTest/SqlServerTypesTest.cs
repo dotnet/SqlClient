@@ -11,6 +11,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
+using Microsoft.Data.SqlClient.TestCommon;
 using Microsoft.SqlServer.Types;
 using Xunit;
 
@@ -388,7 +389,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         #endif
         public static void TestSqlServerTypesInsertAndRead()
         {
-            string tableName = DataTestUtility.GetLongName("Type");
+            string tableName = NameUtilities.GenerateLongName("Type");
             string allTypesSQL = @$"
                     if not exists (select * from sysobjects where name='{tableName}' and xtype='U')
                     Begin

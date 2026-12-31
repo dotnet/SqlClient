@@ -5,6 +5,7 @@
 using System.Data;
 using System.Threading.Tasks;
 using Microsoft.Data.SqlClient.ManualTesting.Tests;
+using Microsoft.Data.SqlClient.TestCommon;
 using Xunit;
 
 namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
@@ -13,8 +14,8 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
     public class WriteToServerTest
     {
         private readonly string _connectionString = null;
-        private readonly string _tableName1 = DataTestUtility.GetShortName("Bulk1");
-        private readonly string _tableName2 = DataTestUtility.GetShortName("Bulk2");
+        private readonly string _tableName1 = NameUtilities.GenerateShortName("Bulk1");
+        private readonly string _tableName2 = NameUtilities.GenerateShortName("Bulk2");
 
         public WriteToServerTest()
         {

@@ -2,6 +2,8 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
+using Microsoft.Data.SqlClient.TestCommon;
+
 namespace Microsoft.Data.SqlClient.Tests.Common.Fixtures.DatabaseObjects;
 
 /// <summary>
@@ -21,7 +23,7 @@ public sealed class UserDefinedType : DatabaseObject
     /// <param name="prefix">The type name.</param>
     /// <param name="definition">The SQL definition of the type.</param>
     public UserDefinedType(SqlConnection connection, string prefix, string definition)
-        : base(connection, "[dbo]." + GenerateLongName(prefix), definition)
+        : base(connection, "[dbo]." + NameUtilities.GenerateLongName(prefix), definition)
     {
     }
 
@@ -39,7 +41,7 @@ public sealed class UserDefinedType : DatabaseObject
         //   into the (shared) test database. TYPE_ID() is the correct lookup.
         // NOTE: The name is passed to TYPE_ID() as a parameter rather than being interpolated into
         //   a string literal, because it embeds Environment.UserName/MachineName (see
-        //   DatabaseObject.GenerateLongName) and an apostrophe in either would break the batch.
+        //   NameUtilities.GenerateLongName) and an apostrophe in either would break the batch.
         //   The identifier in DROP TYPE is already bracket-quoted by GenerateLongName.
         using SqlCommand dropCommand = new($"IF (TYPE_ID(@typeName) IS NOT NULL) DROP TYPE {Name}", Connection);
 

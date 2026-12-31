@@ -7,6 +7,7 @@ using System.Data;
 using System.Text;
 using System.Threading.Tasks;
 using Microsoft.Data.SqlClient.ManualTesting.Tests;
+using Microsoft.Data.SqlClient.TestCommon;
 using Xunit;
 
 namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
@@ -18,8 +19,8 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
     [Trait("Set", "2")]
     public sealed class TestBulkCopyWithUtf8 : IDisposable
     {
-        private static readonly string s_sourceTable = DataTestUtility.GetShortName("SourceTableForUTF8Data");
-        private static readonly string s_destinationTable = DataTestUtility.GetShortName("DestinationTableForUTF8Data");
+        private static readonly string s_sourceTable = NameUtilities.GenerateShortName("SourceTableForUTF8Data");
+        private static readonly string s_destinationTable = NameUtilities.GenerateShortName("DestinationTableForUTF8Data");
         private static readonly string s_testValue = GlobalizationTestData.CreatePacketSpanningText();
         private static readonly byte[] s_testValueInUtf8Bytes = Encoding.UTF8.GetBytes(s_testValue);
 

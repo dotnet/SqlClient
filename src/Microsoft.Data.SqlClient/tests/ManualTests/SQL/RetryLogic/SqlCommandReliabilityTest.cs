@@ -8,6 +8,7 @@ using System.Data;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Transactions;
+using Microsoft.Data.SqlClient.TestCommon;
 using Xunit;
 
 namespace Microsoft.Data.SqlClient.ManualTesting.Tests
@@ -307,7 +308,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         public void DropDatabaseWithActiveConnection(string cnnString, SqlRetryLogicBaseProvider provider)
         {
             int currentRetries = 0;
-            string database = DataTestUtility.GetLongName($"RetryLogic_{provider.RetryLogic.RetryIntervalEnumerator.GetType().Name}", false);
+            string database = NameUtilities.GenerateLongName($"RetryLogic_{provider.RetryLogic.RetryIntervalEnumerator.GetType().Name}", escape: false);
             var builder = new SqlConnectionStringBuilder(cnnString)
             {
                 InitialCatalog = database,
@@ -375,7 +376,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         public void UpdateLockedTable(string cnnString, SqlRetryLogicBaseProvider provider)
         {
             int currentRetries = 0;
-            string tableName = DataTestUtility.GetLongName("Region");
+            string tableName = NameUtilities.GenerateLongName("Region");
             string fieldName = "RegionDescription";
 
             using (var cnn1 = new SqlConnection(cnnString))

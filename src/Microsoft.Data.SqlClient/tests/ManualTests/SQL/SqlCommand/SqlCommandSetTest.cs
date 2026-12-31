@@ -7,6 +7,7 @@ using System.Collections.Generic;
 using System.Data.SqlTypes;
 using System.Reflection;
 using System.Text;
+using Microsoft.Data.SqlClient.TestCommon;
 using Xunit;
 
 namespace Microsoft.Data.SqlClient.ManualTesting.Tests
@@ -20,8 +21,8 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup), nameof(DataTestUtility.IsNotAzureSynapse))]
         public void TestByteArrayParameters()
         {
-            string tableName = DataTestUtility.GetLongName("CMD");
-            string procName = DataTestUtility.GetLongName("CMD");
+            string tableName = NameUtilities.GenerateLongName("CMD");
+            string procName = NameUtilities.GenerateLongName("CMD");
             byte[] bArray = new byte[] { 1, 2, 3 };
 
             using (var connection = DataTestUtility.CreateConnection())

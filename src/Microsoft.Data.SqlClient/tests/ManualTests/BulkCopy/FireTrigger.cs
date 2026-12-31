@@ -4,6 +4,7 @@
 
 using System.Data.Common;
 using Microsoft.Data.SqlClient.ManualTesting.Tests;
+using Microsoft.Data.SqlClient.TestCommon;
 using Microsoft.Data.SqlClient.Tests.Common.Fixtures.DatabaseObjects;
 using Xunit;
 
@@ -33,7 +34,7 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
                 using Table dstTable = new(dstConn, "SqlBulkCopyTest_FireTrigger", "(col1 int, col2 nvarchar(20), col3 nvarchar(10))");
 
                 Helpers.TryExecute(dstCmd,
-                    "create trigger " + DataTestUtility.GetShortName("SqlBulkCopyTest_FireTrigger_2", false) +
+                    "create trigger " + NameUtilities.GenerateShortName("SqlBulkCopyTest_FireTrigger_2", escape: false) +
                     " on " + dstTable.Name + " for INSERT as insert into " + dstTable1.Name + " values (333)");
 
                 using (SqlConnection srcConn = new SqlConnection(srcConstr))

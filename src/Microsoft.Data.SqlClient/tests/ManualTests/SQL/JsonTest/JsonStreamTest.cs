@@ -14,6 +14,7 @@ using System.Threading.Tasks;
 using Xunit;
 using Xunit.Abstractions;
 using Microsoft.Data.SqlClient.ManualTesting.Tests.SQL.JsonTest;
+using Microsoft.Data.SqlClient.TestCommon;
 using Microsoft.Data.SqlClient.Tests.Common.Fixtures.DatabaseObjects;
 
 
@@ -29,8 +30,8 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
     public  class JsonStreamTest
     {
         private readonly ITestOutputHelper _output;
-        private static readonly string _jsonFile = DataTestUtility.GetShortName("randomRecords") + ".json";
-        private static readonly string _outputFile = DataTestUtility.GetShortName("serverRecords") + ".json";
+        private static readonly string _jsonFile = NameUtilities.GenerateShortName("randomRecords") + ".json";
+        private static readonly string _outputFile = NameUtilities.GenerateShortName("serverRecords") + ".json";
 
         public JsonStreamTest(ITestOutputHelper output)
         {

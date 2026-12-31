@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for more information.
 
 using System.Data;
+using Microsoft.Data.SqlClient.TestCommon;
 using Xunit;
 
 namespace Microsoft.Data.SqlClient.ManualTesting.Tests
@@ -16,7 +17,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup))]
         public static void VerifyStatmentCompletedCalled()
         {
-            string tableName = DataTestUtility.GetLongName("stmt");
+            string tableName = NameUtilities.GenerateLongName("stmt");
 
             using (var conn = new SqlConnection(s_connStr))
             using (var cmd = conn.CreateCommand())

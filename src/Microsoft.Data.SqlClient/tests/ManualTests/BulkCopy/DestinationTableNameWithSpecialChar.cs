@@ -4,6 +4,7 @@
 
 using System.Data.Common;
 using Microsoft.Data.SqlClient.ManualTesting.Tests;
+using Microsoft.Data.SqlClient.TestCommon;
 using Microsoft.Data.SqlClient.Tests.Common.Fixtures.DatabaseObjects;
 using Xunit;
 
@@ -16,7 +17,7 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
         public void Test()
         {
             string constr = DataTestUtility.TCPConnectionString;
-            string dstTable = DataTestUtility.GetShortName("SqlBulkCopyTest_DestinationTableNameWithSpecialChar", false);
+            string dstTable = NameUtilities.GenerateShortName("SqlBulkCopyTest_DestinationTableNameWithSpecialChar", escape: false);
             string srctable = "[" + dstTable + "src]";
             string dsttable = "@" + dstTable;       // a tablename that cannot be created without brackets (e.g., @sometablename)
             string[] dsttablecombo =

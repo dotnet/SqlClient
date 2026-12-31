@@ -13,6 +13,7 @@ using System.Reflection;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Data.SqlClient.TestCommon;
 using Xunit;
 
 using SwitchesHelper = Microsoft.Data.SqlClient.Tests.Common.LocalAppContextSwitchesHelper;
@@ -125,7 +126,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         public static void CheckSparseColumnBit()
         {
             const int sparseColumns = 4095;
-            string tempTableName = DataTestUtility.GetShortName("DataReaderTest");
+            string tempTableName = NameUtilities.GenerateShortName("DataReaderTest");
 
             // TSQL for "CREATE TABLE" with sparse columns
             // table name will be provided as an argument
@@ -295,7 +296,7 @@ deallocate c";
             // requested. The additional key information is provided as hidden columns and can be seen using
             // the difference between VisibleFieldCount and FieldCount on the reader
 
-            string tempTableName = DataTestUtility.GetShortName("DataReaderTest", withBracket: false);
+            string tempTableName = NameUtilities.GenerateShortName("DataReaderTest", escape: false);
 
             string createQuery = $@"
                 create table [{tempTableName}] (
@@ -608,7 +609,7 @@ deallocate c";
    </book>
 </catalog>";
 
-            string tableName = DataTestUtility.GetShortName("DataReaderTest", withBracket: false);
+            string tableName = NameUtilities.GenerateShortName("DataReaderTest", escape: false);
 
             SqlConnectionStringBuilder builder = new SqlConnectionStringBuilder(DataTestUtility.TCPConnectionString);
             builder.PersistSecurityInfo = true;
@@ -750,7 +751,7 @@ deallocate c";
             byte[] data = Enumerable.Range(0, Size)
                 .Select(i => (byte)(i % 256))
                 .ToArray();
-            string tableName = DataTestUtility.GetShortName("DataReaderTest", withBracket: false);
+            string tableName = NameUtilities.GenerateShortName("DataReaderTest", escape: false);
 
             using (var connection = DataTestUtility.CreateConnection())
             {
@@ -909,7 +910,7 @@ INSERT INTO [{tableName}] (Data) VALUES (@data);";
             {
                 await cn.OpenAsync();
 
-                string tableName = DataTestUtility.GetShortName("DataReaderTest", withBracket: false);
+                string tableName = NameUtilities.GenerateShortName("DataReaderTest", escape: false);
 
                 try
                 {
@@ -1117,7 +1118,7 @@ INSERT INTO [{tableName}] (Data) VALUES (@data);";
             {
                 await cn.OpenAsync();
 
-                string tableName = DataTestUtility.GetShortName("DataReaderTest", withBracket: false);
+                string tableName = NameUtilities.GenerateShortName("DataReaderTest", escape: false);
 
                 try
                 {

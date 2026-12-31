@@ -5,6 +5,7 @@
 using System;
 using System.Collections.Generic;
 using System.Data;
+using Microsoft.Data.SqlClient.TestCommon;
 using Xunit;
 
 namespace Microsoft.Data.SqlClient.ManualTesting.Tests
@@ -16,7 +17,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup), nameof(DataTestUtility.IsNotAzureSynapse))]
         public void SqlAdapterTest()
         {
-            string tableName = DataTestUtility.GetLongName("Adapter");
+            string tableName = NameUtilities.GenerateLongName("Adapter");
             string tableNameNoBrackets = tableName.Substring(1, tableName.Length - 2);
             try
             {

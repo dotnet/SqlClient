@@ -12,7 +12,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Xml;
-using Microsoft.Data.SqlClient.TestUtilities;
+using Microsoft.Data.SqlClient.TestCommon;
 using Xunit;
 using Xunit.Abstractions;
 
@@ -258,7 +258,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
 
             byte[] inputData = null;
             byte[] outputData = null;
-            string tableName = DataTestUtility.GetLongName("data");
+            string tableName = NameUtilities.GenerateLongName("data");
 
             using (SqlConnection connection = new(connectionString))
             {
@@ -712,8 +712,7 @@ CREATE TABLE {tableName} (id INT, foo VARBINARY(MAX))
 
         private static void TimestampRead(string connectionString)
         {
-            string tempTable = DataTestUtility.GetLongName("##Temp");
-            tempTable = tempTable.Replace('-', '_');
+            string tempTable = NameUtilities.GenerateLongName("##Temp");
 
             using (SqlConnection conn = new SqlConnection(connectionString))
             {
@@ -1237,8 +1236,7 @@ CREATE TABLE {tableName} (id INT, foo VARBINARY(MAX))
 
         private static void NumericRead(string connectionString)
         {
-            string tempTable = DataTestUtility.GetLongName("##Temp");
-            tempTable = tempTable.Replace('-', '_');
+            string tempTable = NameUtilities.GenerateLongName("##Temp");
 
             using (SqlConnection conn = new SqlConnection(connectionString))
             {
@@ -2114,8 +2112,8 @@ CREATE TABLE {tableName} (id INT, foo VARBINARY(MAX))
 
         private static void VariantCollationsTest(string connectionString)
         {
-            string dbName = DataTestUtility.GetShortName("JPN");
-            string tableName = DataTestUtility.GetShortName("T");
+            string dbName = NameUtilities.GenerateShortName("JPN");
+            string tableName = NameUtilities.GenerateShortName("T");
 
             using (SqlConnection connection = new SqlConnection(connectionString))
             {

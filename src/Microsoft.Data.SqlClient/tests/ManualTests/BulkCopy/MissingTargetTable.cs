@@ -5,6 +5,7 @@
 using System;
 using System.Data.Common;
 using Microsoft.Data.SqlClient.ManualTesting.Tests;
+using Microsoft.Data.SqlClient.TestCommon;
 using Xunit;
 
 namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
@@ -17,7 +18,7 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
         {
             string srcConstr = DataTestUtility.TCPConnectionString;
             string dstConstr = DataTestUtility.TCPConnectionString;
-            string targetTable = DataTestUtility.GetShortName("@SqlBulkCopyTest_MissingTargetTable", false);
+            string targetTable = NameUtilities.GenerateShortName("@SqlBulkCopyTest_MissingTargetTable", escape: false);
             using (SqlConnection dstConn = new SqlConnection(dstConstr))
             {
                 dstConn.Open();

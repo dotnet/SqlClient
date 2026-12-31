@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for more information.
 
 using System.Text;
+using Microsoft.Data.SqlClient.TestCommon;
 
 namespace Microsoft.Data.SqlClient.Tests.Common.Fixtures.DatabaseObjects;
 
@@ -36,7 +37,7 @@ public abstract class ColumnMasterKey : DatabaseObject<ColumnMasterKey.CreationP
     }
 
     protected ColumnMasterKey(SqlConnection connection, string namePrefix, CreationParameters creationParameters)
-        : base(connection, name: GenerateLongName(namePrefix), definition: DefinitionTemplate,
+        : base(connection, name: NameUtilities.GenerateLongName(namePrefix), definition: DefinitionTemplate,
             state: creationParameters)
     {
     }

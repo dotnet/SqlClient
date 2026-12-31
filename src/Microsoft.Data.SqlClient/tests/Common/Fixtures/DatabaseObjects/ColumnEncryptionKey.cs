@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for more information.
 
 using System.Security.Cryptography;
+using Microsoft.Data.SqlClient.TestCommon;
 
 namespace Microsoft.Data.SqlClient.Tests.Common.Fixtures.DatabaseObjects;
 
@@ -26,7 +27,7 @@ public sealed class ColumnEncryptionKey : DatabaseObject<ColumnMasterKey>
     /// <param name="namePrefix">The column encryption key name.</param>
     /// <param name="cmkOrigin">The column master key which backs this encryption key.</param>
     public ColumnEncryptionKey(SqlConnection connection, string namePrefix, ColumnMasterKey cmkOrigin)
-        : base(connection, GenerateLongName(namePrefix), definition: DefinitionTemplate,
+        : base(connection, NameUtilities.GenerateLongName(namePrefix), definition: DefinitionTemplate,
             state: cmkOrigin)
     {
     }

@@ -9,6 +9,7 @@ using System.Data.SqlTypes;
 using System.Globalization;
 using System.Threading;
 using Microsoft.Data.SqlClient.Server;
+using Microsoft.Data.SqlClient.TestCommon;
 using Xunit;
 
 namespace Microsoft.Data.SqlClient.ManualTesting.Tests
@@ -114,7 +115,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         public void SqlType_BulkCopyFromReader_RoundTripsCorrectly(object paramValue, string expectedTypeName, string expectedBaseTypeName)
         {
             // Arrange
-            string tableName = DataTestUtility.GetLongName("bulkDest");
+            string tableName = NameUtilities.GenerateLongName("bulkDest");
 
             using var conn = new SqlConnection(_connStr);
             conn.Open();
@@ -159,7 +160,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         public void SqlType_BulkCopyFromDataTable_RoundTripsCorrectly(object paramValue, string expectedTypeName, string expectedBaseTypeName)
         {
             // Arrange
-            string tableName = DataTestUtility.GetLongName("bulkDest");
+            string tableName = NameUtilities.GenerateLongName("bulkDest");
 
             using var conn = new SqlConnection(_connStr);
             conn.Open();
@@ -208,7 +209,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         public void SqlType_BulkCopyFromDataRow_RoundTripsCorrectly(object paramValue, string expectedTypeName, string expectedBaseTypeName)
         {
             // Arrange
-            string tableName = DataTestUtility.GetLongName("bulkDest");
+            string tableName = NameUtilities.GenerateLongName("bulkDest");
 
             using var conn = new SqlConnection(_connStr);
             conn.Open();
@@ -258,7 +259,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         public void SqlType_TvpFromSqlMetaData_RoundTripsCorrectly(object paramValue, string expectedTypeName, string expectedBaseTypeName)
         {
             // Arrange
-            string tvpTypeName = DataTestUtility.GetLongName("tvpVariant");
+            string tvpTypeName = NameUtilities.GenerateLongName("tvpVariant");
 
             using var conn = new SqlConnection(_connStr);
             conn.Open();
@@ -305,7 +306,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         public void SqlType_TvpFromSqlDataReader_RoundTripsCorrectly(object paramValue, string expectedTypeName, string expectedBaseTypeName)
         {
             // Arrange
-            string tvpTypeName = DataTestUtility.GetLongName("tvpVariant");
+            string tvpTypeName = NameUtilities.GenerateLongName("tvpVariant");
 
             using var conn = new SqlConnection(_connStr);
             conn.Open();

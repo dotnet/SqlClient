@@ -9,6 +9,7 @@ using System.IO;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Threading.Tasks;
+using Microsoft.Data.SqlClient.TestCommon;
 using Xunit;
 using Xunit.Abstractions;
 
@@ -18,10 +19,10 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests.SQL.JsonTest
     public class JsonBulkCopyTest : IDisposable
     {
         private readonly ITestOutputHelper _output;
-        private static readonly string _generatedJsonFile = DataTestUtility.GetShortName("randomRecords");
-        private static readonly string _outputFile = DataTestUtility.GetShortName("serverResults");
-        private static readonly string _sourceTableName = DataTestUtility.GetShortName("jsonBulkCopySrcTable", true);
-        private static readonly string _destinationTableName = DataTestUtility.GetShortName("jsonBulkCopyDestTable", true);
+        private static readonly string _generatedJsonFile = NameUtilities.GenerateShortName("randomRecords");
+        private static readonly string _outputFile = NameUtilities.GenerateShortName("serverResults");
+        private static readonly string _sourceTableName = NameUtilities.GenerateShortName("jsonBulkCopySrcTable");
+        private static readonly string _destinationTableName = NameUtilities.GenerateShortName("jsonBulkCopyDestTable");
 
         public JsonBulkCopyTest(ITestOutputHelper output)
         {

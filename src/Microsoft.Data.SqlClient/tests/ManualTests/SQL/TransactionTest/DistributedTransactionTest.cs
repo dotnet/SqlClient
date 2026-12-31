@@ -6,6 +6,7 @@ using System;
 using System.Data;
 using System.Threading.Tasks;
 using System.Transactions;
+using Microsoft.Data.SqlClient.TestCommon;
 using Xunit;
 
 namespace Microsoft.Data.SqlClient.ManualTesting.Tests
@@ -170,7 +171,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             builder.Enlist = true;
             ConnectionString = builder.ConnectionString;
 
-            TestTableName = DataTestUtility.GetShortName("DistributedTransactionTest");
+            TestTableName = NameUtilities.GenerateShortName("DistributedTransactionTest");
             DataTestUtility.RunNonQuery(ConnectionString, $"create table {TestTableName} (col1 int, col2 text)");
             try
             {

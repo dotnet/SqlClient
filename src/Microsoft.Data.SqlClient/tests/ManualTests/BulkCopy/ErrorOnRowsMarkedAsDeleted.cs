@@ -6,6 +6,7 @@ using System;
 using System.Data;
 using System.Text;
 using Microsoft.Data.SqlClient.ManualTesting.Tests;
+using Microsoft.Data.SqlClient.TestCommon;
 using Xunit;
 
 namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
@@ -32,7 +33,7 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
         public void Test()
         {
             string dstConstr = DataTestUtility.TCPConnectionString;
-            string targettable = DataTestUtility.GetShortName("SqlBulkCopyTest_ErrorOnRowsMarkedAsDeleted", false);
+            string targettable = NameUtilities.GenerateShortName("SqlBulkCopyTest_ErrorOnRowsMarkedAsDeleted", escape: false);
             using (SqlConnection destConn = new SqlConnection(dstConstr))
             {
                 destConn.Open();

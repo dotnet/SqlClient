@@ -11,6 +11,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Reflection;
 using System.Text;
+using Microsoft.Data.SqlClient.TestCommon;
 using Xunit;
 
 namespace Microsoft.Data.SqlClient.ManualTesting.Tests
@@ -55,8 +56,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         public AdapterTest()
         {
             // create random name for temp tables
-            _tempTable = DataTestUtility.GetShortName("AdapterTest");
-            _tempTable = _tempTable.Replace('-', '_');
+            _tempTable = NameUtilities.GenerateShortName("AdapterTest");
 
             _randomGuid = Guid.NewGuid().ToString();
             _tempKey = "employee_id_key_" + Environment.TickCount.ToString() + _randomGuid;
@@ -249,7 +249,8 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup), nameof(DataTestUtility.IsNotAzureSynapse))]
         public void SqlVariantTest()
         {
-            string tableName = DataTestUtility.GetShortName("AdapterTest");
+            string tableName = NameUtilities.GenerateShortName("AdapterTest");
+
             // good test for null values and unicode strings
             using (SqlConnection conn = DataTestUtility.CreateConnection())
             using (SqlCommand cmd = new SqlCommand(null, conn))
@@ -345,7 +346,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup), nameof(DataTestUtility.IsNotAzureSynapse))]
         public void ParameterTest_AllTypes()
         {
-            string procName = DataTestUtility.GetShortName("AdapterTest");
+            string procName = NameUtilities.GenerateShortName("AdapterTest");
             string spCreateAllTypes =
                 "CREATE PROCEDURE " + procName + " " +
                 "@Cnumeric numeric(10,2) OUTPUT, " +
@@ -558,7 +559,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup), nameof(DataTestUtility.IsNotAzureSynapse))]
         public void ParameterTest_InOut()
         {
-            string procName = DataTestUtility.GetShortName("P");
+            string procName = NameUtilities.GenerateShortName("P");
             // input, output
             string spCreateInOut =
                 "CREATE PROCEDURE " + procName + " @in int, @inout int OUTPUT, @out nvarchar(8) OUTPUT " +
@@ -839,13 +840,13 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup), nameof(DataTestUtility.IsNotAzureSynapse))]
         public void UpdateRefreshTest()
         {
-            string identTableName = DataTestUtility.GetShortName("ID_");
+            string identTableName = NameUtilities.GenerateShortName("ID_");
             string createIdentTable =
                 $"CREATE TABLE {identTableName} (id int IDENTITY," +
                 "LastName nvarchar(50) NULL," +
                 "Firstname nvarchar(50) NULL)";
 
-            string spName = DataTestUtility.GetShortName("sp_insert", withBracket: false);
+            string spName = NameUtilities.GenerateShortName("sp_insert", escape: false);
             string spCreateInsert =
                 $"CREATE PROCEDURE {spName}" +
                 "(@FirstName nvarchar(50), @LastName nvarchar(50), @id int OUTPUT) " +
@@ -936,8 +937,8 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup), nameof(DataTestUtility.IsNotAzureSynapse))]
         public void UpdateNullTest()
         {
-            string tableName = DataTestUtility.GetShortName("AdapterTest");
-            string procName = DataTestUtility.GetShortName("AdapterTest");
+            string tableName = NameUtilities.GenerateShortName("AdapterTest");
+            string procName = NameUtilities.GenerateShortName("AdapterTest");
             string createTable = "CREATE TABLE " + tableName + "(cvarbin VARBINARY(7000), cimage IMAGE)";
 
             string createSP =
@@ -993,8 +994,8 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup), nameof(DataTestUtility.IsNotAzureSynapse))]
         public void UpdateOffsetTest()
         {
-            string tableName = DataTestUtility.GetShortName("AdapterTest");
-            string procName = DataTestUtility.GetShortName("AdapterTest");
+            string tableName = NameUtilities.GenerateShortName("AdapterTest");
+            string procName = NameUtilities.GenerateShortName("AdapterTest");
             string createTable = "CREATE TABLE " + tableName + "(cvarbin VARBINARY(7000), cimage IMAGE)";
 
             string createSP =
@@ -1158,7 +1159,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup), nameof(DataTestUtility.IsNotAzureSynapse))]
         public void AutoGenErrorTest()
         {
-            string identTableName = DataTestUtility.GetShortName("ID_");
+            string identTableName = NameUtilities.GenerateShortName("ID_");
             string createIdentTable =
                 $"CREATE TABLE {identTableName} (id int IDENTITY," +
                 "LastName nvarchar(50) NULL," +

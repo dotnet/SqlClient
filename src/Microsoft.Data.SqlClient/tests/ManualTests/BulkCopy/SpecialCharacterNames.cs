@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for more information.
 
 using Microsoft.Data.SqlClient.ManualTesting.Tests;
+using Microsoft.Data.SqlClient.TestCommon;
 using Microsoft.Data.SqlClient.Tests.Common.Fixtures.DatabaseObjects;
 using Xunit;
 
@@ -20,7 +21,7 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
         {
             string srcConstr = DataTestUtility.TCPConnectionString;
             string dstConstr = DataTestUtility.TCPConnectionString;
-            string dstPrefix = DataTestUtility.GetShortName("@SqlBulkCopyTest_SpecialCharacterNames", false);
+            string dstPrefix = NameUtilities.GenerateShortName("@SqlBulkCopyTest_SpecialCharacterNames", escape: false);
             // create schema and table names with special characters, with ] character escaped.
             string dstschema = dstPrefix + "_Schema'-]['']";
             dstschema = EscapeIdentifier(dstschema);

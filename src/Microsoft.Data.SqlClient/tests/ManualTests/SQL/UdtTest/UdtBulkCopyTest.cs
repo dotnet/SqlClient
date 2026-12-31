@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for more information.
 
 using System;
+using Microsoft.Data.SqlClient.TestCommon;
 using Xunit;
 
 namespace Microsoft.Data.SqlClient.ManualTesting.Tests
@@ -19,9 +20,9 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             _connStr = (new SqlConnectionStringBuilder(DataTestUtility.TCPConnectionString) { InitialCatalog = DataTestUtility.UdtTestDbName }).ConnectionString;
             SqlConnection conn = new SqlConnection(_connStr);
 
-            string cities = DataTestUtility.GetLongName("UdtBulkCopy_cities");
-            string customers = DataTestUtility.GetLongName("UdtBulkCopy_customers");
-            string circles = DataTestUtility.GetLongName("UdtBulkCopy_circles");
+            string cities = NameUtilities.GenerateLongName("UdtBulkCopy_cities");
+            string customers = NameUtilities.GenerateLongName("UdtBulkCopy_customers");
+            string circles = NameUtilities.GenerateLongName("UdtBulkCopy_circles");
 
             conn.Open();
             try

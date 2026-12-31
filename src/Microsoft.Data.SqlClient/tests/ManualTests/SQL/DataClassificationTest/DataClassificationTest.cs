@@ -6,6 +6,7 @@ using System;
 using System.Collections.ObjectModel;
 using System.Data;
 using Microsoft.Data.SqlClient.DataClassification;
+using Microsoft.Data.SqlClient.TestCommon;
 using Xunit;
 
 namespace Microsoft.Data.SqlClient.ManualTesting.Tests
@@ -19,7 +20,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup), nameof(DataTestUtility.IsNotAzureSynapse), nameof(DataTestUtility.IsDataClassificationSupported))]
         public static void TestDataClassificationResultSetRank()
         {
-            s_tableName = DataTestUtility.GetLongName("DC");
+            s_tableName = NameUtilities.GenerateLongName("DC");
             using (SqlConnection sqlConnection = DataTestUtility.CreateConnection())
             using (SqlCommand sqlCommand = sqlConnection.CreateCommand())
             {
@@ -42,7 +43,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.IsDataClassificationSupported))]
         public static void TestDataClassificationResultSet()
         {
-            s_tableName = DataTestUtility.GetLongName("DC");
+            s_tableName = NameUtilities.GenerateLongName("DC");
             using (SqlConnection sqlConnection = DataTestUtility.CreateConnection())
             using (SqlCommand sqlCommand = sqlConnection.CreateCommand())
             {
@@ -233,7 +234,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             data.Rows.Add(Guid.NewGuid(), "Company 2", "sample2@contoso.com", 1);
             data.Rows.Add(Guid.NewGuid(), "Company 3", "sample3@contoso.com", 1);
 
-            var tableName = DataTestUtility.GetLongName("DC");
+            var tableName = NameUtilities.GenerateLongName("DC");
 
             using (var connection = DataTestUtility.CreateConnection())
             {

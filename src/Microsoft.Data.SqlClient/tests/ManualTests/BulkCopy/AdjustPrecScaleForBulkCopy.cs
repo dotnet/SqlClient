@@ -6,6 +6,7 @@ using System;
 using System.Data;
 using System.Data.SqlTypes;
 using Microsoft.Data.SqlClient.ManualTesting.Tests;
+using Microsoft.Data.SqlClient.TestCommon;
 using Microsoft.Data.SqlClient.Tests.Common;
 using Xunit;
 
@@ -47,7 +48,7 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
 
         private static SqlDecimal BulkCopySqlDecimalToTable(SqlDecimal decimalValue, int sourcePrecision, int sourceScale, int targetPrecision, int targetScale)
         {
-            string tableName = DataTestUtility.GetLongName("Table");
+            string tableName = NameUtilities.GenerateLongName("Table");
             string connectionString = DataTestUtility.TCPConnectionString;
 
             SqlDecimal resultValue;

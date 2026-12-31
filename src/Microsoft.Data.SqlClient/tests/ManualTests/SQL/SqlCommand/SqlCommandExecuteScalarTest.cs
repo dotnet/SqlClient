@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for more information.
 
 using System.Threading.Tasks;
+using Microsoft.Data.SqlClient.TestCommon;
 using Xunit;
 
 namespace Microsoft.Data.SqlClient.ManualTesting.Tests
@@ -20,7 +21,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup))]
         public static void ExecuteScalar_ShouldThrowOnConversionError()
         {
-            string tableName = DataTestUtility.GetLongName("GH3736");
+            string tableName = NameUtilities.GenerateLongName("GH3736");
 
             using SqlConnection connection = DataTestUtility.CreateConnection();
             connection.Open();
@@ -60,8 +61,8 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup))]
         public static void ExecuteScalar_TransactionShouldRollbackOnError()
         {
-            string sourceTable = DataTestUtility.GetLongName("GH3736_Src");
-            string targetTable = DataTestUtility.GetLongName("GH3736_Tgt");
+            string sourceTable = NameUtilities.GenerateLongName("GH3736_Src");
+            string targetTable = NameUtilities.GenerateLongName("GH3736_Tgt");
 
             using SqlConnection connection = DataTestUtility.CreateConnection();
             connection.Open();
@@ -158,7 +159,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup))]
         public static async Task ExecuteScalarAsync_ShouldThrowOnConversionError()
         {
-            string tableName = DataTestUtility.GetLongName("GH3736_Async");
+            string tableName = NameUtilities.GenerateLongName("GH3736_Async");
 
             using SqlConnection connection = DataTestUtility.CreateConnection();
             await connection.OpenAsync();
@@ -195,8 +196,8 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup))]
         public static async Task ExecuteScalarAsync_TransactionShouldRollbackOnError()
         {
-            string sourceTable = DataTestUtility.GetLongName("GH3736_AsyncSrc");
-            string targetTable = DataTestUtility.GetLongName("GH3736_AsyncTgt");
+            string sourceTable = NameUtilities.GenerateLongName("GH3736_AsyncSrc");
+            string targetTable = NameUtilities.GenerateLongName("GH3736_AsyncTgt");
 
             using SqlConnection connection = DataTestUtility.CreateConnection();
             await connection.OpenAsync();

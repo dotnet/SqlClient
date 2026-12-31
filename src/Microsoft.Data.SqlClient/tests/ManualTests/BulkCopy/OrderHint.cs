@@ -6,6 +6,7 @@ using System;
 using System.Data;
 using System.Data.Common;
 using Microsoft.Data.SqlClient.ManualTesting.Tests;
+using Microsoft.Data.SqlClient.TestCommon;
 using Xunit;
 
 namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
@@ -25,8 +26,8 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
         public void Test()
         {
             string connStr = DataTestUtility.TCPConnectionString;
-            string dstTable = DataTestUtility.GetShortName("SqlBulkCopyTest_OrderHint", false);
-            string dstTable2 = DataTestUtility.GetShortName("SqlBulkCopyTest_OrderHint2", false);
+            string dstTable = NameUtilities.GenerateShortName("SqlBulkCopyTest_OrderHint", escape: false);
+            string dstTable2 = NameUtilities.GenerateShortName("SqlBulkCopyTest_OrderHint2", escape: false);
             string sourceQuery = string.Format(sourceQueryTemplate, sourceTable);
             string sourceQuery2 = string.Format(sourceQueryTemplate2, sourceTable2);
             string initialQuery = string.Format(initialQueryTemplate, dstTable);

@@ -5,6 +5,7 @@
 using System;
 using System.Collections.Generic;
 using Microsoft.Data.SqlClient.ManualTesting.Tests;
+using Microsoft.Data.SqlClient.TestCommon;
 using Xunit;
 
 namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
@@ -17,8 +18,8 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
         {
             string sourceDatabaseConnectionString = DataTestUtility.TCPConnectionString;
             string destinationDatabaseConnectionString = DataTestUtility.TCPConnectionString;
-            string sourceTableName = DataTestUtility.GetLongName("BCP_SRC");
-            string destTableName = DataTestUtility.GetLongName("BCP_DST");
+            string sourceTableName = NameUtilities.GenerateLongName("BCP_SRC");
+            string destTableName = NameUtilities.GenerateLongName("BCP_DST");
 
             // this test copies float and real inexact numeric types into decimal targets using bulk copy to check that the widening of the type succeeds.
             using (var sourceConnection = new SqlConnection(sourceDatabaseConnectionString))

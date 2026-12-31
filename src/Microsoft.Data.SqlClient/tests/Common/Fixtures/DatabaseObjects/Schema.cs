@@ -2,6 +2,8 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
+using Microsoft.Data.SqlClient.TestCommon;
+
 namespace Microsoft.Data.SqlClient.Tests.Common.Fixtures.DatabaseObjects;
 
 /// <summary>
@@ -19,7 +21,7 @@ public sealed class Schema : DatabaseObject
     /// <param name="connection">The SQL connection used to interact with the database.</param>
     /// <param name="prefix">The prefix for the schema name.</param>
     public Schema(SqlConnection connection, string prefix)
-        : base(connection, GenerateLongName(prefix), definition: string.Empty)
+        : base(connection, NameUtilities.GenerateLongName(prefix), definition: string.Empty)
     {
     }
 
@@ -54,7 +56,7 @@ public sealed class Schema : DatabaseObject
     {
         // NOTE: The name is passed to SCHEMA_ID() as a parameter rather than being interpolated
         //   into a string literal, because it may embed Environment.UserName/MachineName (see
-        //   DatabaseObject.GenerateLongName) and an apostrophe in either would break the batch.
+        //   NameUtilities.GenerateLongName) and an apostrophe in either would break the batch.
         //   The identifier in DROP SCHEMA is already bracket-quoted.
         using SqlCommand dropCommand = new($"IF (SCHEMA_ID(@name) IS NOT NULL) DROP SCHEMA {Name}", Connection);
 
