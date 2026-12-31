@@ -134,6 +134,12 @@ See the [core release notes](release-notes/8.0/8.0.1.md) for platform and depend
   ([#5252](https://github.com/dotnet/SqlClient/pull/5252),
   [#5288](https://github.com/dotnet/SqlClient/pull/5288))
 
+- Fixed MARS connections throwing `FormatException` from receive-error handling when SNI
+  event tracing was enabled. Two trace messages referenced a missing format argument, so
+  the error path stopped before completing. Receive errors are now reported as intended.
+  (net10.0, managed SNI only)
+  ([#5356](https://github.com/dotnet/SqlClient/pull/5356),
+  [#5357](https://github.com/dotnet/SqlClient/pull/5357))
 - Fixed cached Always Encrypted column encryption keys bypassing
   `SqlConnection.ColumnEncryptionTrustedMasterKeyPaths` validation. Key loads now check the
   configured trust policy before cache reuse and recheck it after waiting for another key load.
