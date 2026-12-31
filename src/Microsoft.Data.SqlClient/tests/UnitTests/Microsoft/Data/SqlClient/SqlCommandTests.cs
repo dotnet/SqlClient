@@ -6,6 +6,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Data;
+using System.Diagnostics.Tracing;
 using System.IO;
 using System.Reflection;
 using System.Threading;
@@ -14,6 +15,8 @@ using Microsoft.Data.SqlClient.Connection;
 using Microsoft.Data.SqlClient.Parser;
 using Microsoft.Data.SqlClient.Tests.Common;
 using Microsoft.Data.SqlClient.UnitTests.Utilities;
+using Microsoft.SqlServer.TDS;
+using Microsoft.SqlServer.TDS.EndPoint;
 using Microsoft.SqlServer.TDS.Servers;
 using Xunit;
 
@@ -21,8 +24,8 @@ namespace Microsoft.Data.SqlClient.UnitTests;
 
 /// <summary>
 /// Verifies command execution guards, batch command lookup for SQL errors and info messages,
-/// cancellation handling when asynchronous execution ends, and asynchronous query metadata cache
-/// dispatch.
+/// cancellation handling when asynchronous execution ends, asynchronous query metadata cache
+/// dispatch, and observation of connection failures that start the asynchronous read stage.
 /// </summary>
 [Collection(SimulatedServerTestCollection.Name)]
 public class SqlCommandTests
@@ -133,6 +136,230 @@ public class SqlCommandTests
         // Assert
         command.Connection = null;
         Assert.Null(command.Connection);
+    }
+
+    /// <summary>
+    /// A connection reset that is already pending when the read stage starts must fault only the
+    /// task returned by <see cref="SqlCommand.ExecuteNonQueryAsync()"/>. Guards against the read
+    /// stage faulting an internal completion that no caller can observe (GH#5363).
+    /// </summary>
+    [Fact]
+    public async Task ExecuteNonQueryAsync_ConnectionResetBeforeRead_LeavesNoUnobservedException()
+    {
+        // Arrange
+        using ResetOnBatchTdsServer server = new();
+        server.Start();
+        using SqlConnection connection = OpenResetConnection(server);
+        Guid clientConnectionId = connection.ClientConnectionId;
+        using UnobservedSqlExceptionMonitor monitor = new(clientConnectionId);
+        using ReadStageGate gate = new(clientConnectionId, server.ConnectionReset);
+        using SqlCommand command = new("UPDATE T SET A = 1", connection);
+
+        // Act
+        SqlException error = await Assert.ThrowsAsync<SqlException>(
+            () => RunWithoutCallerReferences(command.ExecuteNonQueryAsync));
+        int unobserved = await monitor.CollectAsync();
+
+        // Assert
+        Assert.Equal(1, gate.HoldCount);
+        Assert.Equal(clientConnectionId, error.ClientConnectionId);
+        Assert.Equal(0, unobserved);
+    }
+
+    /// <summary>
+    /// <see cref="SqlCommand.BeginExecuteNonQuery()"/> must keep reporting a connection reset that
+    /// is already pending when the read stage starts as a <see cref="SqlException"/> thrown to the
+    /// caller, without also leaving an unobserved faulted task (GH#5363).
+    /// </summary>
+    [Fact]
+    public async Task BeginExecuteNonQuery_ConnectionResetBeforeRead_LeavesNoUnobservedException()
+    {
+        // Arrange
+        using ResetOnBatchTdsServer server = new();
+        server.Start();
+        using SqlConnection connection = OpenResetConnection(server);
+        Guid clientConnectionId = connection.ClientConnectionId;
+        using UnobservedSqlExceptionMonitor monitor = new(clientConnectionId);
+        using ReadStageGate gate = new(clientConnectionId, server.ConnectionReset);
+        using SqlCommand command = new("UPDATE T SET A = 1", connection);
+
+        // Act
+        SqlException error = await Assert.ThrowsAsync<SqlException>(
+            () => RunWithoutCallerReferences(() =>
+            {
+                command.BeginExecuteNonQuery();
+                return Task.CompletedTask;
+            }));
+        int unobserved = await monitor.CollectAsync();
+
+        // Assert
+        Assert.Equal(1, gate.HoldCount);
+        Assert.Equal(clientConnectionId, error.ClientConnectionId);
+        Assert.Equal(0, unobserved);
+    }
+
+    /// <summary>
+    /// Runs <paramref name="execute"/> on a separate stack, so no local of the caller keeps an
+    /// internal driver task reachable when unobserved tasks are collected afterwards.
+    /// </summary>
+    /// <param name="execute">The command execution to run.</param>
+    /// <returns>The completion of the execution.</returns>
+    private static Task RunWithoutCallerReferences(Func<Task> execute) => Task.Run(execute);
+
+    /// <summary>Opens a non-pooled connection to <paramref name="server"/>.</summary>
+    /// <param name="server">The server that resets the connection on the first batch.</param>
+    /// <returns>An open connection owned by the caller.</returns>
+    private static SqlConnection OpenResetConnection(TdsServer server)
+    {
+        SqlConnection connection = new(new SqlConnectionStringBuilder
+        {
+            DataSource = $"localhost,{server.EndPoint.Port}",
+            Encrypt = SqlConnectionEncryptOption.Optional,
+            Pooling = false,
+            ConnectRetryCount = 0
+        }.ConnectionString);
+        connection.Open();
+        return connection;
+    }
+
+    /// <summary>
+    /// A simulated server that resets the TCP connection when a SQL batch arrives, as a server
+    /// or network failure would after the client has sent its command.
+    /// </summary>
+    private sealed class ResetOnBatchTdsServer : TdsServer
+    {
+        /// <summary>Set once the connection carrying the batch has been reset.</summary>
+        public ManualResetEventSlim ConnectionReset { get; } = new();
+
+        public override TDSMessageCollection OnSQLBatchRequest(
+            ITDSServerSession session,
+            TDSMessage message)
+        {
+            AbortConnection(session);
+            ConnectionReset.Set();
+            return new TDSMessageCollection();
+        }
+
+        public override void Dispose()
+        {
+            base.Dispose();
+            ConnectionReset.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// Holds the executing thread between sending a command and starting to read its reply,
+    /// until the server has reset the connection. The driver traces
+    /// <c>SetActiveConnectionAndResult</c> on that thread just before the read, so the read
+    /// starts with the reset already delivered, which a real failure hits only occasionally.
+    /// Only events for one client connection are held.
+    /// </summary>
+    private sealed class ReadStageGate : EventListener
+    {
+        private const string ProviderName = "Microsoft.Data.SqlClient.EventSource";
+        private const EventKeywords TraceKeyword = (EventKeywords)2;
+        private static readonly TimeSpan s_resetTimeout = TimeSpan.FromSeconds(30);
+
+        // Field initializers run before the base constructor enables events for existing sources.
+        private readonly string _clientConnectionId;
+        private readonly ManualResetEventSlim _connectionReset;
+        private int _holdCount;
+
+        /// <param name="clientConnectionId">The connection whose read stage is held.</param>
+        /// <param name="connectionReset">Set when the server has reset the connection.</param>
+        public ReadStageGate(Guid clientConnectionId, ManualResetEventSlim connectionReset)
+        {
+            _clientConnectionId = clientConnectionId.ToString();
+            _connectionReset = connectionReset;
+        }
+
+        /// <summary>Number of read stages that were held until the connection was reset.</summary>
+        public int HoldCount => Volatile.Read(ref _holdCount);
+
+        protected override void OnEventSourceCreated(EventSource eventSource)
+        {
+            if (eventSource.Name == ProviderName)
+            {
+                EnableEvents(eventSource, EventLevel.Informational, TraceKeyword);
+            }
+        }
+
+        protected override void OnEventWritten(EventWrittenEventArgs eventData)
+        {
+            // Events may arrive before the constructor body has assigned the fields.
+            if (_clientConnectionId is null || eventData.Payload is null)
+            {
+                return;
+            }
+
+            foreach (object? payload in eventData.Payload)
+            {
+                if (payload is string message &&
+                    message.Contains("SqlCommand.SetActiveConnectionAndResult") &&
+                    message.Contains(_clientConnectionId))
+                {
+                    if (_connectionReset.Wait(s_resetTimeout))
+                    {
+                        Interlocked.Increment(ref _holdCount);
+                    }
+
+                    // Lets the reset reach the client socket before the read is attempted.
+                    Thread.Sleep(100);
+                    return;
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Counts unobserved task exceptions that are SQL exceptions raised for one client
+    /// connection, and marks them observed so they cannot affect other tests.
+    /// </summary>
+    private sealed class UnobservedSqlExceptionMonitor : IDisposable
+    {
+        private readonly Guid _clientConnectionId;
+        private readonly EventHandler<UnobservedTaskExceptionEventArgs> _handler;
+        private int _count;
+
+        /// <param name="clientConnectionId">The connection whose exceptions are counted.</param>
+        public UnobservedSqlExceptionMonitor(Guid clientConnectionId)
+        {
+            _clientConnectionId = clientConnectionId;
+            _handler = (_, args) =>
+            {
+                foreach (Exception exception in args.Exception.Flatten().InnerExceptions)
+                {
+                    if (exception is SqlException sqlException &&
+                        sqlException.ClientConnectionId == _clientConnectionId)
+                    {
+                        args.SetObserved();
+                        Interlocked.Increment(ref _count);
+                        return;
+                    }
+                }
+            };
+            TaskScheduler.UnobservedTaskException += _handler;
+        }
+
+        /// <summary>
+        /// Collects garbage repeatedly so that finalizers raise events for unreachable faulted
+        /// tasks, then returns the number of matching unobserved exceptions.
+        /// </summary>
+        /// <returns>The number of unobserved SQL exceptions for the connection.</returns>
+        public async Task<int> CollectAsync()
+        {
+            for (int i = 0; i < 5; i++)
+            {
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+                await Task.Delay(20);
+            }
+
+            return Volatile.Read(ref _count);
+        }
+
+        /// <inheritdoc/>
+        public void Dispose() => TaskScheduler.UnobservedTaskException -= _handler;
     }
 
     /// <summary>Errors after the final DONEPROC have no remaining command to attribute.</summary>
