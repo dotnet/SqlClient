@@ -50,11 +50,11 @@ public static class EntryPoint
             Supply specific package versions when building to test different versions of the
             SqlClient suite, for example:
 
-              -p:AbstractionsVersion=1.0.1
-              -p:AkvProviderVersion=7.0.1-preview2
-              -p:AzureVersion=1.0.0-preview1
-              -p:LoggingVersion=1.0.2
-              -p:SqlClientVersion=7.0.0-preview4
+              -p:AbstractionsVersion=8.0.0
+              -p:AkvProviderVersion=8.0.0
+              -p:AzureVersion=8.0.0
+              -p:LoggingVersion=8.0.0
+              -p:SqlClientVersion=8.0.0
               -p:SqlServerVersion=1.0.0
 
             Current package versions:

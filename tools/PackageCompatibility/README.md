@@ -5,6 +5,16 @@ It references the AKV provider type and opens a `SqlConnection` against a real S
 A successful connection validates the exercised authentication and network paths, not every API or
 transitive dependency in the package graph.
 
+The tool overrides SqlClient 8.0.0's `Microsoft.Bcl.Cryptography` on both target frameworks
+and `System.Text.Json` on .NET Framework, using 10.0.16 for both packages. It does not test the
+older transitive versions that some selected SqlClient packages would otherwise resolve.
+
+The temporary references in `src/PackageCompatibility.csproj` identify the affected upstream
+dependencies and their removal conditions. After updating those dependencies, remove each override
+and its entry in this tool's standalone `Directory.Packages.props` only after a restore and
+`dotnet list package --vulnerable --include-transitive --no-restore` in both `src` and `test` confirm
+that the resulting dependency graphs are free of the documented advisories on both target frameworks.
+
 The app references these SqlClient packages:
 
 - `Microsoft.Data.SqlClient`
@@ -48,13 +58,13 @@ The main build orchestrator uses one `PackageVersionSqlClient` value for the Sql
 with a separate `PackageVersionSqlServer` value. Its package-mode test targets do not expose
 independent version switches for every family package.
 
-This tool accepts any combination of independent version numbers — including versions that have not
-been published yet — at the command line:
+This tool accepts independent version numbers — including locally built versions — at the command
+line. The selected versions must satisfy the packages' dependency ranges:
 
 ```bash
 dotnet run -f net10.0 \
-  -p:SqlClientVersion=7.0.1 \
-  -p:AkvProviderVersion=7.1.0-preview1 \
+  -p:SqlClientVersion=8.0.0 \
+  -p:AkvProviderVersion=8.0.0 \
   -- -c "<connection string>"
 ```
 
@@ -142,11 +152,11 @@ Package versions are controlled through build properties. Pass them on the comma
 
 | Property | Default | Description |
 | --- | --- | --- |
-| `AbstractionsVersion` | `1.0.0` | Version of `Microsoft.Data.SqlClient.Extensions.Abstractions` to reference. |
-| `AkvProviderVersion` | `7.0.0` | Version of `Microsoft.Data.SqlClient.AlwaysEncrypted.AzureKeyVaultProvider` to reference. |
+| `AbstractionsVersion` | `8.0.0` | Version of `Microsoft.Data.SqlClient.Extensions.Abstractions` to reference. |
+| `AkvProviderVersion` | `8.0.0` | Version of `Microsoft.Data.SqlClient.AlwaysEncrypted.AzureKeyVaultProvider` to reference. |
 | `AzureVersion` | None | Version of `Microsoft.Data.SqlClient.Extensions.Azure` to reference.  When omitted, the `Azure` package will not be referenced. |
-| `LoggingVersion` | `1.0.0` | Version of `Microsoft.Data.SqlClient.Internal.Logging` to reference. |
-| `SqlClientVersion` | `7.0.1` | Version of `Microsoft.Data.SqlClient` to reference. |
+| `LoggingVersion` | `8.0.0` | Version of `Microsoft.Data.SqlClient.Internal.Logging` to reference. |
+| `SqlClientVersion` | `8.0.0` | Version of `Microsoft.Data.SqlClient` to reference. |
 | `SqlServerVersion` | `1.0.0` | Version of `Microsoft.SqlServer.Server` to reference. |
 
 ## Local Package Source
@@ -195,7 +205,7 @@ To exercise Entra ID flows, include an `Authentication` keyword and reference th
 package:
 
 ```bash
-dotnet run -f net10.0 -p:AzureVersion=1.0.0 -- -c "Server=myserver.database.windows.net;Database=mydb;Authentication=ActiveDirectoryDefault"
+dotnet run -f net10.0 -p:AzureVersion=8.0.0 -- -c "Server=myserver.database.windows.net;Database=mydb;Authentication=ActiveDirectoryDefault"
 ```
 
 Example success output (package versions and server details vary):
@@ -205,11 +215,11 @@ Package Compatibility Tester
 ----------------------------
 
 Packages used:
-  Abstractions:  1.0.1
-  AKV Provider:  7.0.0
-  Azure:         1.1.0-preview1
-  Logging:       1.0.1
-  SqlClient:     7.1.0-preview1
+  Abstractions:  8.0.0
+  AKV Provider:  8.0.0
+  Azure:         8.0.0
+  Logging:       8.0.0
+  SqlClient:     8.0.0
   SqlServer:     1.0.0
 
 Connection details:
@@ -247,25 +257,25 @@ dotnet run -f net10.0 -- -c "<connection string>"
 Include the `Azure` package to enable Entra ID authentication flows:
 
 ```bash
-dotnet run -f net10.0 -p:AzureVersion=1.0.0-preview1 -- -c "<connection string>"
+dotnet run -f net10.0 -p:AzureVersion=8.0.0 -- -c "<connection string>"
 ```
 
 Run against locally-built packages (copy `.nupkg` files to `tools/PackageCompatibility/packages/`
 first, then run this command from `tools/PackageCompatibility/src`):
 
 ```bash
-dotnet run -f net10.0 -p:SqlClientVersion=7.1.0-preview1 -- -c "<connection string>"
+dotnet run -f net10.0 -p:SqlClientVersion="<local-version>" -- -c "<connection string>"
 ```
 
 Override all six package versions at once:
 
 ```bash
 dotnet run -f net10.0 \
-  -p:AbstractionsVersion=1.0.1 \
-  -p:AkvProviderVersion=7.1.0-preview1 \
-  -p:AzureVersion=1.0.0 \
-  -p:LoggingVersion=1.0.1 \
-  -p:SqlClientVersion=7.1.0-preview1 \
+  -p:AbstractionsVersion=8.0.0 \
+  -p:AkvProviderVersion=8.0.0 \
+  -p:AzureVersion=8.0.0 \
+  -p:LoggingVersion=8.0.0 \
+  -p:SqlClientVersion=8.0.0 \
   -p:SqlServerVersion=1.0.0 \
   -- -c "<connection string>"
 ```

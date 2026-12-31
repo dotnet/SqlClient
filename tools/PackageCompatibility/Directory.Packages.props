@@ -5,10 +5,10 @@
 
   <PropertyGroup>
     <!-- Use the following package versions if not supplied. -->
-    <AbstractionsVersion>1.0.0</AbstractionsVersion>
-    <AkvProviderVersion>7.0.0</AkvProviderVersion>
-    <LoggingVersion>1.0.0</LoggingVersion>
-    <SqlClientVersion>7.0.1</SqlClientVersion>
+    <AbstractionsVersion>8.0.0</AbstractionsVersion>
+    <AkvProviderVersion>8.0.0</AkvProviderVersion>
+    <LoggingVersion>8.0.0</LoggingVersion>
+    <SqlClientVersion>8.0.0</SqlClientVersion>
     <SqlServerVersion>1.0.0</SqlServerVersion>
 
     <!-- We omit referencing the Azure package entirely by default. -->
@@ -38,6 +38,10 @@
   <!-- Other Packages -->
   <ItemGroup>
     <PackageVersion Include="System.CommandLine" Version="2.0.6" />
+    <!-- Temporary security overrides for SqlClient 8.0.0. After updating to 8.0.1, audit both
+         target frameworks and remove these pins with their matching PackageReferences if clean. -->
+    <PackageVersion Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
+    <PackageVersion Include="System.Text.Json" Version="10.0.16" />
     <PackageVersion Include="xunit.v3" Version="4.0.0-pre.81" />
   </ItemGroup>
 

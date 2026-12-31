@@ -4,10 +4,11 @@
   <ItemGroup>
     <!-- Forward identity types to Azure.Core when older published SqlClient packages bring Azure.Identity transitively. -->
     <PackageVersion Include="Azure.Identity" Version="1.21.0" />
-    <!-- Reference SqlClient package versions that support our needs. -->
-    <PackageVersion Include="Microsoft.Data.SqlClient" Version="7.0.0-preview4.26064.3" />
-    <PackageVersion Include="Microsoft.Data.SqlClient.AlwaysEncrypted.AzureKeyVaultProvider" Version="7.0.0-preview1.26064.3" />
-    <PackageVersion Include="Microsoft.Data.SqlClient.Extensions.Azure" Version="1.0.0-preview1.26064.3" />
+    <!-- After moving to 8.0.1, audit both Samples target frameworks without the temporary
+         Bcl.Cryptography reference before removing it. -->
+    <PackageVersion Include="Microsoft.Data.SqlClient" Version="8.0.0" />
+    <PackageVersion Include="Microsoft.Data.SqlClient.AlwaysEncrypted.AzureKeyVaultProvider" Version="8.0.0" />
+    <PackageVersion Include="Microsoft.Data.SqlClient.Extensions.Azure" Version="8.0.0" />
     <PackageVersion Include="Microsoft.SqlServer.Server" Version="1.0.0" />
   </ItemGroup>
 </Project>

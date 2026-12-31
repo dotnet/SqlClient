@@ -24,6 +24,9 @@
     <PackageReference Include="Azure.Core" />
     <PackageReference Include="Microsoft.Identity.Client" />
     <PackageReference Include="System.Configuration.ConfigurationManager" />
+    <!-- SqlClient 8.0.0 brings Bcl.Cryptography 10.0.15 (GHSA-jhxf-6qff-p2jg).
+         Remove after updating to 8.0.1 once both TFMs resolve patched versions without this pin. -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography" />
   </ItemGroup>
 
   <!-- .NET Framework references -->
