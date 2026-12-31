@@ -15,6 +15,11 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests;
 /// Each call builds a fresh table, so a deadlock during the sys.types scan leaves no partial
 /// results to reuse. Only the standalone read is safe to repeat, not a caller's transaction.
 /// </summary>
+/// <remarks>
+/// Retries alone were not enough: CI showed all attempts losing to the same competing DDL.
+/// The read therefore raises its session deadlock priority, so SQL Server chooses the
+/// competing default-priority work as the victim, and restores the default afterwards.
+/// </remarks>
 internal static class DataTypesSchemaReader
 {
     /// <summary>SQL Server error for a transaction chosen as a deadlock victim.</summary>
@@ -23,21 +28,35 @@ internal static class DataTypesSchemaReader
     /// <summary>Allow two retries, then surface persistent contention to the test.</summary>
     private const int MaxAttempts = 3;
 
+    /// <summary>Prefers other sessions as deadlock victims while the schema is read.</summary>
+    private const string RaiseDeadlockPriority = "SET DEADLOCK_PRIORITY HIGH;";
+
+    /// <summary>Restores the default priority before the connection is used again.</summary>
+    private const string RestoreDeadlockPriority = "SET DEADLOCK_PRIORITY NORMAL;";
+
     /// <summary>Reads the schema synchronously, retrying only a deadlock victim.</summary>
     /// <param name="connection">An open connection without an active transaction.</param>
     /// <returns>The complete DataTypes collection for the negotiated connection.</returns>
     internal static DataTable Read(SqlConnection connection)
     {
-        for (int attempt = 1; ; attempt++)
+        Execute(connection, RaiseDeadlockPriority);
+        try
         {
-            try
+            for (int attempt = 1; ; attempt++)
             {
-                return connection.GetSchema(DbMetaDataCollectionNames.DataTypes);
+                try
+                {
+                    return connection.GetSchema(DbMetaDataCollectionNames.DataTypes);
+                }
+                catch (SqlException ex) when (ex.Number == DeadlockVictim && attempt < MaxAttempts)
+                {
+                    Thread.Sleep(GetRetryDelay(attempt));
+                }
             }
-            catch (SqlException ex) when (ex.Number == DeadlockVictim && attempt < MaxAttempts)
-            {
-                Thread.Sleep(GetRetryDelay(attempt));
-            }
+        }
+        finally
+        {
+            Execute(connection, RestoreDeadlockPriority);
         }
     }
 
@@ -46,17 +65,44 @@ internal static class DataTypesSchemaReader
     /// <returns>The complete DataTypes collection for the negotiated connection.</returns>
     internal static async Task<DataTable> ReadAsync(SqlConnection connection)
     {
-        for (int attempt = 1; ; attempt++)
+        await ExecuteAsync(connection, RaiseDeadlockPriority);
+        try
         {
-            try
+            for (int attempt = 1; ; attempt++)
             {
-                return await connection.GetSchemaAsync(DbMetaDataCollectionNames.DataTypes);
-            }
-            catch (SqlException ex) when (ex.Number == DeadlockVictim && attempt < MaxAttempts)
-            {
-                await Task.Delay(GetRetryDelay(attempt));
+                try
+                {
+                    return await connection.GetSchemaAsync(DbMetaDataCollectionNames.DataTypes);
+                }
+                catch (SqlException ex) when (ex.Number == DeadlockVictim && attempt < MaxAttempts)
+                {
+                    await Task.Delay(GetRetryDelay(attempt));
+                }
             }
         }
+        finally
+        {
+            await ExecuteAsync(connection, RestoreDeadlockPriority);
+        }
+    }
+
+    /// <summary>Runs a session-level SET statement synchronously.</summary>
+    /// <param name="connection">The open connection whose session is changed.</param>
+    /// <param name="statement">The SET statement to run.</param>
+    private static void Execute(SqlConnection connection, string statement)
+    {
+        using SqlCommand command = new(statement, connection);
+        command.ExecuteNonQuery();
+    }
+
+    /// <summary>Runs a session-level SET statement asynchronously.</summary>
+    /// <param name="connection">The open connection whose session is changed.</param>
+    /// <param name="statement">The SET statement to run.</param>
+    /// <returns>A task that completes when the statement has run.</returns>
+    private static async Task ExecuteAsync(SqlConnection connection, string statement)
+    {
+        using SqlCommand command = new(statement, connection);
+        await command.ExecuteNonQueryAsync();
     }
 
     /// <summary>
