@@ -28,7 +28,7 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
             using (SqlCommand dstCmd = dstConn.CreateCommand())
             {
                 dstConn.Open();
-                using SqlTransaction txn = dstConn.BeginTransaction();
+                using RollbackTransaction txn = new RollbackTransaction(dstConn);
                 dstCmd.Transaction = txn;
                 Helpers.TryExecute(dstCmd, initialQuery);
 
@@ -38,22 +38,14 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
                     srcConn.Open();
                     using (DbDataReader reader = srcCmd.ExecuteReader())
                     {
-                        using (SqlBulkCopy bulkcopy = new SqlBulkCopy(
-                            dstConn, SqlBulkCopyOptions.CheckConstraints, txn))
+                        using (SqlBulkCopy bulkcopy = new(dstConn, SqlBulkCopyOptions.CheckConstraints, txn))
                         {
-                            try
-                            {
-                                bulkcopy.DestinationTableName = dstTable;
-                                bulkcopy.ColumnMappings.Add(0, 2);
-                                bulkcopy.ColumnMappings.Add(2, 0);
-                                bulkcopy.ColumnOrderHints.Add("CustomerID", SortOrder.Ascending);
-                                bulkcopy.ColumnOrderHints.Add("ContactName", SortOrder.Descending);
-                                bulkcopy.WriteToServer(reader);
-                            }
-                            finally
-                            {
-                                txn.Rollback();
-                            }
+                            bulkcopy.DestinationTableName = dstTable;
+                            bulkcopy.ColumnMappings.Add(0, 2);
+                            bulkcopy.ColumnMappings.Add(2, 0);
+                            bulkcopy.ColumnOrderHints.Add("CustomerID", SortOrder.Ascending);
+                            bulkcopy.ColumnOrderHints.Add("ContactName", SortOrder.Descending);
+                            bulkcopy.WriteToServer(reader);
                         }
                     }
                 }

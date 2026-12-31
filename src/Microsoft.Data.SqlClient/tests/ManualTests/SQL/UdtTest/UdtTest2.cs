@@ -90,32 +90,30 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             {
                 conn.Open();
 
-                cmd.Transaction = conn.BeginTransaction();
+                using RollbackTransaction txn = new RollbackTransaction(conn);
+                cmd.Transaction = txn;
+
                 cmd.CommandText = "create table " + tableName + " (name nvarchar(30), address Address)";
                 cmd.ExecuteNonQuery();
+
                 cmd.CommandText = "create proc " + spInsertCustomer + "(@name nvarchar(30), @addr Address OUTPUT)" + " AS insert into " + tableName + " values (@name, @addr)";
                 cmd.ExecuteNonQuery();
-                try
-                {
-                    cmd.CommandText = spInsertCustomer;
-                    cmd.CommandType = CommandType.StoredProcedure;
 
-                    SqlParameter pName = cmd.Parameters.Add("@fname", SqlDbType.NVarChar, 20);
-                    SqlParameter p = cmd.Parameters.Add("@addr", SqlDbType.Udt);
+                cmd.CommandText = spInsertCustomer;
+                cmd.CommandType = CommandType.StoredProcedure;
 
-                    Address addr = Address.Parse("customer whose name is address");
-                    p.UdtTypeName = "UdtTestDb.dbo.Address";
-                    p.Value = addr;
-                    pName.Value = addr;
+                SqlParameter pName = cmd.Parameters.Add("@fname", SqlDbType.NVarChar, 20);
+                SqlParameter p = cmd.Parameters.Add("@addr", SqlDbType.Udt);
 
-                    AssertUtilities.Throws<InvalidCastException>(
-                        () => cmd.ExecuteReader(),
-                        "Failed to convert parameter value from a Address to a String.");
-                }
-                finally
-                {
-                    cmd.Transaction.Rollback();
-                }
+                Address addr = Address.Parse("customer whose name is address");
+                p.UdtTypeName = "UdtTestDb.dbo.Address";
+                p.Value = addr;
+                pName.Value = addr;
+
+                AssertUtilities.Throws<InvalidCastException>(
+                    () => cmd.ExecuteReader(),
+                    "Failed to convert parameter value from a Address to a String.");
+
             }
         }
 
@@ -149,7 +147,8 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             {
                 conn.Open();
 
-                cmd.Transaction = conn.BeginTransaction();
+                using RollbackTransaction txn = new(conn);
+                cmd.Transaction = txn;
                 cmd.CommandText = "create table " + tableName + " (name nvarchar(30), address Address)";
                 cmd.ExecuteNonQuery();
 
@@ -158,26 +157,20 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                 // insert into customers values (@name, @addr)
                 cmd.CommandText = "create proc " + spInsertCustomer + " (@name nvarchar(30), @addr Address OUTPUT)" + " AS insert into " + tableName + " values (@name, @addr)";
                 cmd.ExecuteNonQuery();
-                try
-                {
-                    cmd.CommandText = spInsertCustomer;
-                    cmd.CommandType = CommandType.StoredProcedure;
 
-                    Address addr = Address.Parse("123 baker st || Redmond");
-                    SqlParameter pName = cmd.Parameters.Add("@name", SqlDbType.NVarChar, 20);
-                    SqlParameter p = cmd.Parameters.Add("@addr", SqlDbType.Udt);
+                cmd.CommandText = spInsertCustomer;
+                cmd.CommandType = CommandType.StoredProcedure;
 
-                    p.UdtTypeName = "UdtTestDb.dbo.Address";
-                    p.Value = Address.Null;
-                    pName.Value = "john";
-                    cmd.ExecuteNonQuery();
+                Address addr = Address.Parse("123 baker st || Redmond");
+                SqlParameter pName = cmd.Parameters.Add("@name", SqlDbType.NVarChar, 20);
+                SqlParameter p = cmd.Parameters.Add("@addr", SqlDbType.Udt);
 
-                    Assert.Equal(Address.Null.ToString(), p.Value.ToString());
-                }
-                finally
-                {
-                    cmd.Transaction.Rollback();
-                }
+                p.UdtTypeName = "UdtTestDb.dbo.Address";
+                p.Value = Address.Null;
+                pName.Value = "john";
+                cmd.ExecuteNonQuery();
+
+                Assert.Equal(Address.Null.ToString(), p.Value.ToString());
             }
         }
 
@@ -192,36 +185,33 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             {
                 conn.Open();
 
-                cmd.Transaction = conn.BeginTransaction();
+                using RollbackTransaction txn = new(conn);
+                cmd.Transaction = txn;
+
                 cmd.CommandText = "create table " + tableName + " (name nvarchar(30), address Address)";
                 cmd.ExecuteNonQuery();
+
                 cmd.CommandText = "create proc " + spInsertCustomer + "(@name nvarchar(30), @addr Address OUTPUT)" + " AS insert into " + tableName + " values (@name, @addr)";
                 cmd.ExecuteNonQuery();
-                try
+
+                cmd.CommandText = spInsertCustomer;
+                cmd.CommandType = CommandType.StoredProcedure;
+
+                SqlParameter pName = cmd.Parameters.Add("@name", SqlDbType.NVarChar, 20);
+                SqlParameter p = cmd.Parameters.Add("@addr", SqlDbType.Udt);
+
+                p.UdtTypeName = "UdtTestDb.dbo.Address";
+                p.Value = null;
+                pName.Value = "john";
+
+                string spInsertCustomerNoBrackets = spInsertCustomer;
+                if (spInsertCustomer.StartsWith("[", StringComparison.Ordinal) && spInsertCustomer.EndsWith("]", StringComparison.Ordinal))
                 {
-                    cmd.CommandText = spInsertCustomer;
-                    cmd.CommandType = CommandType.StoredProcedure;
-
-                    SqlParameter pName = cmd.Parameters.Add("@name", SqlDbType.NVarChar, 20);
-                    SqlParameter p = cmd.Parameters.Add("@addr", SqlDbType.Udt);
-
-                    p.UdtTypeName = "UdtTestDb.dbo.Address";
-                    p.Value = null;
-                    pName.Value = "john";
-
-                    string spInsertCustomerNoBrackets = spInsertCustomer;
-                    if (spInsertCustomer.StartsWith("[", StringComparison.Ordinal) && spInsertCustomer.EndsWith("]", StringComparison.Ordinal))
-                    {
-                        spInsertCustomerNoBrackets = spInsertCustomer.Substring(1, spInsertCustomer.Length - 2);
-                    }
-
-                    string errorMsg = $"Procedure or function '{spInsertCustomerNoBrackets}' expects parameter '@addr', which was not supplied.";
-                    AssertUtilities.Throws<SqlException>(() => cmd.ExecuteNonQuery(), errorMsg);
+                    spInsertCustomerNoBrackets = spInsertCustomer.Substring(1, spInsertCustomer.Length - 2);
                 }
-                finally
-                {
-                    cmd.Transaction.Rollback();
-                }
+
+                string errorMsg = $"Procedure or function '{spInsertCustomerNoBrackets}' expects parameter '@addr', which was not supplied.";
+                AssertUtilities.Throws<SqlException>(() => cmd.ExecuteNonQuery(), errorMsg);
             }
         }
 
@@ -232,12 +222,11 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             string tableName = NameUtilities.GenerateLongName("UdtTest2");
 
             using (SqlConnection conn = new SqlConnection(_connStr))
+            using (SqlCommand cmd = conn.CreateCommand())
             {
                 conn.Open();
 
-                SqlTransaction tx = conn.BeginTransaction();
-                SqlCommand cmd = conn.CreateCommand();
-
+                using RollbackTransaction tx = new RollbackTransaction(conn);
                 cmd.Transaction = tx;
 
                 // create the table
@@ -247,39 +236,33 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                 // create sp
                 cmd.CommandText = "create proc " + spInsertCity + "(@name sysname, @location Point OUTPUT)" + " AS insert into " + tableName + " values (@name, @location)";
                 cmd.ExecuteNonQuery();
-                try
+
+                cmd.CommandText = spInsertCity;
+                cmd.CommandType = CommandType.StoredProcedure;
+
+                SqlParameter pName = cmd.Parameters.Add("@name", SqlDbType.NVarChar, 20);
+                SqlParameter p = cmd.Parameters.Add("@location", SqlDbType.Udt);
+
+                Point pt = new Point(100, 100);
+                p.UdtTypeName = "Point";
+                p.Direction = ParameterDirection.InputOutput;
+                p.Value = pt;
+                pName.Value = "newcity";
+
+                cmd.ExecuteNonQuery();
+                Assert.Equal("141.42135623731", ((Point)p.Value).Distance().ToString());
+                AssertUtilities.Equals(
+                    "141.42135623731",
+                    ((Point)p.Value).Distance().ToString(),
+                    "Unexpected distance value after reading out param again.");
+
+                cmd.Parameters.Clear();
+                cmd.CommandType = CommandType.Text;
+                cmd.CommandText = "select * from " + tableName;
+                using (SqlDataReader reader = cmd.ExecuteReader())
                 {
-                    cmd.CommandText = spInsertCity;
-                    cmd.CommandType = CommandType.StoredProcedure;
-
-                    SqlParameter pName = cmd.Parameters.Add("@name", SqlDbType.NVarChar, 20);
-                    SqlParameter p = cmd.Parameters.Add("@location", SqlDbType.Udt);
-
-                    Point pt = new Point(100, 100);
-                    p.UdtTypeName = "Point";
-                    p.Direction = ParameterDirection.InputOutput;
-                    p.Value = pt;
-                    pName.Value = "newcity";
-
-                    cmd.ExecuteNonQuery();
-                    Assert.Equal("141.42135623731", ((Point)p.Value).Distance().ToString());
-                    AssertUtilities.Equals(
-                        "141.42135623731",
-                        ((Point)p.Value).Distance().ToString(),
-                        "Unexpected distance value after reading out param again.");
-
-                    cmd.Parameters.Clear();
-                    cmd.CommandType = CommandType.Text;
-                    cmd.CommandText = "select * from " + tableName;
-                    using (SqlDataReader reader = cmd.ExecuteReader())
-                    {
-                        string expectedValue = "   newcity, p.X = 100, p.Y = 100, p.Distance() = 141.42135623731" + Environment.NewLine;
-                        Assert.Equal(expectedValue, UdtTestHelpers.DumpReaderString(reader, false));
-                    }
-                }
-                finally
-                {
-                    tx.Rollback();
+                    string expectedValue = "   newcity, p.X = 100, p.Y = 100, p.Distance() = 141.42135623731" + Environment.NewLine;
+                    Assert.Equal(expectedValue, UdtTestHelpers.DumpReaderString(reader, false));
                 }
             }
         }
@@ -582,36 +565,31 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             table.Rows.Add("john", addr);
 
             using (SqlConnection connection = new SqlConnection(_connStr))
+            using (SqlCommand cmd = connection.CreateCommand())
             {
                 connection.Open();
-                using (SqlTransaction transaction = connection.BeginTransaction())
-                using (SqlCommand cmd = new SqlCommand(sprocName, connection, transaction))
-                {
-                    try
-                    {
-                        cmd.CommandType = CommandType.StoredProcedure;
 
-                        SqlCommandBuilder.DeriveParameters(cmd);
+                using RollbackTransaction txn = new(connection);
+                cmd.Transaction = txn;
 
-                        Assert.NotNull(cmd.Parameters);
-                        Assert.Equal(2, cmd.Parameters.Count); // [return_value, table]
+                cmd.CommandText = sprocName;
+                cmd.CommandType = CommandType.StoredProcedure;
 
-                        SqlParameter p = cmd.Parameters[1];
+                SqlCommandBuilder.DeriveParameters(cmd);
 
-                        Assert.Equal(customerParameterName, p.ParameterName);
-                        Assert.Equal(SqlDbType.Structured, p.SqlDbType);
-                        Assert.Equal(customerAddressTypeIncorrectName, p.TypeName); // the 3 part name is incorrect but needs to be maintained for compatibility
-                        p.Value = table;
+                Assert.NotNull(cmd.Parameters);
+                Assert.Equal(2, cmd.Parameters.Count); // [return_value, table]
 
-                        cmd.ExecuteNonQuery();
+                SqlParameter p = cmd.Parameters[1];
 
-                        Assert.Equal(customerAddressTypeCorrectedName, p.TypeName); // check that the auto fix has been applied correctly
-                    }
-                    finally
-                    {
-                        transaction.Rollback();
-                    }
-                }
+                Assert.Equal(customerParameterName, p.ParameterName);
+                Assert.Equal(SqlDbType.Structured, p.SqlDbType);
+                Assert.Equal(customerAddressTypeIncorrectName, p.TypeName); // the 3 part name is incorrect but needs to be maintained for compatibility
+                p.Value = table;
+
+                cmd.ExecuteNonQuery();
+
+                Assert.Equal(customerAddressTypeCorrectedName, p.TypeName); // check that the auto fix has been applied correctly
             }
         }
 
@@ -634,39 +612,31 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             table.Rows.Add("john", addr);
 
             using (SqlConnection connection = new SqlConnection(_connStr))
+            using (SqlCommand cmd = connection.CreateCommand())
             {
                 connection.Open();
-                using (SqlTransaction transaction = connection.BeginTransaction())
-                using (SqlCommand cmd = new SqlCommand(sprocName, connection, transaction))
-                {
-                    try
-                    {
-                        cmd.CommandType = CommandType.StoredProcedure;
 
-                        SqlCommandBuilder.DeriveParameters(cmd);
+                using RollbackTransaction txn = new(connection);
+                cmd.Transaction = txn;
 
-                        Assert.NotNull(cmd.Parameters);
-                        Assert.Equal(2, cmd.Parameters.Count); // [return_value, table]
+                cmd.CommandType = CommandType.StoredProcedure;
+                cmd.CommandText = sprocName;
 
-                        SqlParameter p = cmd.Parameters[1];
+                SqlCommandBuilder.DeriveParameters(cmd);
 
-                        Assert.Equal(customerParameterName, p.ParameterName);
-                        Assert.Equal(SqlDbType.Structured, p.SqlDbType);
-                        Assert.Equal(customerAddressTypeIncorrectName, p.TypeName); // the 3 part name is incorrect but needs to be maintained for compatibility
-                        p.Value = table;
+                Assert.NotNull(cmd.Parameters);
+                Assert.Equal(2, cmd.Parameters.Count); // [return_value, table]
 
-                        p.TypeName = customerAddressTypeIncorrectName; // force using the incorrect name by manually setting it
+                SqlParameter p = cmd.Parameters[1];
 
-                        SqlException exception = Assert.Throws<SqlException>(
-                            () => cmd.ExecuteNonQuery()
-                        );
-                        Assert.Contains("Database name is not allowed", exception.Message);
-                    }
-                    finally
-                    {
-                        transaction.Rollback();
-                    }
-                }
+                Assert.Equal(customerParameterName, p.ParameterName);
+                Assert.Equal(SqlDbType.Structured, p.SqlDbType);
+                Assert.Equal(customerAddressTypeIncorrectName, p.TypeName); // the 3 part name is incorrect but needs to be maintained for compatibility
+                p.Value = table;
+
+                p.TypeName = customerAddressTypeIncorrectName; // force using the incorrect name by manually setting it
+
+                AssertUtilities.Throws<SqlException>(() => cmd.ExecuteNonQuery(), "Database name is not allowed");
             }
         }
     }

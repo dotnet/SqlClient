@@ -4,6 +4,7 @@
 
 using System.Data.Common;
 using Microsoft.Data.SqlClient.ManualTesting.Tests;
+using Microsoft.Data.SqlClient.TestCommon;
 using Microsoft.Data.SqlClient.TestCommon.DatabaseObjects;
 using Xunit;
 
@@ -30,26 +31,20 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
 
                     using (DbDataReader reader = srcCmd.ExecuteReader())
                     {
-                        using SqlTransaction myTrans = dstConn.BeginTransaction();
-                        using (SqlBulkCopy bulkcopy = new SqlBulkCopy(dstConn, SqlBulkCopyOptions.Default, myTrans))
+                        using (RollbackTransaction txn = new(dstConn))
+                        using (SqlBulkCopy bulkcopy = new SqlBulkCopy(dstConn, SqlBulkCopyOptions.Default, txn))
                         {
                             bulkcopy.DestinationTableName = dstTable.Name;
                             SqlBulkCopyColumnMappingCollection ColumnMappings = bulkcopy.ColumnMappings;
 
-                            try
+                            bulkcopy.WriteToServer(reader);
+                            using SqlCommand myCmd = dstConn.CreateCommand();
+                            myCmd.CommandText = "select * from " + dstTable.Name;
+                            myCmd.Transaction = txn;
+
+                            using (DbDataReader reader1 = myCmd.ExecuteReader())
                             {
-                                bulkcopy.WriteToServer(reader);
-                                using SqlCommand myCmd = dstConn.CreateCommand();
-                                myCmd.CommandText = "select * from " + dstTable.Name;
-                                myCmd.Transaction = myTrans;
-                                using (DbDataReader reader1 = myCmd.ExecuteReader())
-                                {
-                                    Assert.True(reader1.HasRows, "Expected reader to have rows.");
-                                }
-                            }
-                            finally
-                            {
-                                myTrans.Rollback();
+                                Assert.True(reader1.HasRows, "Expected reader to have rows.");
                             }
                         }
 

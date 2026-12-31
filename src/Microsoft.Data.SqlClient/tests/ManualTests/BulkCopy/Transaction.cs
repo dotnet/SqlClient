@@ -36,15 +36,8 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
                         bulkcopy.DestinationTableName = dstTable.Name;
                         SqlBulkCopyColumnMappingCollection ColumnMappings = bulkcopy.ColumnMappings;
 
-                        using SqlTransaction myTrans = dstConn.BeginTransaction();
-                        try
-                        {
-                            AssertUtilities.Throws<InvalidOperationException>(() => bulkcopy.WriteToServer(reader));
-                        }
-                        finally
-                        {
-                            myTrans.Rollback();
-                        }
+                        using RollbackTransaction txn = new(dstConn);
+                        AssertUtilities.Throws<InvalidOperationException>(() => bulkcopy.WriteToServer(reader));
                     }
                 }
             }

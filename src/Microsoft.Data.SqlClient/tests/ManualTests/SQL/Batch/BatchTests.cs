@@ -8,6 +8,7 @@ using System.Data;
 using System.Data.Common;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Data.SqlClient.TestCommon;
 using Microsoft.Data.SqlClient.TestCommon.DatabaseObjects;
 using Xunit;
 
@@ -164,15 +165,17 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             int resultCount = 0;
             int rowCount = 0;
             var dbProviderFactory = SqlClientFactory.Instance;
-            #if NET
+
+#if NET
             DbBatch batch = dbProviderFactory.CreateBatch();
             #else
             SqlBatch batch = new SqlBatch();
             #endif
+
             using (var connection = DataTestUtility.CreateConnection())
             {
                 connection.Open();
-                using (var transaction = connection.BeginTransaction())
+                using (var transaction = new RollbackTransaction(connection))
                 {
                     {
                         DbParameter p1 = dbProviderFactory.CreateParameter();
@@ -181,11 +184,13 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                         p2.ParameterName = "@p2";
                         p1.Value = 50.0f;
                         p2.Value = 10248;
+
                         #if NET
                         DbBatchCommand command = dbProviderFactory.CreateBatchCommand();
                         #else
                         SqlBatchCommand command = new SqlBatchCommand();
                         #endif
+
                         command.CommandText = "UPDATE Orders SET Freight=@p1 WHERE OrderID=@p2";
                         command.Parameters.Add(p1);
                         command.Parameters.Add(p2);
@@ -196,11 +201,13 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                         DbParameter parameter = dbProviderFactory.CreateParameter();
                         parameter.ParameterName = "@p4";
                         parameter.Value = 10248;
+
                         #if NET
                         DbBatchCommand command = dbProviderFactory.CreateBatchCommand();
                         #else
                         SqlBatchCommand command = new SqlBatchCommand();
                         #endif
+
                         command.CommandText = $"SELECT Freight FROM Orders WHERE OrderID={parameter.ParameterName}";
                         command.Parameters.Add(parameter);
                         batch.BatchCommands.Add(command);
@@ -209,25 +216,18 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                     batch.Connection = connection;
                     batch.Transaction = transaction;
 
-                    try
+                    using (var reader = batch.ExecuteReader())
                     {
-                        using (var reader = batch.ExecuteReader())
+                        do
                         {
-                            do
+                            resultCount += 1;
+                            while (reader.Read())
                             {
-                                resultCount += 1;
-                                while (reader.Read())
-                                {
-                                    foundFreight = reader.GetDecimal(0);
-                                    rowCount += 1;
-                                }
+                                foundFreight = reader.GetDecimal(0);
+                                rowCount += 1;
                             }
-                            while (reader.NextResult());
                         }
-                    }
-                    finally
-                    {
-                        transaction.Rollback();
+                        while (reader.NextResult());
                     }
                 }
             }
@@ -252,7 +252,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             using (var connection = DataTestUtility.CreateConnection())
             {
                 connection.Open();
-                using (var transaction = connection.BeginTransaction())
+                using (var transaction = new RollbackTransaction(connection))
                 {
                     var batch = new SqlBatch
                     {
@@ -300,10 +300,6 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                         {
                             exception = sqlex;
                         }
-                        finally
-                        {
-                            transaction.Rollback();
-                        }
                     }
                 }
             }
@@ -319,28 +315,22 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             using (var connection = DataTestUtility.CreateConnection())
             {
                 connection.Open();
-                using (var transaction = connection.BeginTransaction())
+                using (var transaction = new RollbackTransaction(connection))
                 {
-                    using (var batch = new SqlBatch
+                    using SqlBatch batch = new SqlBatch
                     {
                         Connection = connection,
                         Transaction = transaction,
                         BatchCommands = { new SqlBatchCommand("RAISERROR ( 'an intentional error occured.', 15, 1)") }
-                    }
-                    )
+                    };
+
+                    try
                     {
-                        try
-                        {
-                            batch.ExecuteNonQuery();
-                        }
-                        catch (SqlException sqlex)
-                        {
-                            exception = sqlex;
-                        }
-                        finally
-                        {
-                            transaction.Rollback();
-                        }
+                        batch.ExecuteNonQuery();
+                    }
+                    catch (SqlException sqlex)
+                    {
+                        exception = sqlex;
                     }
                 }
             }
@@ -356,7 +346,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             using (var connection = DataTestUtility.CreateConnection())
             {
                 connection.Open();
-                using (var transaction = connection.BeginTransaction())
+                using (var transaction = new RollbackTransaction(connection))
                 using (var command = new SqlCommand("RAISERROR ( 'an intentional error occured.', 15, 1)", connection, transaction))
                 {
                     try
@@ -366,10 +356,6 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                     catch (SqlException sqlex)
                     {
                         exception = sqlex;
-                    }
-                    finally
-                    {
-                        transaction.Rollback();
                     }
                 }
             }
@@ -453,25 +439,20 @@ END"))
                     }
                 }
             };
+
             using (var connection = DataTestUtility.CreateConnection())
             {
                 connection.Open();
-                using (var transaction = connection.BeginTransaction())
+                using (var transaction = new RollbackTransaction(connection))
                 {
-
                     batch.Connection = connection;
                     batch.Transaction = transaction;
 
-                    try
-                    {
-                        count = batch.ExecuteNonQuery();
-                    }
-                    finally
-                    {
-                        transaction.Rollback();
-                    }
+
+                    count = batch.ExecuteNonQuery();
                 }
             }
+
             Assert.Equal(3, batch.Commands.Count);
             Assert.Equal(2, count);
             Assert.Equal(1, batch.Commands[0].RecordsAffected);
@@ -517,20 +498,12 @@ END"))
             using (var connection = DataTestUtility.CreateConnection())
             {
                 await connection.OpenAsync();
-                using (var transaction = connection.BeginTransaction())
+                using (var transaction = new RollbackTransaction(connection))
                 {
-
                     batch.Connection = connection;
-                    batch.Transaction = (SqlTransaction)transaction;
+                    batch.Transaction = transaction;
 
-                    try
-                    {
-                        count = await batch.ExecuteNonQueryAsync();
-                    }
-                    finally
-                    {
-                        transaction.Rollback();
-                    }
+                    count = await batch.ExecuteNonQueryAsync();
                 }
             }
 
