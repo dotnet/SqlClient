@@ -140,6 +140,8 @@ namespace Microsoft.Data.SqlClient.UnitTests.ManagedSni
         [Theory]
         [InlineData(0)]
         [InlineData(1000)]
+        // CI: The server's first read after TLS negotiation threw OperationCanceledException.
+        [Trait("category", "flaky")]
         public async Task OpenAsync_Tds8Negotiated_SendsPrelogin(int handshakeDelayMilliseconds)
         {
             // Arrange
