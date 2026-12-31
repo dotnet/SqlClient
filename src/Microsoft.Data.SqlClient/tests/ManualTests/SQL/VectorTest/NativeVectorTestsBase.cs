@@ -8,7 +8,7 @@ using System.Data;
 using System.Data.SqlTypes;
 using System.Text.Json;
 using System.Threading.Tasks;
-using Microsoft.Data.SqlClient.Tests.Common.Fixtures.DatabaseObjects;
+using Microsoft.Data.SqlClient.TestCommon.DatabaseObjects;
 using Microsoft.Data.SqlTypes;
 using Xunit;
 
@@ -132,8 +132,9 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests.SQL.VectorTest
             {
                 _vectorTable = new Table(_managementConnection, "VectorTestTable", tableDefinition);
                 _bulkCopySourceTable = new Table(_managementConnection, "VectorBulkCopyTestTable", tableDefinition);
-                _vectorProcedure = new StoredProcedure(_managementConnection,
-                    prefix: "VectorsAsVarcharSp",
+                _vectorProcedure = new StoredProcedure(
+                    _managementConnection,
+                    namePrefix: "VectorsAsVarcharSp",
                     definition: $@"
                 {VectorParameterName} vector({vectorDimensions}, {TestDataInstance.SqlServerTypeName}),   -- Input: Serialized TElement[] as JSON string
                 {VectorOutputParameterName} vector({vectorDimensions}, {TestDataInstance.SqlServerTypeName}) OUTPUT  -- Output: Echoed back from latest inserted row

@@ -3,8 +3,7 @@
 // See the LICENSE file in the project root for more information.
 
 using System.Data;
-using System.Text;
-using Microsoft.Data.SqlClient.Tests.Common.Fixtures.DatabaseObjects;
+using Microsoft.Data.SqlClient.TestCommon.DatabaseObjects;
 
 namespace Microsoft.Data.SqlClient.PerformanceTests
 {

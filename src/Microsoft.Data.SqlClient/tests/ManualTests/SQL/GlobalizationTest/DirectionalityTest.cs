@@ -7,7 +7,7 @@ using System.Data;
 using System.IO;
 using System.Text;
 using System.Threading.Tasks;
-using Microsoft.Data.SqlClient.Tests.Common.Fixtures.DatabaseObjects;
+using Microsoft.Data.SqlClient.TestCommon.DatabaseObjects;
 using Xunit;
 
 namespace Microsoft.Data.SqlClient.ManualTesting.Tests;

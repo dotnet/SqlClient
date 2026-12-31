@@ -17,7 +17,7 @@ namespace Microsoft.Data.SqlClient.PerformanceTests.BenchmarkRunners.LargeDataRe
 /// </summary>
 public abstract class LargeDataReadRunnerBase : CommandRunnerBase
 {
-    protected Tests.Common.Fixtures.DatabaseObjects.Table _table;
+    protected TestCommon.DatabaseObjects.Table _table;
     protected SqlCommand ReadCommand { get; private set; }
     private long _bytesRead;
     private long _rowsRead;
@@ -51,7 +51,7 @@ public abstract class LargeDataReadRunnerBase : CommandRunnerBase
     [ParamsSource(nameof(ExecutedCommandBehaviors))]
     public CommandBehavior CommandBehavior { get; set; }
 
-    protected abstract Tests.Common.Fixtures.DatabaseObjects.Table CreateTable();
+    protected abstract TestCommon.DatabaseObjects.Table CreateTable();
 
     protected virtual void OnCleanup() { }
 

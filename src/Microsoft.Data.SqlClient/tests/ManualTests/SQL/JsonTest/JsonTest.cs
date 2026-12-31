@@ -12,7 +12,7 @@ using Xunit;
 using Xunit.Abstractions;
 using System.Text.Json;
 using Microsoft.Data.SqlTypes;
-using Microsoft.Data.SqlClient.Tests.Common.Fixtures.DatabaseObjects;
+using Microsoft.Data.SqlClient.TestCommon.DatabaseObjects;
 
 namespace Microsoft.Data.SqlClient.ManualTesting.Tests
 {

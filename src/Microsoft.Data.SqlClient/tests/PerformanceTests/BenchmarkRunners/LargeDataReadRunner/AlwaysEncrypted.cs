@@ -4,8 +4,8 @@
 
 using System.Collections.Generic;
 using System.Data;
+using Microsoft.Data.SqlClient.TestCommon.DatabaseObjects;
 using Microsoft.Data.SqlClient.Tests.Common.Fixtures;
-using Microsoft.Data.SqlClient.Tests.Common.Fixtures.DatabaseObjects;
 
 namespace Microsoft.Data.SqlClient.PerformanceTests.BenchmarkRunners.LargeDataReadRunner;
 
@@ -29,13 +29,13 @@ public class AlwaysEncrypted : LargeDataReadRunnerBase
         return builder;
     }
 
-    protected override Tests.Common.Fixtures.DatabaseObjects.Table CreateTable()
+    protected override TestCommon.DatabaseObjects.Table CreateTable()
     {
         _cmkCertificate = new ColumnMasterKeyCertificateFixture();
         _masterKey = new CertificateBackedColumnMasterKey(Connection, nameof(_masterKey), _cmkCertificate, false);
         _encryptionKey = new ColumnEncryptionKey(Connection, nameof(AlwaysEncrypted), _masterKey);
 
-        return new Tests.Common.Fixtures.DatabaseObjects.Table(Connection, nameof(AlwaysEncrypted),
+        return new TestCommon.DatabaseObjects.Table(Connection, nameof(AlwaysEncrypted),
             "(" +
             "Id INT IDENTITY PRIMARY KEY," +
             "Data VARBINARY(MAX) ENCRYPTED WITH" +

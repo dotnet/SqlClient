@@ -8,7 +8,7 @@ using System.Runtime.CompilerServices;
 using System.Xml;
 using System.Xml.XPath;
 using Microsoft.Data.SqlClient.Tests.Common;
-using Microsoft.Data.SqlClient.Tests.Common.Fixtures.DatabaseObjects;
+using Microsoft.Data.SqlClient.TestCommon.DatabaseObjects;
 using Xunit;
 
 #nullable enable

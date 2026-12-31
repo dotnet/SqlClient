@@ -9,7 +9,7 @@ using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using System.Threading.Tasks;
-using Microsoft.Data.SqlClient.Tests.Common.Fixtures.DatabaseObjects;
+using Microsoft.Data.SqlClient.TestCommon.DatabaseObjects;
 using Microsoft.Data.SqlTypes;
 using Xunit;
 
@@ -341,9 +341,11 @@ public sealed class VectorBulkCopySourceTests
     public async Task Utf8TextSourceAcrossDatabases(bool useAsync)
     {
         using SqlConnection destination = new(DataTestUtility.VectorFloat16ConnectionString);
-        using Table target = Table.WithName(destination,
-            $"[dbo].[VectorUtf8_{Guid.NewGuid():N}]",
-            "(Id int NOT NULL, VectorData vector(2000, float16) NULL)");
+        using Table target = new(
+            destination,
+            "VectorUtf8",
+            "(Id int NOT NULL, VectorData vector(2000, float16) NULL)",
+            schemaName: "dbo");
         SqlConnectionStringBuilder sourceBuilder = new(DataTestUtility.VectorFloat16ConnectionString)
         {
             InitialCatalog = string.Equals(destination.Database, "master",

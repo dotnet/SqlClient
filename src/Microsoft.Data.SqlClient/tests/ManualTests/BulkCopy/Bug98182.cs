@@ -4,8 +4,7 @@
 
 using System.Data.Common;
 using Microsoft.Data.SqlClient.ManualTesting.Tests;
-using Microsoft.Data.SqlClient.TestCommon;
-using Microsoft.Data.SqlClient.Tests.Common.Fixtures.DatabaseObjects;
+using Microsoft.Data.SqlClient.TestCommon.DatabaseObjects;
 using Xunit;
 
 namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
@@ -18,22 +17,18 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
         {
             string constr = DataTestUtility.TCPConnectionString;
 
-            string dstTable = NameUtilities.GenerateShortName("@SqlBulkCopyTest_Bug98182 ", escape:false);
-            string srctable = "[" + dstTable + " src]";
-            dstTable = "[" + dstTable + "]";
-
             using (SqlConnection dstConn = new SqlConnection(constr))
             using (SqlCommand dstCmd = dstConn.CreateCommand())
             {
                 dstConn.Open();
 
-                using Table srcTableObject = Table.WithName(dstConn, srctable, "([col 1] int primary key, [col 2] text)");
-                using Table dstTableObject = Table.WithName(dstConn, dstTable, "([col 1] int primary key, [col 2] text)");
+                using Table srcTableObject = new(dstConn, "@bcp_98182 src", "([col 1] int primary key, [col 2] text)");
+                using Table dstTableObject = new(dstConn, "@bcp_98182", "([col 1] int primary key, [col 2] text)");
 
-                Helpers.TryExecute(dstCmd, "insert into " + srctable + " values (33, 'Michael')");
+                Helpers.TryExecute(dstCmd, $"INSERT INTO {srcTableObject.Name} VALUES (33, 'Michael')");
 
                 using (SqlConnection srcConn = new SqlConnection(constr))
-                using (SqlCommand srcCmd = new SqlCommand(string.Format("select * from {0} ", srctable), srcConn))
+                using (SqlCommand srcCmd = new SqlCommand($"SELECT * FROM {srcTableObject.Name}", srcConn))
                 {
                     srcConn.Open();
 
@@ -41,7 +36,7 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
                     {
                         using (SqlBulkCopy bulkcopy = new SqlBulkCopy(dstConn))
                         {
-                            bulkcopy.DestinationTableName = dstTable;
+                            bulkcopy.DestinationTableName = dstTableObject.Name;
 
                             SqlBulkCopyColumnMappingCollection ColumnMappings = bulkcopy.ColumnMappings;
                             ColumnMappings.Add("[col 1]", "col 1");
@@ -51,7 +46,7 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
 
                             Assert.Equal(1, bulkcopy.RowsCopied);
                         }
-                        Helpers.VerifyResults(dstConn, dstTable, 2, 1);
+                        Helpers.VerifyResults(dstConn, dstTableObject.Name, 2, 1);
                     }
                 }
             }

@@ -7,7 +7,7 @@ using System.Data;
 using System.Data.SqlTypes;
 using System.Text.Json;
 using System.Threading.Tasks;
-using Microsoft.Data.SqlClient.Tests.Common.Fixtures.DatabaseObjects;
+using Microsoft.Data.SqlClient.TestCommon.DatabaseObjects;
 using Xunit;
 using Xunit.Abstractions;
 

@@ -34,33 +34,23 @@ public static class NameUtilities
     /// </summary>
     ///
     /// <param name="prefix">
-    /// The prefix to use when generating the unique name, truncated to at
+    /// The raw prefix to use when generating the unique name, truncated to at
     /// most 32 characters.
-    ///
-    /// This should not contain any characters that cannot be used in
-    /// database object names.  See:
-    ///
-    /// https://learn.microsoft.com/en-us/sql/relational-databases/databases/database-identifiers?view=sql-server-ver17#rules-for-regular-identifiers
     /// </param>
     ///
     /// <param name="escape">
-    /// When true, the entire generated name will be enclosed in square
-    /// brackets, for example:
+    /// When true, the generated name is quoted as a single SQL identifier,
+    /// for example:
     ///
     ///   <c>[MyPrefix_7ff01cb811f0_test_user_ci_agent_machine_name]</c>
     /// </param>
     ///
     /// <returns>
-    /// A unique database object name, no more than 96 characters long.
+    /// A unique database object name. Quoting a closing bracket adds an escape character.
     /// </returns>
     public static string GenerateLongName(string prefix, bool escape = true)
     {
         StringBuilder name = new(96);
-
-        if (escape)
-        {
-            name.Append('[');
-        }
 
         if (prefix.Length > 32)
         {
@@ -79,7 +69,7 @@ public static class NameUtilities
         int maxSuffixLength = 96 - name.Length;
         if (escape)
         {
-            --maxSuffixLength;
+            maxSuffixLength -= 2;
         }
         if (suffix.Length > maxSuffixLength)
         {
@@ -88,13 +78,11 @@ public static class NameUtilities
 
         name.Append(suffix);
 
-        if (escape)
-        {
-            name.Append(']');
-        }
-
-        return name.ToString();
+        string unescapedName = name.ToString();
+        return escape ? QuoteIdentifier(unescapedName) : unescapedName;
     }
+
+    internal static string QuoteIdentifier(string name) => "[" + name.Replace("]", "]]") + "]";
 
     /// <summary>
     /// Generate a short unique database object name, whose maximum length

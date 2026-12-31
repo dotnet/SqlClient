@@ -8,7 +8,7 @@ using System.Data;
 using System.Data.Common;
 using System.Threading;
 using System.Threading.Tasks;
-using Microsoft.Data.SqlClient.Tests.Common.Fixtures.DatabaseObjects;
+using Microsoft.Data.SqlClient.TestCommon.DatabaseObjects;
 using Xunit;
 
 namespace Microsoft.Data.SqlClient.ManualTesting.Tests
@@ -388,7 +388,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
 
             using (SqlConnection conn = DataTestUtility.CreateConnection())
             using (StoredProcedure spTestInAndOutParams = new(conn, "TestInAndOutParams", @"
-	@Input int, 
+	@Input int,
 	@InOut int OUTPUT,
 	@Output int = default OUTPUT
 AS

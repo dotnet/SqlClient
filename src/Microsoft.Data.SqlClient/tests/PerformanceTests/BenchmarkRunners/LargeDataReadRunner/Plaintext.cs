@@ -32,7 +32,7 @@ public class Plaintext : LargeDataReadRunnerBase
     /// </summary>
     public IEnumerable<int> ReadBufferBytes => [8_192, 1_048_576];
 
-    protected override Tests.Common.Fixtures.DatabaseObjects.Table CreateTable() =>
+    protected override TestCommon.DatabaseObjects.Table CreateTable() =>
         new(Connection, nameof(Plaintext), $"(Id INT IDENTITY PRIMARY KEY, Data {(Kind == DataKind.Binary ? "VARBINARY(MAX)" : "NVARCHAR(MAX)")})");
 
     /// <summary>Generates and stores plaintext on the server, avoiding client upload allocations.</summary>

@@ -18,7 +18,7 @@ using Microsoft.Data.SqlClient.TestCommon;
 using Microsoft.Data.SqlClient.Tests.Common;
 using Xunit;
 
-using CommonObjects = Microsoft.Data.SqlClient.Tests.Common.Fixtures.DatabaseObjects;
+using CommonObjects = Microsoft.Data.SqlClient.TestCommon.DatabaseObjects;
 
 namespace Microsoft.Data.SqlClient.ManualTesting.Tests.AlwaysEncrypted
 {

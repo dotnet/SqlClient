@@ -5,7 +5,7 @@
 using System;
 using System.Collections.Generic;
 using System.Data;
-using Microsoft.Data.SqlClient.Tests.Common.Fixtures.DatabaseObjects;
+using Microsoft.Data.SqlClient.TestCommon.DatabaseObjects;
 using Xunit;
 
 namespace Microsoft.Data.SqlClient.ManualTesting.Tests.AlwaysEncrypted
@@ -13,6 +13,13 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests.AlwaysEncrypted
     [Trait("Set", "AE")]
     public class ExceptionsGenericErrors : IClassFixture<ExceptionGenericErrorFixture>
     {
+        private readonly ExceptionGenericErrorFixture _fixture;
+
+        public ExceptionsGenericErrors(ExceptionGenericErrorFixture fixture)
+        {
+            _fixture = fixture;
+        }
+
         [ConditionalTheory(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringSetupForAE), nameof(DataTestUtility.IsNotAzureServer), Skip = "ActiveIssue 10036")]
         [ClassData(typeof(AEConnectionStringProvider))]
         public void TestCommandOptionWithNoTceFeature(string connectionString)
@@ -21,7 +28,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests.AlwaysEncrypted
             CertificateUtility.ChangeServerTceSetting(false, sb); // disable TCE on engine.
             using (SqlConnection conn = CertificateUtility.GetOpenConnection(false, sb, fSuppressAttestation: true))
             {
-                using (SqlCommand cmd = new SqlCommand(ExceptionGenericErrorFixture.encryptedProcedureName, conn, null, SqlCommandColumnEncryptionSetting.Enabled))
+                using (SqlCommand cmd = new SqlCommand(_fixture.EncryptedProcedureName, conn, null, SqlCommandColumnEncryptionSetting.Enabled))
                 {
                     SqlParameter param = cmd.Parameters.AddWithValue("@c1", 2);
                     cmd.CommandType = CommandType.StoredProcedure;
@@ -42,9 +49,9 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests.AlwaysEncrypted
             // Create a new SqlCommand for select and delete
             using (SqlConnection conn = CertificateUtility.GetOpenConnection(false, sb))
             {
-                using (SqlCommand cmdInsert = new SqlCommand(ExceptionGenericErrorFixture.encryptedProcedureName, conn, null, SqlCommandColumnEncryptionSetting.Enabled))
-                using (SqlCommand cmdDelete = new SqlCommand($"delete {ExceptionGenericErrorFixture.encryptedTableName} where c1 = @c1", conn, null, SqlCommandColumnEncryptionSetting.Disabled))
-                using (SqlDataAdapter adapter = new SqlDataAdapter($"select c1 from {ExceptionGenericErrorFixture.encryptedTableName}", conn))
+                using (SqlCommand cmdInsert = new SqlCommand(_fixture.EncryptedProcedureName, conn, null, SqlCommandColumnEncryptionSetting.Enabled))
+                using (SqlCommand cmdDelete = new SqlCommand($"delete {_fixture.EncryptedTableName} where c1 = @c1", conn, null, SqlCommandColumnEncryptionSetting.Disabled))
+                using (SqlDataAdapter adapter = new SqlDataAdapter($"select c1 from {_fixture.EncryptedTableName}", conn))
                 {
                     cmdInsert.CommandType = CommandType.StoredProcedure;
                     cmdInsert.Parameters.Add("@c1", SqlDbType.Int, 4, "c1");
@@ -81,12 +88,12 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests.AlwaysEncrypted
             SqlConnectionStringBuilder sb = new SqlConnectionStringBuilder(connectionString);
             using (SqlConnection conn = CertificateUtility.GetOpenConnection(false, sb))
             {
-                using (SqlCommand cmd = new SqlCommand(ExceptionGenericErrorFixture.encryptedProcedureName, conn))
+                using (SqlCommand cmd = new SqlCommand(_fixture.EncryptedProcedureName, conn))
                 {
                     SqlParameter param = cmd.Parameters.AddWithValue("@c1", 2);
                     param.ForceColumnEncryption = true;
                     cmd.CommandType = CommandType.StoredProcedure;
-                    string expectedErrorMessage = $"Cannot set ForceColumnEncryption(true) for SqlParameter '@c1' because encryption is not enabled for the statement or procedure '{ExceptionGenericErrorFixture.encryptedProcedureName}'.";
+                    string expectedErrorMessage = $"Cannot set ForceColumnEncryption(true) for SqlParameter '@c1' because encryption is not enabled for the statement or procedure '{_fixture.EncryptedProcedureName}'.";
                     InvalidOperationException e = Assert.Throws<InvalidOperationException>(() => cmd.ExecuteNonQuery());
                     Assert.Contains(expectedErrorMessage, e.Message);
                 }
@@ -100,12 +107,12 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests.AlwaysEncrypted
             SqlConnectionStringBuilder sb = new SqlConnectionStringBuilder(connectionString);
             using (SqlConnection conn = CertificateUtility.GetOpenConnection(true, sb))
             {
-                using (SqlCommand cmd = new SqlCommand(ExceptionGenericErrorFixture.encryptedProcedureName, conn))
+                using (SqlCommand cmd = new SqlCommand(_fixture.EncryptedProcedureName, conn))
                 {
                     SqlParameter param = cmd.Parameters.AddWithValue("@c1", 2);
                     param.ForceColumnEncryption = true;
                     cmd.CommandType = CommandType.StoredProcedure;
-                    string expectedErrorMessage = $"Cannot execute statement or procedure '{ExceptionGenericErrorFixture.encryptedProcedureName}' because ForceColumnEncryption(true) was set for SqlParameter '@c1' and the database expects this parameter to be sent as plaintext. This may be due to a configuration error.";
+                    string expectedErrorMessage = $"Cannot execute statement or procedure '{_fixture.EncryptedProcedureName}' because ForceColumnEncryption(true) was set for SqlParameter '@c1' and the database expects this parameter to be sent as plaintext. This may be due to a configuration error.";
                     InvalidOperationException e = Assert.Throws<InvalidOperationException>(() => cmd.ExecuteNonQuery());
                     Assert.Contains(expectedErrorMessage, e.Message);
                 }
@@ -113,10 +120,13 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests.AlwaysEncrypted
         }
     }
 
+    /// <summary>
+    /// Creates the same table and procedure names in each database used by the encryption tests.
+    /// </summary>
     public sealed class ExceptionGenericErrorFixture : IDisposable
     {
-        static public string encryptedTableName;
-        static public string encryptedProcedureName;
+        public string EncryptedTableName { get; } = DatabaseHelper.GenerateUniqueName("encrypted");
+        public string EncryptedProcedureName { get; } = DatabaseHelper.GenerateUniqueName("encrypted_sproc");
 
         private readonly List<IDisposable> _databaseObjects = new();
         private readonly List<SqlConnection> _connections = new();
@@ -141,27 +151,26 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests.AlwaysEncrypted
 
         private void CreateAndPopulateSimpleTable()
         {
-            encryptedTableName = DatabaseHelper.GenerateUniqueName("encrypted");
-            encryptedProcedureName = DatabaseHelper.GenerateUniqueName("encrypted");
-
-            // The same table and procedure name has to exist behind every AE connection string, so
-            //   the objects are created with an explicit name rather than a generated one, and the
-            //   connection each was created on is held open for the lifetime of the fixture.
+            // All Always Encrypted connection strings use the same object names. Keep the setup
+            // connections open for the lifetime of the fixture so it can clean up on each target.
             foreach (string connectionStr in DataTestUtility.AEConnStringsSetup)
             {
                 SqlConnection conn = CertificateUtility.GetOpenConnection(false, new SqlConnectionStringBuilder(connectionStr));
                 _connections.Add(conn);
 
-                _databaseObjects.Add(Table.WithName(conn, encryptedTableName, "(c1 int)"));
+                Table table = Table.WithName(conn, EncryptedTableName, "(c1 int)");
+                _databaseObjects.Add(table);
 
-                using (SqlCommand cmdInsert = new SqlCommand($"insert into {encryptedTableName} values(1)", conn))
+                using (SqlCommand cmdInsert = new SqlCommand($"insert into {table.Name} values(1)", conn))
                 {
                     cmdInsert.CommandType = CommandType.Text;
                     cmdInsert.ExecuteNonQuery();
                 }
 
                 _databaseObjects.Add(StoredProcedure.WithName(
-                    conn, encryptedProcedureName, $"(@c1 int) as insert into {encryptedTableName} values (@c1)"));
+                    conn,
+                    EncryptedProcedureName,
+                    $"(@c1 int) as insert into {table.Name} values (@c1)"));
             }
         }
 

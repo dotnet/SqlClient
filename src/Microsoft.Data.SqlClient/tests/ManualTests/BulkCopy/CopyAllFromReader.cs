@@ -6,8 +6,7 @@ using System.Collections;
 using System.Data.Common;
 using System.Diagnostics;
 using Microsoft.Data.SqlClient.ManualTesting.Tests;
-using Microsoft.Data.SqlClient.TestCommon;
-using Microsoft.Data.SqlClient.Tests.Common.Fixtures.DatabaseObjects;
+using Microsoft.Data.SqlClient.TestCommon.DatabaseObjects;
 using Xunit;
 
 namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy

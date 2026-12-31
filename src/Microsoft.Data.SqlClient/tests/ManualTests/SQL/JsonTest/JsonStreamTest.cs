@@ -6,8 +6,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Data;
-using System.Linq;
-using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Threading.Tasks;
@@ -15,7 +13,7 @@ using Xunit;
 using Xunit.Abstractions;
 using Microsoft.Data.SqlClient.ManualTesting.Tests.SQL.JsonTest;
 using Microsoft.Data.SqlClient.TestCommon;
-using Microsoft.Data.SqlClient.Tests.Common.Fixtures.DatabaseObjects;
+using Microsoft.Data.SqlClient.TestCommon.DatabaseObjects;
 
 
 namespace Microsoft.Data.SqlClient.ManualTesting.Tests

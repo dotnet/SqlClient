@@ -8,7 +8,7 @@ using System.Data;
 using System.Globalization;
 using System.Threading;
 using Microsoft.Data.SqlClient.Server;
-using Microsoft.Data.SqlClient.Tests.Common.Fixtures.DatabaseObjects;
+using Microsoft.Data.SqlClient.TestCommon.DatabaseObjects;
 using Xunit;
 
 #nullable enable
