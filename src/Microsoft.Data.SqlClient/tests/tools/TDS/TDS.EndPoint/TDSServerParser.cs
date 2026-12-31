@@ -57,9 +57,9 @@ namespace Microsoft.SqlServer.TDS.EndPoint
         public void Run()
         {
             // With TLS first the client's first bytes are a TLS ClientHello, not a TDS packet
-            if (TlsFirst)
+            if (TlsFirst && !TryStartTransportEncryption())
             {
-                StartTransportEncryption();
+                return;
             }
 
             // Check if there's a message being inflated
@@ -164,7 +164,10 @@ namespace Microsoft.SqlServer.TDS.EndPoint
                     if (Session.Encryption == TDSEncryptionType.LoginOnly || Session.Encryption == TDSEncryptionType.Full)
                     {
                         // Enable server side encryption
-                        StartTransportEncryption();
+                        if (!TryStartTransportEncryption())
+                        {
+                            return;
+                        }
                     }
                 }
 
@@ -177,15 +180,21 @@ namespace Microsoft.SqlServer.TDS.EndPoint
         /// <summary>
         /// Notify the server and run the TLS handshake, unless the transport is already encrypted
         /// </summary>
-        private void StartTransportEncryption()
+        /// <returns>False if the handler aborted the connection before TLS setup.</returns>
+        private bool TryStartTransportEncryption()
         {
             if (Transport.InnerStream is SslStream)
             {
-                return;
+                return true;
             }
 
-            Server.OnTlsHandshakeStarting(Session, Transport.InnerStream);
+            if (!Server.OnTlsHandshakeStarting(Session, Transport.InnerStream))
+            {
+                return false;
+            }
+
             EnableServerTransportEncryption(Session.EncryptionCertificate, Session.EncryptionProtocols, TlsFirst);
+            return true;
         }
     }
 }

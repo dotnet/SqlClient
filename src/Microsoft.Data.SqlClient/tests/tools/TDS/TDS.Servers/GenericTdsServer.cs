@@ -223,9 +223,9 @@ namespace Microsoft.SqlServer.TDS.Servers
         /// <summary>
         /// Called before the server starts the TLS handshake on a connection
         /// </summary>
-        public virtual void OnTlsHandshakeStarting(ITDSServerSession session, Stream transport)
-        {
-        }
+        /// <returns>True to continue the handshake; false after aborting the connection.</returns>
+        public virtual bool OnTlsHandshakeStarting(ITDSServerSession session, Stream transport)
+            => true;
 
         /// <summary>
         /// Handler for pre-login request

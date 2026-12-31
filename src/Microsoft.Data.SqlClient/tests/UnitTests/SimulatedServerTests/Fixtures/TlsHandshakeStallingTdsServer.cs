@@ -15,7 +15,7 @@ namespace Microsoft.Data.SqlClient.UnitTests.SimulatedServerTests;
 /// network path stalls right after the TCP connect. Every connection is held, so a client that retries
 /// the login on a new connection stalls again. Disposal drops the held connections.
 /// </summary>
-internal sealed class TlsHandshakeStallingTdsServer : TdsServer
+internal class TlsHandshakeStallingTdsServer : TdsServer
 {
     private readonly ManualResetEventSlim _release = new(false);
     private readonly TaskCompletionSource<bool> _stalled = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -34,7 +34,8 @@ internal sealed class TlsHandshakeStallingTdsServer : TdsServer
     /// Reads the start of the client's handshake, blocks until disposal, then drops the connection
     /// like a network failure.
     /// </summary>
-    public override void OnTlsHandshakeStarting(ITDSServerSession session, Stream transport)
+    /// <returns>False so the parser stops without touching the aborted stream.</returns>
+    public override bool OnTlsHandshakeStarting(ITDSServerSession session, Stream transport)
     {
         if (transport.ReadByte() >= 0)
         {
@@ -43,11 +44,7 @@ internal sealed class TlsHandshakeStallingTdsServer : TdsServer
 
         _release.Wait();
         AbortConnection(session);
-        // Unwind TLS setup through a marked transport failure, not a handler exception.
-        if (transport.Read(new byte[1], 0, 1) != 1)
-        {
-            throw new EndOfStreamException("The aborted handshake transport closed.");
-        }
+        return false;
     }
 
     /// <summary>
