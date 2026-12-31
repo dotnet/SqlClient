@@ -330,6 +330,17 @@ namespace Microsoft.Data.SqlClient
                 // and reset async cache information to allow a second async execute
                 CachedAsyncState?.ResetAsyncState();
                 ReliablePutStateObject();
+
+                // ReadSni may fault the completion before throwing, or a connection close may
+                // fault it later. The caller receives the rethrown exception and may never be
+                // given the completion's task, so observe any fault to prevent a
+                // TaskScheduler.UnobservedTaskException for an error already reported.
+                completion.Task.ContinueWith(
+                    static task => _ = task.Exception,
+                    CancellationToken.None,
+                    TaskContinuationOptions.OnlyOnFaulted |
+                    TaskContinuationOptions.ExecuteSynchronously,
+                    TaskScheduler.Default);
                 throw;
             }
         }
