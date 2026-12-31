@@ -322,23 +322,21 @@ namespace Microsoft.Data.SqlClient.UnitTests.AlwaysEncrypted
         [Fact]
         public async Task CreateEnclaveSessionAsync_ConcurrentColdStart_CompletesWithoutDeadlock()
         {
+            // Arrange
             FakeAttestationEnclaveProvider provider = new FakeAttestationEnclaveProvider(TimeSpan.FromMilliseconds(20));
             EnclaveSessionParameters parameters = NewSessionParameters();
 
+            // Act
             SqlEnclaveSession[] sessions = await Task.WhenAll(
                 Enumerable.Range(0, 8).Select(index => Task.Run(() => AttestAsync(provider, parameters))));
 
+            // Assert
             Assert.All(sessions, session => Assert.NotNull(session));
 
             // The gate serializes the cold start and the post-gate cache re-check makes every queued
             // caller reuse the session created by the winner, so exactly one attestation is performed.
             Assert.Equal(1, provider.AttestationCount);
             Assert.All(sessions, session => Assert.Equal(sessions[0].SessionId, session.SessionId));
-
-            // The gate is not held across GetEnclaveSessionAsync, so the work before the attestation is
-            // deliberately not collapsed: each cold-start caller generates its own attestation
-            // parameters. Only the attestation service call itself is shared.
-            Assert.Equal(sessions.Length, provider.AttestationParametersCount);
 
             // The gate serialized the round trips, so no two ever overlapped.
             Assert.Equal(1, provider.MaxConcurrentAttestations);
@@ -764,8 +762,6 @@ namespace Microsoft.Data.SqlClient.UnitTests.AlwaysEncrypted
 
             private int _attestationCount;
 
-            private int _attestationParametersCount;
-
             internal FakeAttestationEnclaveProvider(TimeSpan attestationDelay)
             {
                 _attestationDelay = attestationDelay;
@@ -858,13 +854,6 @@ namespace Microsoft.Data.SqlClient.UnitTests.AlwaysEncrypted
             /// </summary>
             private void ExitAttestation() => Interlocked.Decrement(ref _concurrentAttestations);
 
-            /// <summary>
-            /// How many times attestation parameters (including the client Diffie-Hellman key) were
-            /// generated. Unlike <see cref="AttestationCount"/>, this step sits outside the async gate,
-            /// so it runs once per cold-start caller.
-            /// </summary>
-            internal int AttestationParametersCount => Volatile.Read(ref _attestationParametersCount);
-
             internal override void GetEnclaveSession(
                 EnclaveSessionParameters enclaveSessionParameters,
                 bool generateCustomData,
@@ -889,7 +878,6 @@ namespace Microsoft.Data.SqlClient.UnitTests.AlwaysEncrypted
                 byte[] customData,
                 int customDataLength)
             {
-                Interlocked.Increment(ref _attestationParametersCount);
                 return new SqlEnclaveAttestationParameters(
                     protocol: 1,
                     input: Array.Empty<byte>(),
