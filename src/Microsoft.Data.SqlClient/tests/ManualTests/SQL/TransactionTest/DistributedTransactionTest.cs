@@ -6,7 +6,7 @@ using System;
 using System.Data;
 using System.Threading.Tasks;
 using System.Transactions;
-using Microsoft.Data.SqlClient.TestCommon;
+using Microsoft.Data.SqlClient.TestCommon.DatabaseObjects;
 using Xunit;
 
 namespace Microsoft.Data.SqlClient.ManualTesting.Tests
@@ -165,22 +165,18 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         private static async Task RunTestSet(Func<Task> TestCase)
         {
             SqlConnectionStringBuilder builder = new SqlConnectionStringBuilder(DataTestUtility.TCPConnectionString);
-
             builder.Pooling = true;
             builder.MaxPoolSize = 5;
             builder.Enlist = true;
             ConnectionString = builder.ConnectionString;
 
-            TestTableName = NameUtilities.GenerateShortName("DistributedTransactionTest");
-            DataTestUtility.RunNonQuery(ConnectionString, $"create table {TestTableName} (col1 int, col2 text)");
-            try
-            {
-                await TestCase();
-            }
-            finally
-            {
-                DataTestUtility.RunNonQuery(ConnectionString, $"drop table {TestTableName}");
-            }
+            using SqlConnection setupConn = new SqlConnection(builder.ConnectionString);
+            await setupConn.OpenAsync();
+
+            using Table testTable = new Table(setupConn, "distributedtxn", "(col1 INT, col2 TEXT)");
+            TestTableName = testTable.Name;
+
+            await TestCase();
         }
     }
 }

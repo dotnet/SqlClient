@@ -2,10 +2,11 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
-using System;
 using System.Data;
 using System.Data.SqlTypes;
+using System.Text;
 using System.Xml;
+using Microsoft.Data.SqlClient.TestCommon.DatabaseObjects;
 using Xunit;
 
 namespace Microsoft.Data.SqlClient.ManualTesting.Tests
@@ -17,34 +18,38 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup), nameof(DataTestUtility.IsNotAzureSynapse))]
         public static void XmlTest()
         {
-            string tempTable = "xml_" + Guid.NewGuid().ToString().Replace('-', '_');
-            string initStr = "create table " + tempTable + " (xml_col XML)";
-            string insertNormStr = "INSERT " + tempTable + " VALUES('<doc>Hello World</doc>')";
-            string insertParamStr = "INSERT " + tempTable + " VALUES(@x)";
-            string queryStr = "select * from " + tempTable;
-
             using (SqlConnection conn = DataTestUtility.CreateConnection())
             {
                 conn.Open();
 
-                SqlCommand cmd = conn.CreateCommand();
+                // - Create temp table
+                using Table testTable = new Table(conn, "dddatatype_xml", "(xml_col XML)");
 
-                cmd.CommandText = initStr;
-                cmd.ExecuteNonQuery();
-
-                try
+                // - Insert value to table
+                using (SqlCommand cmd = conn.CreateCommand())
                 {
-                    cmd.CommandText = insertNormStr;
+                    cmd.CommandType = CommandType.Text;
+                    cmd.CommandText = $"INSERT {testTable.Name} VALUES('<doc>Hello World</doc>')";
                     cmd.ExecuteNonQuery();
+                }
 
-                    SqlCommand cmd2 = new SqlCommand(insertParamStr, conn);
+                // - Insert with parameterized value from XmlReader
+                using (SqlCommand cmd = conn.CreateCommand())
+                {
+                    cmd.CommandType = CommandType.Text;
+                    cmd.CommandText = $"INSERT {testTable.Name} VALUES(@x)";
 
-                    cmd2.Parameters.Add("@x", SqlDbType.Xml);
+                    cmd.Parameters.Add("@x", SqlDbType.Xml);
                     XmlReader xr = XmlReader.Create("DDDataTypesTest_Data.xml");
-                    cmd2.Parameters[0].Value = new SqlXml(xr);
-                    cmd2.ExecuteNonQuery();
+                    cmd.Parameters[0].Value = new SqlXml(xr);
 
-                    cmd.CommandText = queryStr;
+                    cmd.ExecuteNonQuery();
+                }
+
+                // - Select the data back out of the table and ensure it is correct
+                using (SqlCommand cmd = conn.CreateCommand())
+                {
+                    cmd.CommandText = $"SELECT * FROM {testTable.Name}";
 
                     using (SqlDataReader reader = cmd.ExecuteReader())
                     {
@@ -60,17 +65,12 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                             Assert.True(currentValue < expectedValues.Length, "ERROR: Received more values than expected");
 
                             SqlXml sx = reader.GetSqlXml(0);
-                            xr = sx.CreateReader();
+                            XmlReader xr = sx.CreateReader();
                             xr.Read();
 
                             Assert.Equal(expectedValues[currentValue++], xr.ReadOuterXml());
                         }
                     }
-                }
-                finally
-                {
-                    cmd.CommandText = "drop table " + tempTable;
-                    cmd.ExecuteNonQuery();
                 }
             }
         }
@@ -79,72 +79,53 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup), nameof(DataTestUtility.IsNotAzureSynapse))]
         public static void MaxTypesTest()
         {
-            string tempTable = "max_" + Guid.NewGuid().ToString().Replace('-', '_');
-            string initStr = "create table " + tempTable + " (col1 varchar(max), col2 nvarchar(max), col3 varbinary(max))";
-
-            string insertNormStr = "INSERT " + tempTable + " VALUES('ASCIASCIASCIASCIASCIASCIThis is the first rowThis is the first rowThis is the first rowThis is the first rowThis is the first rowThis is the first rowThis is the first rowThis is the first rowThis is the first rowThis is the first rowThis is the first rowThis is the first rowThis is the first rowThis is the first rowThis is the first rowThis is the first rowThis is the first rowThis is the first rowThis is the first rowThis is the first rowThis is the first rowThis is the first row', ";
-            insertNormStr += "N'This is the first rowThis is the first rowThis is the first rowThis is the first rowThis is the first rowThis is the first rowThis is the first rowThis is the first rowThis is the first rowThis is the first rowThis is the first rowThis is the first rowThis is the first rowThis is the first rowThis is the first rowThis is the first rowThis is the first rowThis is the first rowThis is the first rowThis is the first rowThis is the first rowThis is the first row', ";
-            insertNormStr += "0x010100110011000111000111000011110000111100001111000001111100000111110000011111000001111100000111110000011111000001111100000111110000011111)";
-
-            string insertParamStr = "INSERT " + tempTable + " VALUES(@x, @y, @z)";
-            string queryStr = "select * from " + tempTable;
-
             using (SqlConnection conn = DataTestUtility.CreateConnection())
             {
                 conn.Open();
 
-                SqlCommand cmd = conn.CreateCommand();
+                // - Create temp table
+                const string columnDefinition = "(col1 VARCHAR(MAX), col2 NVARCHAR(MAX), col3 VARBINARY(MAX))";
+                using Table testTable = new Table(conn, "dddatatype_max", columnDefinition);
 
-                cmd.CommandText = initStr;
-                cmd.ExecuteNonQuery();
-
-                try
+                // - Insert values to table
+                using (SqlCommand cmd = conn.CreateCommand())
                 {
-                    cmd.CommandText = insertNormStr;
+                    cmd.CommandType = CommandType.Text;
+                    cmd.CommandText =
+                        $"INSERT {testTable.Name} " +
+                        $"VALUES (" +
+                        $"  'ASCIASCIASCIASCIASCIASCIThis is the first rowThis is the first rowThis is the first rowThis is the first rowThis is the first rowThis is the first rowThis is the first rowThis is the first rowThis is the first rowThis is the first rowThis is the first rowThis is the first rowThis is the first rowThis is the first rowThis is the first rowThis is the first rowThis is the first rowThis is the first rowThis is the first rowThis is the first rowThis is the first rowThis is the first row'," +
+                        $"  N'This is the first rowThis is the first rowThis is the first rowThis is the first rowThis is the first rowThis is the first rowThis is the first rowThis is the first rowThis is the first rowThis is the first rowThis is the first rowThis is the first rowThis is the first rowThis is the first rowThis is the first rowThis is the first rowThis is the first rowThis is the first rowThis is the first rowThis is the first rowThis is the first rowThis is the first row'," +
+                        $"  0x010100110011000111000111000011110000111100001111000001111100000111110000011111000001111100000111110000011111000001111100000111110000011111" +
+                        $")";
+
                     cmd.ExecuteNonQuery();
+                }
 
-                    SqlCommand cmd2 = new SqlCommand(insertParamStr, conn);
+                // - Insert values with parameters
+                using (SqlCommand cmd = conn.CreateCommand())
+                {
+                    cmd.CommandType = CommandType.Text;
+                    cmd.CommandText = $"INSERT {testTable.Name} VALUES(@x, @y, @z)";
 
-                    cmd2.Parameters.Add("@x", SqlDbType.VarChar);
-                    cmd2.Parameters.Add("@y", SqlDbType.NVarChar);
-                    cmd2.Parameters.Add("@z", SqlDbType.VarBinary);
-                    cmd2.Parameters[1].Value = "second line, Insert big, Insert Big, This is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second row";
-                    cmd2.Parameters[1].Value += "This is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second row";
-                    cmd2.Parameters[1].Value += "This is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second row";
-                    cmd2.Parameters[1].Value += "This is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second row";
-                    cmd2.Parameters[1].Value += "This is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second row";
-                    cmd2.Parameters[1].Value += "This is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second row";
-                    cmd2.Parameters[1].Value += "This is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second row";
-                    cmd2.Parameters[1].Value += "This is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second row";
-                    cmd2.Parameters[1].Value += "This is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second row";
-                    cmd2.Parameters[1].Value += "This is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second row";
-                    cmd2.Parameters[1].Value += "This is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second row";
-                    cmd2.Parameters[1].Value += "This is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second row";
-                    cmd2.Parameters[1].Value += "This is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second row";
-                    cmd2.Parameters[1].Value += "This is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second row";
-                    cmd2.Parameters[1].Value += "This is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second row";
-                    cmd2.Parameters[1].Value += "This is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second row";
-                    cmd2.Parameters[1].Value += "This is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second row";
-                    cmd2.Parameters[1].Value += "This is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second row";
-                    cmd2.Parameters[1].Value += "This is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second row";
-                    cmd2.Parameters[1].Value += "This is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second row";
-                    cmd2.Parameters[1].Value += "This is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second row";
-                    cmd2.Parameters[1].Value += "This is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second row";
-                    cmd2.Parameters[1].Value += "This is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second row";
-                    cmd2.Parameters[1].Value += "This is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second row";
-                    cmd2.Parameters[1].Value += "This is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second rowThis is the second row";
+                    SqlParameter paramX = cmd.Parameters.Add("@x", SqlDbType.VarChar);
+                    paramX.Value = "This is second row ANSI value";
 
-                    byte[] bytes = new byte[2];
+                    SqlParameter paramY = cmd.Parameters.Add("@y", SqlDbType.NVarChar);
+                    paramY.Value = "second line, Insert big, Insert Big, " +
+                                   new StringBuilder().Insert(0, "This is the second row", 173);
 
-                    for (int i = 0; i < bytes.Length; ++i)
-                    {
-                        bytes[i] = 0xad;
-                    }
-                    cmd2.Parameters[2].Value = bytes;
-                    cmd2.Parameters[0].Value = "This is second row ANSI value";
-                    cmd2.ExecuteNonQuery();
+                    SqlParameter paramZ = cmd.Parameters.Add("@z", SqlDbType.VarBinary);
+                    paramZ.Value = new byte[] { 0xad, 0xad };
 
-                    cmd.CommandText = queryStr;
+                    cmd.ExecuteNonQuery();
+                }
+
+                // - Select the data back out of the table and ensure it is correct
+                using (SqlCommand cmd = conn.CreateCommand())
+                {
+                    cmd.CommandType = CommandType.Text;
+                    cmd.CommandText = $"SELECT * FROM {testTable.Name}";
 
                     using (SqlDataReader reader = cmd.ExecuteReader())
                     {
@@ -187,11 +168,6 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                             currentValue++;
                         }
                     }
-                }
-                finally
-                {
-                    cmd.CommandText = "drop table " + tempTable;
-                    cmd.ExecuteNonQuery();
                 }
             }
         }

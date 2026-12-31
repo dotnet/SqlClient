@@ -4,9 +4,8 @@
 
 using System;
 using System.Data;
-using System.Threading.Tasks;
 using System.Transactions;
-using Microsoft.Data.SqlClient.TestCommon;
+using Microsoft.Data.SqlClient.TestCommon.DatabaseObjects;
 using Xunit;
 
 namespace Microsoft.Data.SqlClient.ManualTesting.Tests
@@ -222,16 +221,13 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
 
         private static void RunTestFormat(Action testCase)
         {
-            TestTableName = NameUtilities.GenerateShortName("TransactionEnlistmentTest");
-            DataTestUtility.RunNonQuery(ConnectionString, $"create table {TestTableName} (col1 int, col2 text)");
-            try
-            {
-                testCase();
-            }
-            finally
-            {
-                DataTestUtility.RunNonQuery(ConnectionString, $"drop table {TestTableName}");
-            }
+            using SqlConnection setupConn = new SqlConnection(ConnectionString);
+            setupConn.Open();
+
+            using Table testTable = new Table(setupConn, "txnenlistment", "(col1 INT, col2 TEXT)");
+            TestTableName = testTable.Name;
+
+            testCase();
         }
     }
 }

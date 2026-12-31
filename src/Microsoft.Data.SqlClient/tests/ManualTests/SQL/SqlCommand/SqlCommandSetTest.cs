@@ -3,11 +3,9 @@
 // See the LICENSE file in the project root for more information.
 
 using System;
-using System.Collections.Generic;
 using System.Data.SqlTypes;
 using System.Reflection;
-using System.Text;
-using Microsoft.Data.SqlClient.TestCommon;
+using Microsoft.Data.SqlClient.TestCommon.DatabaseObjects;
 using Xunit;
 
 namespace Microsoft.Data.SqlClient.ManualTesting.Tests
@@ -21,78 +19,55 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup), nameof(DataTestUtility.IsNotAzureSynapse))]
         public void TestByteArrayParameters()
         {
-            string tableName = NameUtilities.GenerateLongName("CMD");
-            string procName = NameUtilities.GenerateLongName("CMD");
             byte[] bArray = new byte[] { 1, 2, 3 };
 
-            using (var connection = DataTestUtility.CreateConnection())
-            using (var cmd = new SqlCommand(procName, connection))
+            using SqlConnection connection = DataTestUtility.CreateConnection();
+            connection.Open();
+
+            // - Set up test table
+            using Table testTable = new Table(connection, "sqst_cmd", "(ByteArrayColumn VARBINARY(MAX))");
+
+            // - Set up test sproc
+            string testSprocDefinition =
+                $"(@array VARBINARY(MAX)) " +
+                $"AS BEGIN" +
+                $"  SET NOCOUNT ON;" +
+                $"  INSERT INTO {testTable.Name} (ByteArrayColumn)" +
+                $"  VALUES (@array); " +
+                $"END";
+            using StoredProcedure testSproc = new StoredProcedure(connection, "spst_cmdsproc", testSprocDefinition);
+
+            // Insert with SqlCommand
+            using SqlCommand cmd = connection.CreateCommand();
+            cmd.CommandType = System.Data.CommandType.StoredProcedure;
+            cmd.CommandText = testSproc.Name;
+
+            SqlCommandBuilder.DeriveParameters(cmd);
+            cmd.Parameters["@array"].Value = bArray;
+
+            cmd.ExecuteNonQuery();
+
+            // Insert with command Set
+            var commandSetType = mds.GetType("Microsoft.Data.SqlClient.SqlCommandSet");
+            var cmdSet = Activator.CreateInstance(commandSetType, true);
+            commandSetType.GetMethod("Append", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).Invoke(cmdSet, new object[] { cmd });
+            commandSetType.GetProperty("Connection", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetSetMethod(true).Invoke(cmdSet, new object[] { connection });
+            commandSetType.GetMethod("ExecuteNonQuery", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).Invoke(cmdSet, new object[] { });
+
+            cmd.CommandType = System.Data.CommandType.Text;
+            cmd.CommandText = $"SELECT * FROM {testTable.Name}";
+            using (SqlDataReader reader = cmd.ExecuteReader())
             {
-                try
+                while (reader.Read())
                 {
-                    connection.Open();
+                    SqlBytes byteArray = reader.GetSqlBytes(0);
+                    Assert.Equal(byteArray.Length, bArray.Length);
 
-                    setupByteArrayArtifacts(connection, tableName, procName);
-
-                    // Insert with SqlCommand
-                    cmd.CommandType = System.Data.CommandType.StoredProcedure;
-                    SqlCommandBuilder.DeriveParameters(cmd);
-                    cmd.Parameters["@array"].Value = bArray;
-
-                    cmd.ExecuteNonQuery();
-
-                    //Insert with command Set
-                    var commandSetType = mds.GetType("Microsoft.Data.SqlClient.SqlCommandSet");
-                    var cmdSet = Activator.CreateInstance(commandSetType, true);
-                    commandSetType.GetMethod("Append", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).Invoke(cmdSet, new object[] { cmd });
-                    commandSetType.GetProperty("Connection", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetSetMethod(true).Invoke(cmdSet, new object[] { connection });
-                    commandSetType.GetMethod("ExecuteNonQuery", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).Invoke(cmdSet, new object[] { });
-
-                    cmd.CommandType = System.Data.CommandType.Text;
-                    cmd.CommandText = $"SELECT * FROM {tableName}";
-                    using (SqlDataReader reader = cmd.ExecuteReader())
+                    for (int i = 0; i < bArray.Length; i++)
                     {
-                        while (reader.Read())
-                        {
-                            SqlBytes byteArray = reader.GetSqlBytes(0);
-                            Assert.Equal(byteArray.Length, bArray.Length);
-
-                            for (int i = 0; i < bArray.Length; i++)
-                            {
-                                Assert.Equal(bArray[i], byteArray[i]);
-                            }
-                        }
+                        Assert.Equal(bArray[i], byteArray[i]);
                     }
                 }
-                finally
-                {
-                    dropByteArrayArtifacts(connection, tableName, procName);
-                }
-            }
-        }
-
-        private void dropByteArrayArtifacts(SqlConnection connection, string tableName, string procName)
-        {
-            using (SqlCommand cmd = connection.CreateCommand())
-            {
-                cmd.CommandText = $"DROP TABLE IF EXISTS {tableName}";
-                cmd.ExecuteNonQuery();
-
-                cmd.CommandText = $"DROP PROCEDURE IF EXISTS {procName}";
-                cmd.ExecuteNonQuery();
-            }
-        }
-
-        private void setupByteArrayArtifacts(SqlConnection connection, string tableName, string procName)
-        {
-            using (SqlCommand cmd = connection.CreateCommand())
-            {
-                cmd.CommandText = $"CREATE TABLE {tableName} (ByteArrayColumn varbinary(max))";
-                cmd.ExecuteNonQuery();
-
-                cmd.CommandText = $"CREATE PROCEDURE {procName} @array varbinary(max) AS BEGIN SET NOCOUNT ON; " +
-                    $"insert into {tableName}(ByteArrayColumn) values(@array) END";
-                cmd.ExecuteNonQuery();
             }
         }
     }

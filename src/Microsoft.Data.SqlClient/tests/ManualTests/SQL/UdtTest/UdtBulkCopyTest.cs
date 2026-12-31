@@ -3,7 +3,7 @@
 // See the LICENSE file in the project root for more information.
 
 using System;
-using Microsoft.Data.SqlClient.TestCommon;
+using Microsoft.Data.SqlClient.TestCommon.DatabaseObjects;
 using Xunit;
 
 namespace Microsoft.Data.SqlClient.ManualTesting.Tests
@@ -18,88 +18,66 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         public void RunCopyTest()
         {
             _connStr = (new SqlConnectionStringBuilder(DataTestUtility.TCPConnectionString) { InitialCatalog = DataTestUtility.UdtTestDbName }).ConnectionString;
-            SqlConnection conn = new SqlConnection(_connStr);
-
-            string cities = NameUtilities.GenerateLongName("UdtBulkCopy_cities");
-            string customers = NameUtilities.GenerateLongName("UdtBulkCopy_customers");
-            string circles = NameUtilities.GenerateLongName("UdtBulkCopy_circles");
-
+            using SqlConnection conn = new SqlConnection(_connStr);
             conn.Open();
-            try
-            {
-                ExecuteNonQueryCommand($"create table {cities} (name sysname, location Point)", _connStr);
-                ExecuteNonQueryCommand($"create table {customers} (name nvarchar(30), address Address)", _connStr);
-                ExecuteNonQueryCommand($"create table {circles} (num int, def Circle)", _connStr);
 
-                string expectedResults =
-                    "ColumnName[0] = name" + Environment.NewLine +
-                    "DataType[0] = nvarchar" + Environment.NewLine +
-                    "FieldType[0] = System.String" + Environment.NewLine +
-                    "ColumnName[1] = location" + Environment.NewLine +
-                    "DataType[1] = UdtTestDb.dbo.Point" + Environment.NewLine +
-                    "FieldType[1] = Point" + Environment.NewLine +
-                    "   redmond, p.X =   3, p.Y =   3, p.Distance() = 5" + Environment.NewLine +
-                    "  bellevue, p.X =   6, p.Y =   6, p.Distance() = 10" + Environment.NewLine +
-                    "   seattle, p.X =  10, p.Y =  10, p.Distance() = 14.8660687473185" + Environment.NewLine +
-                    "  portland, p.X =  20, p.Y =  20, p.Distance() = 25" + Environment.NewLine +
-                    "        LA, p.X =   3, p.Y =   3, p.Distance() = 5" + Environment.NewLine +
-                    "       SFO, p.X =   6, p.Y =   6, p.Distance() = 10" + Environment.NewLine +
-                    " beaverton, p.X =  10, p.Y =  10, p.Distance() = 14.8660687473185" + Environment.NewLine +
-                    "  new york, p.X =  20, p.Y =  20, p.Distance() = 25" + Environment.NewLine +
-                    "     yukon, p.X =  20, p.Y =  20, p.Distance() = 32.0156211871642" + Environment.NewLine;
+            // - Create test tables
+            // @TODO: These should be split into separate tests
+            using Table citiesTable = new Table(conn, "udtbcp_cities", "(name SYSNAME, location Point)");
+            using Table customersTable = new Table(conn, "udtbcp_customers", "(name NVARCHAR(30), address Address)");
+            using Table circlesTable = new Table(conn, "udtbcp_circles", "(num INT, def Circle)");
 
-                CopyTableTest(_connStr, "cities", cities, expectedResults);
+            string expectedResults =
+                "ColumnName[0] = name" + Environment.NewLine +
+                "DataType[0] = nvarchar" + Environment.NewLine +
+                "FieldType[0] = System.String" + Environment.NewLine +
+                "ColumnName[1] = location" + Environment.NewLine +
+                "DataType[1] = UdtTestDb.dbo.Point" + Environment.NewLine +
+                "FieldType[1] = Point" + Environment.NewLine +
+                "   redmond, p.X =   3, p.Y =   3, p.Distance() = 5" + Environment.NewLine +
+                "  bellevue, p.X =   6, p.Y =   6, p.Distance() = 10" + Environment.NewLine +
+                "   seattle, p.X =  10, p.Y =  10, p.Distance() = 14.8660687473185" + Environment.NewLine +
+                "  portland, p.X =  20, p.Y =  20, p.Distance() = 25" + Environment.NewLine +
+                "        LA, p.X =   3, p.Y =   3, p.Distance() = 5" + Environment.NewLine +
+                "       SFO, p.X =   6, p.Y =   6, p.Distance() = 10" + Environment.NewLine +
+                " beaverton, p.X =  10, p.Y =  10, p.Distance() = 14.8660687473185" + Environment.NewLine +
+                "  new york, p.X =  20, p.Y =  20, p.Distance() = 25" + Environment.NewLine +
+                "     yukon, p.X =  20, p.Y =  20, p.Distance() = 32.0156211871642" + Environment.NewLine;
 
-                expectedResults =
-                    "ColumnName[0] = name" + Environment.NewLine +
-                    "DataType[0] = nvarchar" + Environment.NewLine +
-                    "FieldType[0] = System.String" + Environment.NewLine +
-                    "ColumnName[1] = address" + Environment.NewLine +
-                    "DataType[1] = UdtTestDb.dbo.Address" + Environment.NewLine +
-                    "FieldType[1] = Address" + Environment.NewLine +
-                    "     first, Address 1  Address 2" + Environment.NewLine +
-                    "    second, 123 Park Lane  New York" + Environment.NewLine +
-                    "     third, 21 Forest grove  Portland" + Environment.NewLine +
-                    "    fourth, 34 Lake Blvd  Seattle" + Environment.NewLine +
-                    "     fifth, A2 Meadows  Bellevue" + Environment.NewLine;
+            CopyTableTest(_connStr, "cities", citiesTable.Name, expectedResults);
 
-                CopyTableTest(_connStr, "customers", customers, expectedResults);
+            expectedResults =
+                "ColumnName[0] = name" + Environment.NewLine +
+                "DataType[0] = nvarchar" + Environment.NewLine +
+                "FieldType[0] = System.String" + Environment.NewLine +
+                "ColumnName[1] = address" + Environment.NewLine +
+                "DataType[1] = UdtTestDb.dbo.Address" + Environment.NewLine +
+                "FieldType[1] = Address" + Environment.NewLine +
+                "     first, Address 1  Address 2" + Environment.NewLine +
+                "    second, 123 Park Lane  New York" + Environment.NewLine +
+                "     third, 21 Forest grove  Portland" + Environment.NewLine +
+                "    fourth, 34 Lake Blvd  Seattle" + Environment.NewLine +
+                "     fifth, A2 Meadows  Bellevue" + Environment.NewLine;
 
-                expectedResults =
-                    "ColumnName[0] = num" + Environment.NewLine +
-                    "DataType[0] = int" + Environment.NewLine +
-                    "FieldType[0] = System.Int32" + Environment.NewLine +
-                    "ColumnName[1] = def" + Environment.NewLine +
-                    "DataType[1] = UdtTestDb.dbo.Circle" + Environment.NewLine +
-                    "FieldType[1] = Circle" + Environment.NewLine +
-                    "         1, Center = 1,2" + Environment.NewLine +
-                    "         2, Center = 3,4" + Environment.NewLine +
-                    "         3, Center = 11,23" + Environment.NewLine +
-                    "         4, Center = 444,555" + Environment.NewLine +
-                    "         5, Center = 1,2" + Environment.NewLine +
-                    "         6, Center = 3,4" + Environment.NewLine +
-                    "         7, Center = 11,23" + Environment.NewLine +
-                    "         8, Center = 444,245" + Environment.NewLine;
+            CopyTableTest(_connStr, "customers", customersTable.Name, expectedResults);
 
-                CopyTableTest(_connStr, "circles", circles, expectedResults);
-            }
-            finally
-            {
-                ExecuteNonQueryCommand($"drop table {cities}", _connStr);
-                ExecuteNonQueryCommand($"drop table {customers}", _connStr);
-                ExecuteNonQueryCommand($"drop table {circles}", _connStr);
-            }
-        }
+            expectedResults =
+                "ColumnName[0] = num" + Environment.NewLine +
+                "DataType[0] = int" + Environment.NewLine +
+                "FieldType[0] = System.Int32" + Environment.NewLine +
+                "ColumnName[1] = def" + Environment.NewLine +
+                "DataType[1] = UdtTestDb.dbo.Circle" + Environment.NewLine +
+                "FieldType[1] = Circle" + Environment.NewLine +
+                "         1, Center = 1,2" + Environment.NewLine +
+                "         2, Center = 3,4" + Environment.NewLine +
+                "         3, Center = 11,23" + Environment.NewLine +
+                "         4, Center = 444,555" + Environment.NewLine +
+                "         5, Center = 1,2" + Environment.NewLine +
+                "         6, Center = 3,4" + Environment.NewLine +
+                "         7, Center = 11,23" + Environment.NewLine +
+                "         8, Center = 444,245" + Environment.NewLine;
 
-        private void ExecuteNonQueryCommand(string cmdText, string connStr)
-        {
-            using (SqlConnection conn = new SqlConnection(connStr))
-            using (SqlCommand cmd = conn.CreateCommand())
-            {
-                conn.Open();
-                cmd.CommandText = cmdText;
-                cmd.ExecuteNonQuery();
-            }
+            CopyTableTest(_connStr, "circles", circlesTable.Name, expectedResults);
         }
 
         private void CopyTableTest(string connStr, string sourceTable, string targetTable, string expectedResults)

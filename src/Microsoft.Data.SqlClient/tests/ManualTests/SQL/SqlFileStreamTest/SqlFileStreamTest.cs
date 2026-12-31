@@ -6,6 +6,7 @@ using System;
 using System.Data;
 using System.IO;
 using Microsoft.Data.SqlClient.TestCommon;
+using Microsoft.Data.SqlClient.TestCommon.DatabaseObjects;
 using Microsoft.Data.SqlTypes;
 using Xunit;
 
@@ -27,58 +28,54 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         {
             try
             {
-                string connString = new SqlConnectionStringBuilder(DataTestUtility.TCPConnectionString)
-                {
-                    InitialCatalog = SetupFileStreamDB(),
-                    IntegratedSecurity = true
-                }.ConnectionString;
+                SqlConnectionStringBuilder builder = new SqlConnectionStringBuilder(DataTestUtility.TCPConnectionString);
+                builder.InitialCatalog = SetupFileStreamDB();
+                builder.IntegratedSecurity = true;
 
-                string tempTable = SetupTable(connString);
-                int nRow = 0;
-                byte[] retrievedValue;
-                using SqlConnection connection = new(connString);
-                connection.Open();
-                SqlCommand command = new($"SELECT Photo.PathName(), GET_FILESTREAM_TRANSACTION_CONTEXT(),EmployeeId FROM {tempTable} ORDER BY EmployeeId", connection);
-                try
-                {
-                    SqlTransaction transaction = connection.BeginTransaction(IsolationLevel.ReadCommitted);
-                    command.Transaction = transaction;
+                using SqlConnection conn = new SqlConnection(builder.ConnectionString);
+                conn.Open();
 
-                    using (SqlDataReader reader = command.ExecuteReader())
+                using Table tempTable = SetupTable(conn, "sfst_readfilestream");
+
+                using SqlTransaction transaction = conn.BeginTransaction(IsolationLevel.ReadCommitted);
+                using SqlCommand command = conn.CreateCommand();
+                command.CommandType = CommandType.Text;
+                command.CommandText =
+                    $"SELECT Photo.PathName(), GET_FILESTREAM_TRANSACTION_CONTEXT(), EmployeeId " +
+                    $"FROM {tempTable.Name} " +
+                    $"ORDER BY EmployeeId";
+                command.Transaction = transaction;
+
+                using (SqlDataReader reader = command.ExecuteReader())
+                {
+                    int nRow = 0;
+                    while (reader.Read())
                     {
-                        while (reader.Read())
+                        // Get the pointer for the file.
+                        string path = reader.GetString(0);
+                        byte[] transactionContext = reader.GetSqlBytes(1).Buffer;
+
+                        // Create the SqlFileStream
+                        using (Stream fileStream = new SqlFileStream(path, transactionContext, FileAccess.Read, FileOptions.SequentialScan, allocationSize: 0))
                         {
-                            // Get the pointer for the file.
-                            string path = reader.GetString(0);
-                            byte[] transactionContext = reader.GetSqlBytes(1).Buffer;
+                            // Read the contents as bytes.
+                            byte[] retrievedValue = new byte[fileStream.Length];
+                            _ = fileStream.Read(retrievedValue, 0, (int)(fileStream.Length));
 
-                            // Create the SqlFileStream
-                            using (Stream fileStream = new SqlFileStream(path, transactionContext, FileAccess.Read, FileOptions.SequentialScan, allocationSize: 0))
+                            // Reverse the byte array, if the system architecture is little-endian.
+                            if (BitConverter.IsLittleEndian)
                             {
-                                // Read the contents as bytes.
-                                retrievedValue = new byte[fileStream.Length];
-                                _ = fileStream.Read(retrievedValue, 0, (int)(fileStream.Length));
-
-                                // Reverse the byte array, if the system architecture is little-endian.
-                                if (BitConverter.IsLittleEndian)
-                                {
-                                    Array.Reverse(retrievedValue);
-                                }
-
-                                // Compare inserted and retrieved values.
-                                Assert.Equal(s_insertedValues[nRow], BitConverter.ToInt32(retrievedValue, 0));
+                                Array.Reverse(retrievedValue);
                             }
-                            nRow++;
-                        }
 
+                            // Compare inserted and retrieved values.
+                            Assert.Equal(s_insertedValues[nRow], BitConverter.ToInt32(retrievedValue, 0));
+                        }
+                        nRow++;
                     }
-                    transaction.Commit();
+
                 }
-                finally
-                {
-                    // Drop Table
-                    ExecuteNonQueryCommand($"DROP TABLE {tempTable}", connString);
-                }
+                transaction.Commit();
             }
             finally
             {
@@ -92,55 +89,50 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         {
             try
             {
-                string connString = new SqlConnectionStringBuilder(DataTestUtility.TCPConnectionString)
-                {
-                    InitialCatalog = SetupFileStreamDB(),
-                    IntegratedSecurity = true
-                }.ConnectionString;
+                SqlConnectionStringBuilder builder = new SqlConnectionStringBuilder(DataTestUtility.TCPConnectionString);
+                builder.InitialCatalog = SetupFileStreamDB();
+                builder.IntegratedSecurity = true;
 
-                string tempTable = SetupTable(connString);
+                using SqlConnection conn = new SqlConnection(builder.ConnectionString);
+                conn.Open();
+
+                using Table tempTable = SetupTable(conn, "sfst_overwritefilestream");
+
+                using SqlTransaction transaction = conn.BeginTransaction(IsolationLevel.ReadCommitted);
+                using SqlCommand command = conn.CreateCommand();
+                command.CommandType = CommandType.Text;
+                command.CommandText =
+                    $"SELECT TOP(1) Photo.PathName(), GET_FILESTREAM_TRANSACTION_CONTEXT(), EmployeeId " +
+                    $"FROM {tempTable.Name} " +
+                    $"ORDER BY EmployeeId";
+                command.Transaction = transaction;
+
                 byte[] insertedValue = BitConverter.GetBytes(3);
-
-                // Reverse the byte array, if the system architecture is little-endian.
                 if (BitConverter.IsLittleEndian)
                 {
+                    // Reverse the byte array, if the system architecture is little-endian.
                     Array.Reverse(insertedValue);
                 }
 
-                try
+                using (SqlDataReader reader = command.ExecuteReader())
                 {
-                    using SqlConnection connection = new(connString);
-                    connection.Open();
-                    SqlCommand command = new($"SELECT TOP(1) Photo.PathName(), GET_FILESTREAM_TRANSACTION_CONTEXT(),EmployeeId FROM {tempTable} ORDER BY EmployeeId", connection);
-
-                    SqlTransaction transaction = connection.BeginTransaction(IsolationLevel.ReadCommitted);
-                    command.Transaction = transaction;
-
-                    using (SqlDataReader reader = command.ExecuteReader())
+                    while (reader.Read())
                     {
-                        while (reader.Read())
-                        {
-                            // Get the pointer for file
-                            string path = reader.GetString(0);
-                            byte[] transactionContext = reader.GetSqlBytes(1).Buffer;
+                        // Get the pointer for file
+                        string path = reader.GetString(0);
+                        byte[] transactionContext = reader.GetSqlBytes(1).Buffer;
 
-                            // Create the SqlFileStream
-                            using Stream fileStream = new SqlFileStream(path, transactionContext, FileAccess.Write, FileOptions.SequentialScan, allocationSize: 0);
-                            // Overwrite the first row in the table
-                            fileStream.Write((insertedValue), 0, 4);
-                        }
+                        // Create the SqlFileStream
+                        using Stream fileStream = new SqlFileStream(path, transactionContext, FileAccess.Write, FileOptions.SequentialScan, allocationSize: 0);
+                        // Overwrite the first row in the table
+                        fileStream.Write(insertedValue, 0, 4);
                     }
-                    transaction.Commit();
+                }
+                transaction.Commit();
 
-                    // Compare inserted and retrieved value
-                    byte[] retrievedValue = RetrieveData(tempTable, connString, insertedValue.Length);
-                    Assert.Equal(insertedValue, retrievedValue);
-                }
-                finally
-                {
-                    // Drop Table
-                    ExecuteNonQueryCommand($"DROP TABLE {tempTable}", connString);
-                }
+                // Compare inserted and retrieved value
+                byte[] retrievedValue = RetrieveData(conn, tempTable, insertedValue.Length);
+                Assert.Equal(insertedValue, retrievedValue);
             }
             finally
             {
@@ -154,61 +146,54 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         {
             try
             {
-                string connString = new SqlConnectionStringBuilder(DataTestUtility.TCPConnectionString)
-                {
-                    InitialCatalog = SetupFileStreamDB(),
-                    IntegratedSecurity = true
-                }.ConnectionString;
+                SqlConnectionStringBuilder builder = new SqlConnectionStringBuilder(DataTestUtility.TCPConnectionString);
+                builder.InitialCatalog = SetupFileStreamDB();
+                builder.IntegratedSecurity = true;
 
-                string tempTable = SetupTable(connString);
+                using SqlConnection conn = new SqlConnection(builder.ConnectionString);
+                conn.Open();
+
+                using Table tempTable = SetupTable(conn, "sfst_appendfilestream");
 
                 byte[] insertedValue = BitConverter.GetBytes(s_insertedValues[0]);
                 byte appendedByte = 0x04;
-                insertedValue = AddByteToArray(insertedValue, appendedByte);
-
-                // Reverse the byte array, if the system architecture is little-endian.
+                insertedValue = AddByteToArray(insertedValue, 0x04);
                 if (BitConverter.IsLittleEndian)
                 {
+                    // Reverse the byte array, if the system architecture is little-endian.
                     Array.Reverse(insertedValue);
                 }
 
-                try
+                using SqlTransaction transaction = conn.BeginTransaction(IsolationLevel.ReadCommitted);
+                using SqlCommand command = conn.CreateCommand();
+                command.CommandType = CommandType.Text;
+                command.CommandText =
+                    $"SELECT TOP(1) Photo.PathName(), GET_FILESTREAM_TRANSACTION_CONTEXT(), EmployeeId " +
+                    $"FROM {tempTable.Name} " +
+                    $"ORDER BY EmployeeId";
+                command.Transaction = transaction;
+
+                using (SqlDataReader reader = command.ExecuteReader())
                 {
-                    using SqlConnection connection = new(connString);
-                    connection.Open();
-                    SqlCommand command = new($"SELECT TOP(1) Photo.PathName(), GET_FILESTREAM_TRANSACTION_CONTEXT(),EmployeeId FROM {tempTable} ORDER BY EmployeeId", connection);
-
-                    SqlTransaction transaction = connection.BeginTransaction(IsolationLevel.ReadCommitted);
-                    command.Transaction = transaction;
-
-                    using (SqlDataReader reader = command.ExecuteReader())
+                    while (reader.Read())
                     {
-                        while (reader.Read())
-                        {
-                            // Get the pointer for file
-                            string path = reader.GetString(0);
-                            byte[] transactionContext = reader.GetSqlBytes(1).Buffer;
+                        // Get the pointer for file
+                        string path = reader.GetString(0);
+                        byte[] transactionContext = reader.GetSqlBytes(1).Buffer;
 
-                            using Stream fileStream = new SqlFileStream(path, transactionContext, FileAccess.ReadWrite, FileOptions.SequentialScan, allocationSize: 0);
-                            // Seek to the end of the file
-                            fileStream.Seek(0, SeekOrigin.End);
+                        using Stream fileStream = new SqlFileStream(path, transactionContext, FileAccess.ReadWrite, FileOptions.SequentialScan, allocationSize: 0);
+                        // Seek to the end of the file
+                        fileStream.Seek(0, SeekOrigin.End);
 
-                            // Append a single byte
-                            fileStream.WriteByte(appendedByte);
-                        }
+                        // Append a single byte
+                        fileStream.WriteByte(appendedByte);
                     }
-                    transaction.Commit();
-
-                    // Compare inserted and retrieved value
-                    byte[] retrievedValue = RetrieveData(tempTable, connString, insertedValue.Length);
-                    Assert.Equal(insertedValue, retrievedValue);
-
                 }
-                finally
-                {
-                    // Drop Table
-                    ExecuteNonQueryCommand($"DROP TABLE {tempTable}", connString);
-                }
+                transaction.Commit();
+
+                // Compare inserted and retrieved value
+                byte[] retrievedValue = RetrieveData(conn, tempTable, insertedValue.Length);
+                Assert.Equal(insertedValue, retrievedValue);
             }
             finally
             {
@@ -272,48 +257,52 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             }
         }
 
-        private static string SetupTable(string connString)
+        private static Table SetupTable(SqlConnection conn, string namePrefix)
         {
-            // Generate random table name
-            string tempTable = NameUtilities.GenerateLongName("fs");
-            // Create table
-            string createTable = $"CREATE TABLE {tempTable} (EmployeeId INT  NOT NULL  PRIMARY KEY, Photo VARBINARY(MAX) FILESTREAM  NULL, RowGuid UNIQUEIDENTIFIER NOT NULL ROWGUIDCOL UNIQUE DEFAULT NEWID() ) ";
-            ExecuteNonQueryCommand(createTable, connString);
+            // Construct table
+            const string tableDefinition =
+                "(" +
+                "  EmployeeId INT NOT NULL PRIMARY KEY," +
+                "  Photo VARBINARY(MAX) FILESTREAM NULL," +
+                "  RowGuid UNIQUEIDENTIFIER NOT NULL ROWGUIDCOL UNIQUE DEFAULT NEWID()" +
+                ")";
+            Table table = new Table(conn, namePrefix, tableDefinition);
 
-            // Insert data into created table
-            for (int i = 0; i < s_insertedValues.Length; i++)
+            // Insert data into table
+            try
             {
-                string prepTable = $"INSERT INTO {tempTable} VALUES ({i + 1}, {s_insertedValues[i]} , default)";
-                ExecuteNonQueryCommand(prepTable, connString);
-            }
+                using SqlCommand insertCmd = conn.CreateCommand();
+                insertCmd.CommandType = CommandType.Text;
 
-            return tempTable;
-        }
-
-        private static void ExecuteNonQueryCommand(string cmdText, string connString)
-        {
-            using (SqlConnection conn = new SqlConnection(connString))
-            {
-                conn.Open();
-                using SqlCommand cmd = conn.CreateCommand();
-                cmd.CommandText = cmdText;
-                cmd.ExecuteNonQuery();
-            }
-        }
-
-        private static byte[] RetrieveData(string tempTable, string connString, int len)
-        {
-            byte[] bArray = new byte[len];
-            using (SqlConnection conn = new SqlConnection(connString))
-            {
-                conn.Open();
-                SqlCommand command = new($"SELECT TOP(1) Photo FROM {tempTable}", conn);
-                using (SqlDataReader reader = command.ExecuteReader())
+                for (int i = 0; i < s_insertedValues.Length; i++)
                 {
-                    reader.Read();
-                    reader.GetBytes(0, 0, bArray, 0, len);
+                    insertCmd.CommandText =
+                        $"INSERT INTO {table.Name} " +
+                        $"VALUES ({i + 1}, {s_insertedValues[i]}, DEFAULT)";
+                    insertCmd.ExecuteNonQuery();
                 }
             }
+            catch
+            {
+                table.Dispose();
+                throw;
+            }
+
+            return table;
+        }
+
+        private static byte[] RetrieveData(SqlConnection conn, Table tempTable, int len)
+        {
+            byte[] bArray = new byte[len];
+
+            using SqlCommand command = conn.CreateCommand();
+            command.CommandType = CommandType.Text;
+            command.CommandText = $"SELECT TOP(1) Photo FROM {tempTable.Name} ORDER BY EmployeeID";
+
+            using SqlDataReader reader = command.ExecuteReader();
+            reader.Read();
+            reader.GetBytes(0, 0, bArray, 0, len);
+
             return bArray;
         }
 

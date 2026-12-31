@@ -10,6 +10,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Xml;
+using Microsoft.Data.SqlClient.TestCommon.DatabaseObjects;
 
 namespace Microsoft.Data.SqlClient.ManualTesting.Tests
 {
@@ -167,88 +168,104 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             Console.WriteLine("TestCustomStream (Sync {0} DataLen {1} ParamLen {2} Error {3} OLD {4} AVW {5}) is OK", sync, dataLen, paramLen, error, oldTypes, addWithValue);
         }
 
-        private static void TestStreamHelper(byte[] val, object stream, bool sync, bool oldTypes, int paramLen, bool expectException, bool addWithValue)
+        #nullable enable
+
+        private static void TestStreamHelper(
+            byte[] val,
+            object stream,
+            bool sync,
+            bool oldTypes,
+            int paramLen,
+            bool expectException,
+            bool addWithValue)
         {
+            // @TODO: Really this should be broken up... it's doing too many things with too many switches
             using SqlConnection conn = new(s_connStr);
             conn.Open();
-            using SqlCommand command = new()
+
+            // - Create test table
+            using Table testTable = new Table(conn, "sip_blob", "(id INT, blob VARBINARY(MAX))");
+
+            // - Create insertion sproc *if* sproc insert flag is enabled
+            string testSprocDefinition =
+                $"(@blob VARBINARY(MAX)) " +
+                $"AS BEGIN" +
+                $"  INSERT INTO {testTable.Name}" +
+                $"  VALUES (1, @blob) " +
+                $"END";
+            using StoredProcedure? testSproc = s_useSP
+                ? new StoredProcedure(conn, "sip_blobsproc", testSprocDefinition)
+                : null;
+
+            // - Set up a command for inserting based on whether sproc insert flag is enabled
+            using SqlCommand ins = conn.CreateCommand();
+            if (s_useSP)
             {
-                CommandText = "create table #blobs (id INT, blob VARBINARY(MAX))",
-                Connection = conn
-            };
-            _ = command.ExecuteNonQuery();
-            try
+                ins.CommandType = CommandType.StoredProcedure;
+                ins.CommandText = testSproc!.Name;
+            }
+            else
             {
-                SqlCommand ins;
-                if (!s_useSP)
+                ins.CommandType = CommandType.Text;
+                ins.CommandText = $"INSERT INTO {testTable.Name} (id, blob) VALUES (1, @blob)";
+            }
+
+
+            if (addWithValue)
+            {
+                ins.Parameters.AddWithValue("@blob", stream);
+            }
+            else
+            {
+                ins.Parameters.Add("@blob", oldTypes ? SqlDbType.Image : SqlDbType.VarBinary, paramLen);
+                ins.Parameters["@blob"].Direction = ParameterDirection.Input;
+                ins.Parameters["@blob"].Value = stream;
+            }
+            bool exc = false;
+            if (sync)
+            {
+                try
                 {
-                    ins = new SqlCommand("insert into #blobs (id,blob) values (1,@blob)", conn);
+                    ins.ExecuteNonQuery();
                 }
-                else
+                catch (CustomStreamException)
                 {
-                    new SqlCommand("create procedure #myProc (@blob varbinary(MAX)) as begin insert into #blobs values (1, @blob) end", conn).ExecuteNonQuery();
-                    ins = new SqlCommand("#myProc", conn)
-                    {
-                        CommandType = CommandType.StoredProcedure
-                    };
+                    exc = true;
                 }
-                if (addWithValue)
+            }
+            else
+            {
+                try
                 {
-                    ins.Parameters.AddWithValue("@blob", stream);
+                    ins.ExecuteNonQueryAsync().Wait();
                 }
-                else
+                catch (AggregateException ae)
                 {
-                    ins.Parameters.Add("@blob", oldTypes ? SqlDbType.Image : SqlDbType.VarBinary, paramLen);
-                    ins.Parameters["@blob"].Direction = ParameterDirection.Input;
-                    ins.Parameters["@blob"].Value = stream;
-                }
-                bool exc = false;
-                if (sync)
-                {
-                    try
-                    {
-                        ins.ExecuteNonQuery();
-                    }
-                    catch (CustomStreamException)
+                    if (ae.InnerException is CustomStreamException)
                     {
                         exc = true;
                     }
-                }
-                else
-                {
-                    try
+                    else
                     {
-                        ins.ExecuteNonQueryAsync().Wait();
+                        throw;
                     }
-                    catch (AggregateException ae)
-                    {
-                        if (ae.InnerException is CustomStreamException)
-                        {
-                            exc = true;
-                        }
-                        else
-                        {
-                            throw;
-                        }
-                    }
-                }
-                Debug.Assert(exc == expectException, "Exception!=Expectation");
-
-                byte[] back = (new SqlCommand("select blob from #blobs where id=1", conn)).ExecuteScalar() as byte[];
-                if (!expectException)
-                {
-                    AssertEqual(back, val, paramLen);
                 }
             }
-            finally
+            Debug.Assert(exc == expectException, "Exception!=Expectation");
+
+            using SqlCommand selectCmd = conn.CreateCommand();
+            selectCmd.CommandType = CommandType.Text;
+            selectCmd.CommandText = $"SELECT blob FROM {testTable.Name} WHERE id = 1";
+
+            byte[] back = (byte[])selectCmd.ExecuteScalar();
+
+            if (!expectException)
             {
-                (new SqlCommand("drop table #blobs", conn)).ExecuteNonQuery();
-                if (s_useSP)
-                {
-                    (new SqlCommand("drop procedure #myProc", conn)).ExecuteNonQuery();
-                }
+                AssertEqual(back, val, paramLen);
             }
         }
+
+        #nullable restore
 
         private static string s_xmlstr = null;
 
@@ -307,186 +324,191 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             Console.WriteLine("TestCustomTextReader (Sync {0} DataLen {1} ParamLen {2} NVARCHAR {3} Error {4} OLD {5} AVW {6}) is OK", sync, dataLen, paramLen, nvarchar, error, oldTypes, addWithValue);
         }
 
-        private static void TestTextWrite(string s, object reader, bool sync, bool oldTypes, int paramLen, bool nvarchar, bool expectException, bool addWithValue)
+        #nullable enable
+
+        private static void TestTextWrite(
+            string s,
+            object reader,
+            bool sync,
+            bool oldTypes,
+            int paramLen,
+            bool nvarchar,
+            bool expectException,
+            bool addWithValue)
         {
+            // @TODO: Really this should be broken up... it's doing too many things with too many switches
             using SqlConnection conn = new(s_connStr);
             conn.Open();
-            SqlCommand command = new()
-            {
-                Connection = conn,
-                CommandText = $"create table #blobs (id INT, blob {(nvarchar ? "NVARCHAR" : "VARCHAR")}(MAX))"
-            };
-            _ = command.ExecuteNonQuery();
-            try
-            {
-                SqlCommand ins;
-                if (!s_useSP)
-                {
-                    ins = new SqlCommand("insert into #blobs (id,blob) values (1,@blob)", conn);
-                }
-                else
-                {
-                    new SqlCommand(
-                        string.Format("create procedure #myProc (@blob {0}(MAX)) as begin insert into #blobs values (1, @blob) end", nvarchar ? "NVARCHAR" : "VARCHAR"),
-                        conn).ExecuteNonQuery();
-                    ins = new SqlCommand("#myProc", conn)
-                    {
-                        CommandType = CommandType.StoredProcedure
-                    };
-                }
-                if (addWithValue)
-                {
-                    ins.Parameters.AddWithValue("@blob", reader);
-                }
-                else
-                {
-                    ins.Parameters.Add("@blob", nvarchar ?
-                                                   (oldTypes ? SqlDbType.NText : SqlDbType.NVarChar) :
-                                                   (oldTypes ? SqlDbType.Text : SqlDbType.VarChar), paramLen);
-                    ins.Parameters["@blob"].Direction = ParameterDirection.Input;
-                    ins.Parameters["@blob"].Value = reader;
-                }
 
-                bool exc = false;
-                if (sync)
+            // - Create test table
+            string textType = nvarchar ? "NVARCHAR" : "VARCHAR";
+            using Table testTable = new Table(conn, "sip_textsproc", $"(id INT, blob {textType}(MAX))");
+
+            // - Create insertion sproc *if* sproc insert flag is enabled
+            string testSprocDefinition =
+                $"(@blob {textType}(MAX)) " +
+                $"AS BEGIN " +
+                $"  INSERT INTO {testTable.Name}" +
+                $"  VALUES (1, @blob) " +
+                $"END";
+            using StoredProcedure? testSproc = s_useSP
+                ? new StoredProcedure(conn, "sip_textsproc", testSprocDefinition)
+                : null;
+
+            // - Set up a command for inserting based on whether sproc insert flag is enabled
+            using SqlCommand ins = conn.CreateCommand();
+            if (s_useSP)
+            {
+                ins.CommandType = CommandType.StoredProcedure;
+                ins.CommandText = testSproc!.Name;
+            }
+            else
+            {
+                ins.CommandType = CommandType.Text;
+                ins.CommandText = $"INSERT INTO {testTable.Name} (id, blob) VALUES (1, @blob)";
+            }
+
+
+            if (addWithValue)
+            {
+                ins.Parameters.AddWithValue("@blob", reader);
+            }
+            else
+            {
+                ins.Parameters.Add("@blob", nvarchar ?
+                                               (oldTypes ? SqlDbType.NText : SqlDbType.NVarChar) :
+                                               (oldTypes ? SqlDbType.Text : SqlDbType.VarChar), paramLen);
+                ins.Parameters["@blob"].Direction = ParameterDirection.Input;
+                ins.Parameters["@blob"].Value = reader;
+            }
+
+            bool exc = false;
+            if (sync)
+            {
+                try
                 {
-                    try
-                    {
-                        ins.ExecuteNonQuery();
-                    }
-                    catch (CustomStreamException)
+                    ins.ExecuteNonQuery();
+                }
+                catch (CustomStreamException)
+                {
+                    exc = true;
+                }
+            }
+            else
+            {
+                try
+                {
+                    ins.ExecuteNonQueryAsync().Wait();
+                }
+                catch (AggregateException ae)
+                {
+                    if (ae.InnerException is CustomStreamException)
                     {
                         exc = true;
                     }
-                }
-                else
-                {
-                    try
+                    else
                     {
-                        ins.ExecuteNonQueryAsync().Wait();
+                        throw;
                     }
-                    catch (AggregateException ae)
-                    {
-                        if (ae.InnerException is CustomStreamException)
-                        {
-                            exc = true;
-                        }
-                        else
-                        {
-                            throw;
-                        }
-                    }
-                }
-                Debug.Assert(exc == expectException, "Exception!=Expectation");
-
-                string back = (new SqlCommand("select blob from #blobs where id=1", conn)).ExecuteScalar() as string;
-                if (paramLen > 0)
-                {
-                    s = s.Substring(0, Math.Min(paramLen, s.Length));
-                }
-                if (!expectException)
-                {
-                    Debug.Assert(back == s, "Strings are not equal");
                 }
             }
-            finally
+            Debug.Assert(exc == expectException, "Exception!=Expectation");
+
+            using SqlCommand selectCmd = conn.CreateCommand();
+            selectCmd.CommandType = CommandType.Text;
+            selectCmd.CommandText = $"SELECT blob FROM {testTable.Name} WHERE id = 1";
+
+            string back = (string)selectCmd.ExecuteScalar();
+            if (paramLen > 0)
             {
-                (new SqlCommand("drop table #blobs", conn)).ExecuteNonQuery();
-                if (s_useSP)
-                {
-                    (new SqlCommand("drop procedure #myProc", conn)).ExecuteNonQuery();
-                }
+                s = s.Substring(0, Math.Min(paramLen, s.Length));
+            }
+            if (!expectException)
+            {
+                Debug.Assert(back == s, "Strings are not equal");
             }
         }
 
         private static void TestXML(bool sync, bool lengthLimited, bool addWithValue = false)
         {
-
             using SqlConnection conn = new(s_connStr);
             conn.Open();
-            SqlCommand command = new()
+
+            // - Create test table
+            using Table testTable = new Table(conn, "sip_xml", "(id INT, blob XML)");
+
+            // - Create insertion sproc *if* sproc insert flag is enabled
+            string testSprocDefinition =
+                $"(@blob XML) " +
+                $"AS BEGIN " +
+                $"  INSERT INTO {testTable.Name}" +
+                $"  VALUES (1, @blob) " +
+                $"END";
+            using StoredProcedure? testSproc = s_useSP
+                ? new StoredProcedure(conn, "sip_blobsproc", testSprocDefinition)
+                : null;
+
+            // - Set up a command for inserting based on whether sproc insert flag is enabled
+            using SqlCommand ins = conn.CreateCommand();
+            if (s_useSP)
             {
-                Connection = conn,
-                CommandText = "create table #blobs (id INT, blob XML)"
-            };
-            _ = command.ExecuteNonQuery();
-            try
-            {
-                SqlCommand ins;
-                if (!s_useSP)
-                {
-                    ins = new SqlCommand("insert into #blobs (id,blob) values (1,@blob)", conn);
-                }
-                else
-                {
-                    new SqlCommand("create procedure #myProc (@blob XML) as begin insert into #blobs values (1, @blob) end", conn).ExecuteNonQuery();
-                    ins = new SqlCommand("#myProc", conn)
-                    {
-                        CommandType = CommandType.StoredProcedure
-                    };
-                }
-
-                StringBuilder comment = new();
-                if (lengthLimited)
-                {
-                    comment.Append("<!-- ");
-                    int N = s_rand.Next(100);
-                    for (int i = 0; i < N; i++)
-                    {
-                        comment.Append(i.ToString());
-                    }
-
-                    comment.Append("-->");
-                }
-                XmlReader reader = XmlReader.Create(new StringReader(XmlStr + comment.ToString()));
-
-                if (addWithValue)
-                {
-                    ins.Parameters.AddWithValue("@blob", reader);
-                }
-                else
-                {
-                    ins.Parameters.Add("@blob", SqlDbType.Xml, lengthLimited ? XmlStr.Length : -1);
-                    ins.Parameters["@blob"].Direction = ParameterDirection.Input;
-                    ins.Parameters["@blob"].Value = reader;
-                }
-                if (sync)
-                {
-                    ins.ExecuteNonQuery();
-                }
-                else
-                {
-                    ins.ExecuteNonQueryAsync().Wait();
-                }
-                SqlCommand stringCommand = new()
-                {
-                    Connection = conn,
-                    CommandText = "select blob from #blobs where id=1"
-                };
-                string back = stringCommand.ExecuteScalar() as string;
-                Debug.Assert(back == XmlStr, "String!=xml");
-                if (back != XmlStr)
-                {
-                    Console.WriteLine("[{0}]", back);
-                    Console.WriteLine("[{0}]", XmlStr);
-                }
+                ins.CommandType = CommandType.StoredProcedure;
+                ins.CommandText = testSproc!.Name;
             }
-            finally
+            else
             {
-                using SqlCommand dropCommand = new()
-                {
-                    Connection = conn,
-                    CommandText = "drop table #blobs"
-                };
-                dropCommand.ExecuteNonQuery();
-                if (s_useSP)
-                {
-                    dropCommand.CommandText = "drop procedure #myProc";
-                    dropCommand.ExecuteNonQuery();
-                }
+                ins.CommandType = CommandType.Text;
+                ins.CommandText = $"INSERT INTO {testTable.Name} (id, blob) VALUES (1, @blob)";
             }
-            Console.WriteLine("TestXml (Sync {0} LimitLength {1} ) is OK", sync, lengthLimited);
+
+
+            StringBuilder comment = new();
+            if (lengthLimited)
+            {
+                comment.Append("<!-- ");
+                int N = s_rand.Next(100);
+                for (int i = 0; i < N; i++)
+                {
+                    comment.Append(i.ToString());
+                }
+
+                comment.Append("-->");
+            }
+            XmlReader reader = XmlReader.Create(new StringReader(XmlStr + comment.ToString()));
+
+            if (addWithValue)
+            {
+                ins.Parameters.AddWithValue("@blob", reader);
+            }
+            else
+            {
+                ins.Parameters.Add("@blob", SqlDbType.Xml, lengthLimited ? XmlStr.Length : -1);
+                ins.Parameters["@blob"].Direction = ParameterDirection.Input;
+                ins.Parameters["@blob"].Value = reader;
+            }
+            if (sync)
+            {
+                ins.ExecuteNonQuery();
+            }
+            else
+            {
+                ins.ExecuteNonQueryAsync().Wait();
+            }
+
+            using SqlCommand selectCmd = conn.CreateCommand();
+            selectCmd.CommandType = CommandType.Text;
+            selectCmd.CommandText = $"SELECT blob FROM {testTable.Name} WHERE id = 1";
+
+            string back = (string)selectCmd.ExecuteScalar();
+            Debug.Assert(back == XmlStr, "String!=xml");
+            if (back != XmlStr)
+            {
+                Console.WriteLine("[{0}]", back);
+                Console.WriteLine("[{0}]", XmlStr);
+            }
         }
+
+        #nullable restore
 
         private static void ImmediateCancelBin()
         {

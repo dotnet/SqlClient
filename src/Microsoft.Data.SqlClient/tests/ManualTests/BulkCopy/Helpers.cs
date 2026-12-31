@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for more information.
 
 using System;
+using System.Data;
 using System.Data.Common;
 using Microsoft.Data.SqlClient.ManualTesting.Tests;
 using Xunit;
@@ -15,19 +16,6 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
         {
             cmd.CommandText = strText;
             return cmd.ExecuteNonQuery();
-        }
-
-        public static int ExecuteNonQueryAzure(string strConnectionString, string strCommand, int commandTimeout = 60)
-        {
-            using (SqlConnection connection = new SqlConnection(strConnectionString))
-            using (SqlCommand command = connection.CreateCommand())
-            {
-                connection.Open();
-                // We need to increase CommandTimeout else you might see the following error:
-                // "Timeout expired. The timeout period elapsed prior to completion of the operation or the server is not responding."
-                command.CommandTimeout = commandTimeout;
-                return Helpers.TryExecute(command, strCommand);
-            }
         }
 
         public static bool VerifyResults(DbConnection conn, string dstTable, int expectedColumns, int expectedRows)

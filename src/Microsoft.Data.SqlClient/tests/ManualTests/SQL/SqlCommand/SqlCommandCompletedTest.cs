@@ -17,39 +17,37 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup))]
         public static void VerifyStatmentCompletedCalled()
         {
-            string tableName = NameUtilities.GenerateLongName("stmt");
+            using SqlConnection conn = new SqlConnection(s_connStr);
+            conn.Open();
 
-            using (var conn = new SqlConnection(s_connStr))
             using (var cmd = conn.CreateCommand())
             {
-                try
-                {
-                    cmd.StatementCompleted += StatementCompletedHandler;
-                    conn.Open();
+                cmd.StatementCompleted += StatementCompletedHandler;
 
-                    cmd.CommandText = $"CREATE TABLE {tableName} (c1 int)";
-                    var res = cmd.ExecuteScalar();
+                // - Create temp table
+                //   This serves two purposes: 1) to create a test table to use for later
+                //   statements, 2) to test that statement completed event does not get fired for a
+                //   DDL statement. Because of the second point, this should not be converted to
+                //   use DatabaseObjects.Table
+                string tempTableName = NameUtilities.GenerateShortName("#scct_stmt");
+                cmd.CommandText = $"CREATE TABLE {tempTableName} (c1 INT)";
+                cmd.ExecuteNonQuery();
 
-                    cmd.CommandText = $"INSERT {tableName} VALUES(1)"; //DML (+1)
-                    res = cmd.ExecuteScalar();
+                cmd.CommandText = $"INSERT {tempTableName} VALUES(1)"; //DML (+1)
+                cmd.ExecuteScalar();
 
-                    cmd.CommandText = $"Update {tableName} set c1=2"; //DML (+1)
-                    res = cmd.ExecuteScalar();
+                cmd.CommandText = $"UPDATE {tempTableName} SET c1=2"; //DML (+1)
+                cmd.ExecuteScalar();
 
-                    cmd.CommandText = $"SELECT * from {tableName}"; //DQL (+1)
-                    res = cmd.ExecuteScalar();
+                cmd.CommandText = $"SELECT * FROM {tempTableName}"; //DQL (+1)
+                cmd.ExecuteScalar();
 
-                    cmd.CommandText = $"DELETE FROM {tableName}"; //DML (+1)
-                    res = cmd.ExecuteScalar();
-                }
-                finally
-                {
-                    cmd.CommandText = $"DROP TABLE {tableName}";
-                    var res = cmd.ExecuteScalar();
-                }
+                cmd.CommandText = $"DELETE FROM {tempTableName}"; //DML (+1)
+                cmd.ExecuteScalar();
             }
+
             // DDL and DQL queries that return DoneRowCount are accounted here.
-            Assert.True(completedHandlerExecuted == 4);
+            Assert.Equal(4, completedHandlerExecuted);
         }
 
         private static void StatementCompletedHandler(object sender, StatementCompletedEventArgs args)

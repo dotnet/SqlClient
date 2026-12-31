@@ -9,7 +9,7 @@ using System.Data.SqlTypes;
 using System.Globalization;
 using System.Threading;
 using Microsoft.Data.SqlClient.Server;
-using Microsoft.Data.SqlClient.TestCommon;
+using Microsoft.Data.SqlClient.TestCommon.DatabaseObjects;
 using Xunit;
 
 namespace Microsoft.Data.SqlClient.ManualTesting.Tests
@@ -115,40 +115,34 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         public void SqlType_BulkCopyFromReader_RoundTripsCorrectly(object paramValue, string expectedTypeName, string expectedBaseTypeName)
         {
             // Arrange
-            string tableName = NameUtilities.GenerateLongName("bulkDest");
-
+            // - Open connection
             using var conn = new SqlConnection(_connStr);
             conn.Open();
-            using (var createCmd = new SqlCommand($"CREATE TABLE dbo.{tableName} (f1 sql_variant)", conn))
+
+            // - Create test table
+            using Table testTable = new Table(conn, "svparam_bcpreader", "(f1 SQL_VARIANT)");
+
+            // Act
+            using (var dr = GetReaderForVariant(paramValue))
             {
-                createCmd.ExecuteNonQuery();
+                using var bulkCopy = new SqlBulkCopy(conn);
+                bulkCopy.BulkCopyTimeout = 60;
+                bulkCopy.BatchSize = 1;
+                bulkCopy.DestinationTableName = testTable.Name;
+
+                bulkCopy.WriteToServer(dr);
             }
 
-            try
+            // Assert
+            using (var verifyCmd = new SqlCommand($"SELECT f1, sql_variant_property(f1,'BaseType') AS BaseType FROM {testTable.Name}", conn))
+            using (var dr = verifyCmd.ExecuteReader())
             {
-                // Act
-                using (var dr = GetReaderForVariant(paramValue))
-                {
-                    using var bulkCopy = new SqlBulkCopy(conn) { BulkCopyTimeout = 60, BatchSize = 1, DestinationTableName = $"dbo.{tableName}" };
-                    bulkCopy.WriteToServer(dr);
-                }
+                Assert.True(dr.Read(), "Expected a row from bulk copy query");
+                string actualTypeName = dr.GetSqlValue(0).GetType().ToString();
+                string actualBaseTypeName = dr.GetString(1);
 
-                // Assert
-                using (var verifyCmd = new SqlCommand($"SELECT f1, sql_variant_property(f1,'BaseType') AS BaseType FROM dbo.{tableName}", conn))
-                using (var dr = verifyCmd.ExecuteReader())
-                {
-                    Assert.True(dr.Read(), "Expected a row from bulk copy query");
-                    string actualTypeName = dr.GetSqlValue(0).GetType().ToString();
-                    string actualBaseTypeName = dr.GetString(1);
-
-                    Assert.Equal(expectedTypeName, actualTypeName);
-                    Assert.Equal(expectedBaseTypeName, actualBaseTypeName);
-                }
-            }
-            finally
-            {
-                using var dropCmd = new SqlCommand($"DROP TABLE IF EXISTS dbo.{tableName}", conn);
-                dropCmd.ExecuteNonQuery();
+                Assert.Equal(expectedTypeName, actualTypeName);
+                Assert.Equal(expectedBaseTypeName, actualBaseTypeName);
             }
         }
 
@@ -160,43 +154,36 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         public void SqlType_BulkCopyFromDataTable_RoundTripsCorrectly(object paramValue, string expectedTypeName, string expectedBaseTypeName)
         {
             // Arrange
-            string tableName = NameUtilities.GenerateLongName("bulkDest");
-
+            // - Open connection
             using var conn = new SqlConnection(_connStr);
             conn.Open();
-            using (var createCmd = new SqlCommand($"CREATE TABLE dbo.{tableName} (f1 sql_variant)", conn))
+
+            // - Create test table
+            using Table testTable = new Table(conn, "svparam_bcpdatatable", "(f1 SQL_VARIANT)");
+
+            var table = new DataTable();
+            table.Columns.Add("f1", typeof(object));
+            table.Rows.Add(new object[] { paramValue });
+
+            // Act
+            using (var bulkCopy = new SqlBulkCopy(conn))
             {
-                createCmd.ExecuteNonQuery();
+                bulkCopy.BulkCopyTimeout = 60;
+                bulkCopy.BatchSize = 1;
+                bulkCopy.DestinationTableName = testTable.Name;
+                bulkCopy.WriteToServer(table, DataRowState.Added);
             }
 
-            try
+            // Assert
+            using (var verifyCmd = new SqlCommand($"SELECT f1, sql_variant_property(f1,'BaseType') AS BaseType FROM {testTable.Name}", conn))
+            using (var dr = verifyCmd.ExecuteReader())
             {
-                var table = new DataTable();
-                table.Columns.Add("f1", typeof(object));
-                table.Rows.Add(new object[] { paramValue });
+                Assert.True(dr.Read(), "Expected a row from bulk copy query");
+                string actualTypeName = dr.GetSqlValue(0).GetType().ToString();
+                string actualBaseTypeName = dr.GetString(1);
 
-                // Act
-                using (var bulkCopy = new SqlBulkCopy(conn) { BulkCopyTimeout = 60, BatchSize = 1, DestinationTableName = $"dbo.{tableName}" })
-                {
-                    bulkCopy.WriteToServer(table, DataRowState.Added);
-                }
-
-                // Assert
-                using (var verifyCmd = new SqlCommand($"SELECT f1, sql_variant_property(f1,'BaseType') AS BaseType FROM dbo.{tableName}", conn))
-                using (var dr = verifyCmd.ExecuteReader())
-                {
-                    Assert.True(dr.Read(), "Expected a row from bulk copy query");
-                    string actualTypeName = dr.GetSqlValue(0).GetType().ToString();
-                    string actualBaseTypeName = dr.GetString(1);
-
-                    Assert.Equal(expectedTypeName, actualTypeName);
-                    Assert.Equal(expectedBaseTypeName, actualBaseTypeName);
-                }
-            }
-            finally
-            {
-                using var dropCmd = new SqlCommand($"DROP TABLE IF EXISTS dbo.{tableName}", conn);
-                dropCmd.ExecuteNonQuery();
+                Assert.Equal(expectedTypeName, actualTypeName);
+                Assert.Equal(expectedBaseTypeName, actualBaseTypeName);
             }
         }
 
@@ -209,44 +196,37 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         public void SqlType_BulkCopyFromDataRow_RoundTripsCorrectly(object paramValue, string expectedTypeName, string expectedBaseTypeName)
         {
             // Arrange
-            string tableName = NameUtilities.GenerateLongName("bulkDest");
-
+            // - Open connection
             using var conn = new SqlConnection(_connStr);
             conn.Open();
-            using (var createCmd = new SqlCommand($"CREATE TABLE dbo.{tableName} (f1 sql_variant)", conn))
+
+            // - Create test table
+            using Table testTable = new Table(conn, "svparam_bcpdatarow", "(f1 SQL_VARIANT)");
+
+            var table = new DataTable();
+            table.Columns.Add("f1", typeof(object));
+            table.Rows.Add(new object[] { paramValue });
+            DataRow[] rows = table.Select();
+
+            // Act
+            using (var bulkCopy = new SqlBulkCopy(conn))
             {
-                createCmd.ExecuteNonQuery();
+                bulkCopy.BulkCopyTimeout = 60;
+                bulkCopy.BatchSize = 1;
+                bulkCopy.DestinationTableName = testTable.Name;
+                bulkCopy.WriteToServer(rows);
             }
 
-            try
+            // Assert
+            using (var verifyCmd = new SqlCommand($"SELECT f1, sql_variant_property(f1,'BaseType') AS BaseType FROM {testTable.Name}", conn))
+            using (var dr = verifyCmd.ExecuteReader())
             {
-                var table = new DataTable();
-                table.Columns.Add("f1", typeof(object));
-                table.Rows.Add(new object[] { paramValue });
-                DataRow[] rows = table.Select();
+                Assert.True(dr.Read(), "Expected a row from bulk copy query");
+                string actualTypeName = dr.GetSqlValue(0).GetType().ToString();
+                string actualBaseTypeName = dr.GetString(1);
 
-                // Act
-                using (var bulkCopy = new SqlBulkCopy(conn) { BulkCopyTimeout = 60, BatchSize = 1, DestinationTableName = $"dbo.{tableName}" })
-                {
-                    bulkCopy.WriteToServer(rows);
-                }
-
-                // Assert
-                using (var verifyCmd = new SqlCommand($"SELECT f1, sql_variant_property(f1,'BaseType') AS BaseType FROM dbo.{tableName}", conn))
-                using (var dr = verifyCmd.ExecuteReader())
-                {
-                    Assert.True(dr.Read(), "Expected a row from bulk copy query");
-                    string actualTypeName = dr.GetSqlValue(0).GetType().ToString();
-                    string actualBaseTypeName = dr.GetString(1);
-
-                    Assert.Equal(expectedTypeName, actualTypeName);
-                    Assert.Equal(expectedBaseTypeName, actualBaseTypeName);
-                }
-            }
-            finally
-            {
-                using var dropCmd = new SqlCommand($"DROP TABLE IF EXISTS dbo.{tableName}", conn);
-                dropCmd.ExecuteNonQuery();
+                Assert.Equal(expectedTypeName, actualTypeName);
+                Assert.Equal(expectedBaseTypeName, actualBaseTypeName);
             }
         }
 
@@ -259,42 +239,33 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         public void SqlType_TvpFromSqlMetaData_RoundTripsCorrectly(object paramValue, string expectedTypeName, string expectedBaseTypeName)
         {
             // Arrange
-            string tvpTypeName = NameUtilities.GenerateLongName("tvpVariant");
-
+            // - Open connection
             using var conn = new SqlConnection(_connStr);
             conn.Open();
-            using (var createCmd = new SqlCommand($"CREATE TYPE dbo.{tvpTypeName} AS TABLE (f1 sql_variant)", conn))
-            {
-                createCmd.ExecuteNonQuery();
-            }
 
-            try
-            {
-                var metadata = new SqlMetaData[] { new SqlMetaData("f1", SqlDbType.Variant) };
-                var record = new SqlDataRecord(metadata);
-                record.SetValue(0, paramValue);
+            // - Create test table
+            const string testTypeDefinition = "TABLE (f1 sql_variant)";
+            using UserDefinedType testType = new UserDefinedType(conn, "svparam_tvpfrommetadata", testTypeDefinition);
 
-                using var cmd = conn.CreateCommand();
-                cmd.CommandText = "SELECT f1, sql_variant_property(f1,'BaseType') AS BaseType FROM @tvpParam";
-                var p = cmd.Parameters.AddWithValue("@tvpParam", new[] { record });
-                p.SqlDbType = SqlDbType.Structured;
-                p.TypeName = $"dbo.{tvpTypeName}";
+            var metadata = new SqlMetaData[] { new SqlMetaData("f1", SqlDbType.Variant) };
+            var record = new SqlDataRecord(metadata);
+            record.SetValue(0, paramValue);
 
-                // Act
-                using var dr = cmd.ExecuteReader();
-                Assert.True(dr.Read(), "Expected a row from TVP[SqlMetaData] query");
-                string actualTypeName = dr.GetSqlValue(0).GetType().ToString();
-                string actualBaseTypeName = dr.GetString(1);
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT f1, sql_variant_property(f1,'BaseType') AS BaseType FROM @tvpParam";
+            var p = cmd.Parameters.AddWithValue("@tvpParam", new[] { record });
+            p.SqlDbType = SqlDbType.Structured;
+            p.TypeName = $"dbo.{testType.Name}";
 
-                // Assert
-                Assert.Equal(expectedTypeName, actualTypeName);
-                Assert.Equal(expectedBaseTypeName, actualBaseTypeName);
-            }
-            finally
-            {
-                using var dropCmd = new SqlCommand($"DROP TYPE IF EXISTS dbo.{tvpTypeName}", conn);
-                dropCmd.ExecuteNonQuery();
-            }
+            // Act
+            using var dr = cmd.ExecuteReader();
+            Assert.True(dr.Read(), "Expected a row from TVP[SqlMetaData] query");
+            string actualTypeName = dr.GetSqlValue(0).GetType().ToString();
+            string actualBaseTypeName = dr.GetString(1);
+
+            // Assert
+            Assert.Equal(expectedTypeName, actualTypeName);
+            Assert.Equal(expectedBaseTypeName, actualBaseTypeName);
         }
 
         /// <summary>
@@ -306,39 +277,30 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         public void SqlType_TvpFromSqlDataReader_RoundTripsCorrectly(object paramValue, string expectedTypeName, string expectedBaseTypeName)
         {
             // Arrange
-            string tvpTypeName = NameUtilities.GenerateLongName("tvpVariant");
-
+            // - Open connection
             using var conn = new SqlConnection(_connStr);
             conn.Open();
-            using (var createCmd = new SqlCommand($"CREATE TYPE dbo.{tvpTypeName} AS TABLE (f1 sql_variant)", conn))
-            {
-                createCmd.ExecuteNonQuery();
-            }
 
-            try
-            {
-                using var drSource = GetReaderForVariant(paramValue);
-                using var cmd = conn.CreateCommand();
-                cmd.CommandText = "SELECT f1, sql_variant_property(f1,'BaseType') AS BaseType FROM @tvpParam";
-                var p = cmd.Parameters.AddWithValue("@tvpParam", drSource);
-                p.SqlDbType = SqlDbType.Structured;
-                p.TypeName = $"dbo.{tvpTypeName}";
+            // - Create test table
+            const string testTypeDefinition = "TABLE (f1 sql_variant)";
+            using UserDefinedType testType = new UserDefinedType(conn, "svparam_tvpfromreader", testTypeDefinition);
 
-                // Act
-                using var dr = cmd.ExecuteReader();
-                Assert.True(dr.Read(), "Expected a row from TVP[SqlDataReader] query");
-                string actualTypeName = dr.GetSqlValue(0).GetType().ToString();
-                string actualBaseTypeName = dr.GetString(1);
+            using var drSource = GetReaderForVariant(paramValue);
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT f1, sql_variant_property(f1,'BaseType') AS BaseType FROM @tvpParam";
+            var p = cmd.Parameters.AddWithValue("@tvpParam", drSource);
+            p.SqlDbType = SqlDbType.Structured;
+            p.TypeName = $"dbo.{testType.Name}";
 
-                // Assert
-                Assert.Equal(expectedTypeName, actualTypeName);
-                Assert.Equal(expectedBaseTypeName, actualBaseTypeName);
-            }
-            finally
-            {
-                using var dropCmd = new SqlCommand($"DROP TYPE IF EXISTS dbo.{tvpTypeName}", conn);
-                dropCmd.ExecuteNonQuery();
-            }
+            // Act
+            using var dr = cmd.ExecuteReader();
+            Assert.True(dr.Read(), "Expected a row from TVP[SqlDataReader] query");
+            string actualTypeName = dr.GetSqlValue(0).GetType().ToString();
+            string actualBaseTypeName = dr.GetString(1);
+
+            // Assert
+            Assert.Equal(expectedTypeName, actualTypeName);
+            Assert.Equal(expectedBaseTypeName, actualBaseTypeName);
         }
 
         #region Helpers

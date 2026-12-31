@@ -7,11 +7,10 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Data;
 using System.Data.SqlTypes;
-using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
-using Microsoft.Data.SqlClient.TestCommon;
+using Microsoft.Data.SqlClient.TestCommon.DatabaseObjects;
 using Microsoft.SqlServer.Types;
 using Xunit;
 
@@ -389,88 +388,74 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         #endif
         public static void TestSqlServerTypesInsertAndRead()
         {
-            string tableName = NameUtilities.GenerateLongName("Type");
-            string allTypesSQL = @$"
-                    if not exists (select * from sysobjects where name='{tableName}' and xtype='U')
-                    Begin
-                    create table {tableName}
-                    (
-                        id int identity not null,
-                        c1 hierarchyid not null,
-                        c2 uniqueidentifier not null,
-                        c3 geography not null,
-                        c4 geometry not null,
-                    );
-                    End
-                    ";
-
             Dictionary<string, object> rowValues = new();
             rowValues["c1"] = SqlHierarchyId.Parse(new SqlString("/1/1/3/"));
             rowValues["c2"] = Guid.NewGuid();
             rowValues["c3"] = SqlGeography.Point(1.1, 2.2, 4120);
             rowValues["c4"] = SqlGeometry.Point(5.2, 1.1, 4120);
 
+            // - Open connection to db
             using SqlConnection conn = DataTestUtility.CreateConnection();
             conn.Open();
-            try
+
+            // - Create test table
+            const string testTableDefinition =
+                "(" +
+                "  id INT IDENTITY NOT NULL," +
+                "  c1 HIERARCHYID NOT NULL," +
+                "  c2 UNIQUEIDENTIFIER NOT NULL," +
+                "  c3 GEOGRAPHY NOT NULL," +
+                "  c4 GEOMETRY NOT NULL" +
+                ")";
+            using Table testTable = new Table(conn, "sstt_insertread", testTableDefinition);
+
+            using SqlCommand cmd1 = conn.CreateCommand();
+            using SqlCommand cmd2 = conn.CreateCommand();
+
+            StringBuilder columnsSql = new();
+            StringBuilder valuesSql = new();
+
+            foreach (KeyValuePair<string, object> pair in rowValues)
             {
-                using SqlCommand cmd1 = conn.CreateCommand();
+                string paramName = "@" + pair.Key;
+                object paramValue = pair.Value;
+                columnsSql.Append(pair.Key);
+                valuesSql.Append(paramName);
 
-                // Create db and table
-                cmd1.CommandText = allTypesSQL.ToString();
-                cmd1.ExecuteNonQuery();
+                // @TODO: this can be written much more concisely with a string.join
+                columnsSql.Append(",");
+                valuesSql.Append(",");
 
-                using SqlCommand cmd2 = conn.CreateCommand();
+                SqlParameter param = new(paramName, paramValue);
+                cmd2.Parameters.Add(param);
 
-                StringBuilder columnsSql = new();
-                StringBuilder valuesSql = new();
-
-                foreach (KeyValuePair<string, object> pair in rowValues)
+                if (paramValue.GetType().Assembly == typeof(SqlHierarchyId).Assembly)
                 {
-                    string paramName = "@" + pair.Key;
-                    object paramValue = pair.Value;
-                    columnsSql.Append(pair.Key);
-                    valuesSql.Append(paramName);
-
-                    columnsSql.Append(",");
-                    valuesSql.Append(",");
-
-                    SqlParameter param = new(paramName, paramValue);
-                    cmd2.Parameters.Add(param);
-
-                    if (paramValue.GetType().Assembly == typeof(SqlHierarchyId).Assembly)
-                    {
-                        param.UdtTypeName = GetUdtName(paramValue.GetType());
-                    }
-                }
-
-                columnsSql.Length--;
-                valuesSql.Length--;
-
-                string insertSql = string.Format(CultureInfo.InvariantCulture, $"insert {tableName}" + @" ({0}) values({1})",
-                    columnsSql.ToString(), valuesSql.ToString());
-
-                cmd2.CommandText = insertSql;
-                cmd2.ExecuteNonQuery();
-
-                cmd1.CommandText = @$"select * from dbo.{tableName}";
-                using SqlDataReader r = cmd1.ExecuteReader();
-                while (r.Read())
-                {
-                    Assert.Equal(rowValues["c1"].GetType(), r.GetValue(1).GetType());
-                    Assert.Equal(rowValues["c2"].GetType(), r.GetValue(2).GetType());
-                    Assert.Equal(rowValues["c3"].GetType(), r.GetValue(3).GetType());
-                    Assert.Equal(rowValues["c4"].GetType(), r.GetValue(4).GetType());
-
-                    Assert.Equal(rowValues["c1"].ToString(), r.GetValue(1).ToString());
-                    Assert.Equal(rowValues["c2"].ToString(), r.GetValue(2).ToString());
-                    Assert.Equal(rowValues["c3"].ToString(), r.GetValue(3).ToString());
-                    Assert.Equal(rowValues["c4"].ToString(), r.GetValue(4).ToString());
+                    param.UdtTypeName = GetUdtName(paramValue.GetType());
                 }
             }
-            finally
+
+            columnsSql.Length--;
+            valuesSql.Length--;
+
+            cmd2.CommandText =
+                $"INSERT {testTable.Name} ({columnsSql})" +
+                $"VALUES ({valuesSql})";
+            cmd2.ExecuteNonQuery();
+
+            cmd1.CommandText = $"SELECT * FROM {testTable.Name}";
+            using SqlDataReader r = cmd1.ExecuteReader();
+            while (r.Read())
             {
-                DataTestUtility.DropTable(conn, tableName);
+                Assert.Equal(rowValues["c1"].GetType(), r.GetValue(1).GetType());
+                Assert.Equal(rowValues["c2"].GetType(), r.GetValue(2).GetType());
+                Assert.Equal(rowValues["c3"].GetType(), r.GetValue(3).GetType());
+                Assert.Equal(rowValues["c4"].GetType(), r.GetValue(4).GetType());
+
+                Assert.Equal(rowValues["c1"].ToString(), r.GetValue(1).ToString());
+                Assert.Equal(rowValues["c2"].ToString(), r.GetValue(2).ToString());
+                Assert.Equal(rowValues["c3"].ToString(), r.GetValue(3).ToString());
+                Assert.Equal(rowValues["c4"].ToString(), r.GetValue(4).ToString());
             }
         }
     }

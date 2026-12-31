@@ -12,6 +12,7 @@ using System.Globalization;
 using System.Reflection;
 using System.Text;
 using Microsoft.Data.SqlClient.TestCommon;
+using Microsoft.Data.SqlClient.TestCommon.DatabaseObjects;
 using Xunit;
 
 namespace Microsoft.Data.SqlClient.ManualTesting.Tests
@@ -241,95 +242,88 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup), nameof(DataTestUtility.IsNotAzureSynapse))]
         public void SqlVariantTest()
         {
-            string tableName = NameUtilities.GenerateShortName("AdapterTest");
-
             // good test for null values and unicode strings
             using (SqlConnection conn = DataTestUtility.CreateConnection())
-            using (SqlCommand cmd = new SqlCommand(null, conn))
             using (SqlDataAdapter sqlAdapter = new SqlDataAdapter())
             {
-                try
+                conn.Open();
+
+                // - Create test table
+                using Table testTable = new Table(conn, "at_sqlvariant", "(c0_bigint BIGINT, c1_variant SQL_VARIANT)");
+
+                // the ORDER BY clause tests that we correctly ignore the ORDER token
+                using SqlCommand cmd = conn.CreateCommand();
+                cmd.CommandType = CommandType.Text;
+                cmd.CommandText = $"select * from {testTable.Name}";
+
+                sqlAdapter.SelectCommand = cmd;
+                sqlAdapter.TableMappings.Add(testTable.Name, "rowset");
+
+                // insert
+                sqlAdapter.InsertCommand = new SqlCommand()
                 {
-                    ExecuteNonQueryCommand("CREATE TABLE " + tableName + " (c0_bigint bigint, c1_variant sql_variant)");
+                    CommandText = $"INSERT INTO {testTable.Name}(c0_bigint, c1_variant) VALUES (@bigint, @variant)"
+                };
+                SqlParameter p = sqlAdapter.InsertCommand.Parameters.Add(new SqlParameter("@bigint", SqlDbType.BigInt));
+                p.SourceColumn = "c0_bigint";
+                p = sqlAdapter.InsertCommand.Parameters.Add(new SqlParameter("@variant", SqlDbType.Variant));
+                p.SourceColumn = "c1_variant";
+                sqlAdapter.InsertCommand.Connection = cmd.Connection;
 
-                    cmd.Connection.Open();
+                DataSet dataSet = new DataSet();
+                sqlAdapter.FillSchema(dataSet, SchemaType.Mapped, testTable.Name);
 
-                    // the ORDER BY clause tests that we correctly ignore the ORDER token
-                    cmd.CommandText = "select * from " + tableName;
-                    sqlAdapter.SelectCommand = cmd;
-                    sqlAdapter.TableMappings.Add(tableName, "rowset");
+                DataRow datarow = null;
+                for (int i = 0; i < _values.Length; i++)
+                {
+                    // add each variant type
+                    datarow = dataSet.Tables[0].NewRow();
+                    datarow.ItemArray = new object[] { 1, _values[i] };
+                    datarow.Table.Rows.Add(datarow);
+                }
 
-                    // insert
-                    sqlAdapter.InsertCommand = new SqlCommand()
+                sqlAdapter.Update(dataSet, testTable.Name);
+
+                // now reload and make sure we got the values we wrote out
+                dataSet.Reset();
+                sqlAdapter.Fill(dataSet, testTable.Name);
+
+                DataColumnCollection cols = dataSet.Tables[0].Columns;
+                DataRowCollection rows = dataSet.Tables[0].Rows;
+
+                Assert.True(rows.Count == _values.Length, "FAILED:  SqlVariant didn't update all the rows!");
+
+                for (int i = 0; i < rows.Count; i++)
+                {
+                    DataRow row = rows[i];
+                    object value = row[1];
+
+                    if (_values[i].GetType() == typeof(byte[]) || _values[i].GetType() == typeof(Guid))
                     {
-                        CommandText = "INSERT INTO " + tableName + "(c0_bigint, c1_variant) " +
-                        "VALUES (@bigint, @variant)"
-                    };
-                    SqlParameter p = sqlAdapter.InsertCommand.Parameters.Add(new SqlParameter("@bigint", SqlDbType.BigInt));
-                    p.SourceColumn = "c0_bigint";
-                    p = sqlAdapter.InsertCommand.Parameters.Add(new SqlParameter("@variant", SqlDbType.Variant));
-                    p.SourceColumn = "c1_variant";
-                    sqlAdapter.InsertCommand.Connection = cmd.Connection;
+                        byte[] bsrc;
+                        byte[] bdst;
 
-                    DataSet dataSet = new DataSet();
-                    sqlAdapter.FillSchema(dataSet, SchemaType.Mapped, tableName);
-
-                    DataRow datarow = null;
-                    for (int i = 0; i < _values.Length; i++)
-                    {
-                        // add each variant type
-                        datarow = dataSet.Tables[0].NewRow();
-                        datarow.ItemArray = new object[] { 1, _values[i] };
-                        datarow.Table.Rows.Add(datarow);
-                    }
-
-                    sqlAdapter.Update(dataSet, tableName);
-
-                    // now reload and make sure we got the values we wrote out
-                    dataSet.Reset();
-                    sqlAdapter.Fill(dataSet, tableName);
-
-                    DataColumnCollection cols = dataSet.Tables[0].Columns;
-                    DataRowCollection rows = dataSet.Tables[0].Rows;
-
-                    Assert.True(rows.Count == _values.Length, "FAILED:  SqlVariant didn't update all the rows!");
-
-                    for (int i = 0; i < rows.Count; i++)
-                    {
-                        DataRow row = rows[i];
-                        object value = row[1];
-
-                        if (_values[i].GetType() == typeof(byte[]) || _values[i].GetType() == typeof(Guid))
+                        if (_values[i].GetType() == typeof(Guid))
                         {
-                            byte[] bsrc;
-                            byte[] bdst;
-
-                            if (_values[i].GetType() == typeof(Guid))
-                            {
-                                bsrc = ((Guid)value).ToByteArray();
-                                bdst = ((Guid)(_values[i])).ToByteArray();
-                            }
-                            else
-                            {
-                                bsrc = (byte[])value;
-                                bdst = (byte[])_values[i];
-                            }
-
-                            Assert.True(ByteArraysEqual(bsrc, bdst), "FAILED: Byte arrays are unequal");
-                        }
-                        else if (_values[i].GetType() == typeof(bool))
-                        {
-                            Assert.True(Convert.ToBoolean(value) == (bool)_values[i], "FAILED:  " + DBConvertToString(value) + " is not equal to " + DBConvertToString(_values[i]));
+                            bsrc = ((Guid)value).ToByteArray();
+                            bdst = ((Guid)(_values[i])).ToByteArray();
                         }
                         else
                         {
-                            Assert.True(value.Equals(_values[i]), "FAILED:  " + DBConvertToString(value) + " is not equal to " + DBConvertToString(_values[i]));
+                            bsrc = (byte[])value;
+                            bdst = (byte[])_values[i];
                         }
+
+                        Assert.True(ByteArraysEqual(bsrc, bdst), "FAILED: Byte arrays are unequal");
                     }
-                }
-                finally
-                {
-                    DataTestUtility.DropTable(conn, tableName);
+                    else if (_values[i].GetType() == typeof(bool))
+                    {
+                        Assert.True(Convert.ToBoolean(value) == (bool)_values[i], "FAILED:  " + DBConvertToString(value) + " is not equal to " + DBConvertToString(_values[i]));
+                    }
+                    else
+                    {
+                        Assert.True(value.Equals(_values[i]), "FAILED:  " + DBConvertToString(value) + " is not equal to " + DBConvertToString(_values[i]));
+                    }
                 }
             }
         }
@@ -338,313 +332,305 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup), nameof(DataTestUtility.IsNotAzureSynapse))]
         public void ParameterTest_AllTypes()
         {
-            string procName = NameUtilities.GenerateShortName("AdapterTest");
-            string spCreateAllTypes =
-                "CREATE PROCEDURE " + procName + " " +
-                "@Cnumeric numeric(10,2) OUTPUT, " +
-                "@Cunique uniqueidentifier OUTPUT, " +
-                "@Cnvarchar nvarchar(10) OUTPUT, " +
-                "@Cnchar nchar(10) OUTPUT, " +
-                "@Cbit bit OUTPUT, " +
-                "@Ctinyint tinyint OUTPUT, " +
-                "@Cvarbinary varbinary(16) OUTPUT, " +
-                "@Cbinary binary(16) OUTPUT, " +
-                "@Cchar char(10) OUTPUT, " +
-                "@Cmoney money OUTPUT, " +
-                "@Csmallmoney smallmoney OUTPUT, " +
-                "@Cint int OUTPUT, " +
-                "@Csmallint smallint OUTPUT, " +
-                "@Cfloat float OUTPUT, " +
-                "@Creal real OUTPUT, " +
-                "@Cdatetime datetime OUTPUT, " +
-                "@Csmalldatetime smalldatetime OUTPUT, " +
-                "@Cvarchar varchar(10) OUTPUT " +
-                "AS SELECT " +
-                "@Cnumeric=@Cnumeric, " +
-                "@Cunique=@Cunique, " +
-                "@Cnvarchar=@Cnvarchar, " +
-                "@Cnchar=@Cnchar, " +
-                "@Cbit=@Cbit, " +
-                "@Ctinyint=@Ctinyint, " +
-                "@Cvarbinary=@Cvarbinary, " +
-                "@Cbinary=@Cbinary, " +
-                "@Cchar=@Cchar, " +
-                "@Cmoney=@Cmoney, " +
-                "@Csmallmoney=@Csmallmoney, " +
-                "@Cint=@Cint, " +
-                "@Csmallint=@Csmallint, " +
-                "@Cfloat=@Cfloat, " +
-                "@Creal=@Creal, " +
-                "@Cdatetime=@Cdatetime, " +
-                "@Csmalldatetime=@Csmalldatetime, " +
-                "@Cvarchar=@Cvarchar " +
-                "RETURN(42)";
-
-            string spDropAllTypes = "DROP PROCEDURE " + procName;
-            bool dropSP = false;
-
-            try
+            using (SqlConnection conn = DataTestUtility.CreateConnection())
+            using (SqlDataAdapter sqlAdapter = new SqlDataAdapter())
             {
-                ExecuteNonQueryCommand(spCreateAllTypes);
-                dropSP = true;
+                conn.Open();
 
-                using (SqlConnection conn = DataTestUtility.CreateConnection())
-                using (SqlCommand cmd = new SqlCommand(procName, conn))
-                using (SqlDataAdapter sqlAdapter = new SqlDataAdapter())
+                // - Create stored procedure
+                const string sprocDefinition =
+                    "(" +
+                    "  @Cnumeric NUMERIC(10,2) OUTPUT," +
+                    "  @Cunique UNIQUEIDENTIFIER OUTPUT," +
+                    "  @Cnvarchar NVARCHAR(10) OUTPUT," +
+                    "  @Cnchar NCHAR(10) OUTPUT," +
+                    "  @Cbit BIT OUTPUT," +
+                    "  @Ctinyint TINYINT OUTPUT," +
+                    "  @Cvarbinary VARBINARY(16) OUTPUT," +
+                    "  @Cbinary BINARY(16) OUTPUT," +
+                    "  @Cchar CHAR(10) OUTPUT," +
+                    "  @Cmoney MONEY OUTPUT," +
+                    "  @Csmallmoney SMALLMONEY OUTPUT," +
+                    "  @Cint INT OUTPUT," +
+                    "  @Csmallint SMALLINT OUTPUT," +
+                    "  @Cfloat FLOAT OUTPUT," +
+                    "  @Creal REAL OUTPUT," +
+                    "  @Cdatetime DATETIME OUTPUT," +
+                    "  @Csmalldatetime SMALLDATETIME OUTPUT," +
+                    "  @Cvarchar VARCHAR(10) OUTPUT" +
+                    ") AS" +
+                    "  SELECT" +
+                    "    @Cnumeric=@Cnumeric," +
+                    "    @Cunique=@Cunique," +
+                    "    @Cnvarchar=@Cnvarchar," +
+                    "    @Cnchar=@Cnchar," +
+                    "    @Cbit=@Cbit," +
+                    "    @Ctinyint=@Ctinyint," +
+                    "    @Cvarbinary=@Cvarbinary," +
+                    "    @Cbinary=@Cbinary," +
+                    "    @Cchar=@Cchar," +
+                    "    @Cmoney=@Cmoney," +
+                    "    @Csmallmoney=@Csmallmoney," +
+                    "    @Cint=@Cint," +
+                    "    @Csmallint=@Csmallint," +
+                    "    @Cfloat=@Cfloat," +
+                    "    @Creal=@Creal," +
+                    "    @Cdatetime=@Cdatetime," +
+                    "    @Csmalldatetime=@Csmalldatetime," +
+                    "    @Cvarchar=@Cvarchar" +
+                    "  RETURN(42)";
+                using StoredProcedure sproc = new StoredProcedure(conn, "at_paramalltypes", sprocDefinition);
+
+                // - Set up command to execute the sproc
+                using SqlCommand cmd = conn.CreateCommand();
+                cmd.CommandType = CommandType.StoredProcedure;
+                cmd.CommandText = sproc.Name;
+
+                SqlParameter param = cmd.Parameters.Add(new SqlParameter("@Cnumeric", SqlDbType.Decimal));
+                param.Precision = 10;
+                param.Scale = 2;
+                param.Direction = ParameterDirection.InputOutput;
+                cmd.Parameters[0].Value = _c_numeric_val;
+
+                param = cmd.Parameters.Add(new SqlParameter("@Cunique", SqlDbType.UniqueIdentifier));
+                param.Direction = ParameterDirection.InputOutput;
+                cmd.Parameters[1].Value = _c_guid_val;
+
+                cmd.Parameters.Add(new SqlParameter("@Cnvarchar", SqlDbType.NVarChar, 10));
+                cmd.Parameters[2].Direction = ParameterDirection.InputOutput;
+                cmd.Parameters[2].Value = _c_nvarchar_val;
+
+                cmd.Parameters.Add(new SqlParameter("@Cnchar", SqlDbType.NChar, 10));
+                cmd.Parameters[3].Direction = ParameterDirection.InputOutput;
+                cmd.Parameters[3].Value = _c_nchar_val;
+
+                param = cmd.Parameters.Add(new SqlParameter("@Cbit", SqlDbType.Bit));
+                param.Direction = ParameterDirection.InputOutput;
+                cmd.Parameters[4].Value = _c_bit_val;
+
+                param = cmd.Parameters.Add(new SqlParameter("@Ctinyint", SqlDbType.TinyInt));
+                param.Direction = ParameterDirection.InputOutput;
+                cmd.Parameters[5].Value = _c_tinyint_val;
+
+                cmd.Parameters.Add(new SqlParameter("@Cvarbinary", SqlDbType.VarBinary, 16));
+                cmd.Parameters[6].Direction = ParameterDirection.InputOutput;
+                cmd.Parameters[6].Value = _c_varbinary_val;
+
+                cmd.Parameters.Add(new SqlParameter("@Cbinary", SqlDbType.Binary, 16));
+                cmd.Parameters[7].Direction = ParameterDirection.InputOutput;
+                cmd.Parameters[7].Value = _c_binary_val;
+
+                cmd.Parameters.Add(new SqlParameter("@Cchar", SqlDbType.Char, 10));
+                cmd.Parameters[8].Direction = ParameterDirection.InputOutput;
+                cmd.Parameters[8].Value = _c_char_val;
+
+                param = cmd.Parameters.Add(new SqlParameter("@Cmoney", SqlDbType.Money));
+                param.Direction = ParameterDirection.InputOutput;
+                param.Scale = 4;
+                cmd.Parameters[9].Value = _c_money_val;
+
+                param = cmd.Parameters.Add(new SqlParameter("@Csmallmoney", SqlDbType.SmallMoney));
+                param.Direction = ParameterDirection.InputOutput;
+                param.Scale = 4;
+                cmd.Parameters[10].Value = _c_smallmoney_val;
+
+                param = cmd.Parameters.Add(new SqlParameter("@Cint", SqlDbType.Int));
+                param.Direction = ParameterDirection.InputOutput;
+                cmd.Parameters[11].Value = _c_int_val;
+
+                param = cmd.Parameters.Add(new SqlParameter("@Csmallint", SqlDbType.SmallInt));
+                param.Direction = ParameterDirection.InputOutput;
+                cmd.Parameters[12].Value = _c_smallint_val;
+
+                param = cmd.Parameters.Add(new SqlParameter("@Cfloat", SqlDbType.Float));
+                param.Direction = ParameterDirection.InputOutput;
+                cmd.Parameters[13].Value = _c_float_val;
+
+                param = cmd.Parameters.Add(new SqlParameter("@Creal", SqlDbType.Real));
+                param.Direction = ParameterDirection.InputOutput;
+                cmd.Parameters[14].Value = _c_real_val;
+
+                param = cmd.Parameters.Add(new SqlParameter("@Cdatetime", SqlDbType.DateTime));
+                param.Direction = ParameterDirection.InputOutput;
+                cmd.Parameters[15].Value = _c_datetime_val;
+
+                param = cmd.Parameters.Add(new SqlParameter("@Csmalldatetime", SqlDbType.SmallDateTime));
+                param.Direction = ParameterDirection.InputOutput;
+                cmd.Parameters[16].Value = _c_smalldatetime_val;
+
+                param = cmd.Parameters.Add(new SqlParameter("@Cvarchar", SqlDbType.VarChar, 10));
+                param.Direction = ParameterDirection.InputOutput;
+                cmd.Parameters[17].Value = _c_varchar_val;
+
+                param = cmd.Parameters.Add(new SqlParameter("@return", SqlDbType.Int));
+                param.Direction = ParameterDirection.ReturnValue;
+                cmd.Parameters[18].Value = 17; // will be overwritten
+
+                cmd.CommandType = CommandType.StoredProcedure;
+                cmd.ExecuteNonQuery();
+
+                string[] expectedStringValues =
                 {
-                    conn.Open();
+                    "@Cnumeric : Decimal<42424242.42>",
+                    null,
+                    "@Cnvarchar : String:10<1234567890>",
+                    "@Cnchar : String:10<1234567890>",
+                    "@Cbit : Boolean<True>",
+                    "@Ctinyint : Byte<255>",
+                    null,
+                    null,
+                    "@Cchar : String:10<1234567890>",
+                    null,
+                    null,
+                    "@Cint : Int32<-1>",
+                    "@Csmallint : Int16<-1>",
+                    "@Cfloat : Double<12345678.2>",
+                    "@Creal : Single<12345.1>",
+                    null,
+                    null,
+                    "@Cvarchar : String:10<1234567890>",
+                    "@return : Int32<42>"
+                };
 
-                    SqlParameter param = cmd.Parameters.Add(new SqlParameter("@Cnumeric", SqlDbType.Decimal));
-                    param.Precision = 10;
-                    param.Scale = 2;
-                    param.Direction = ParameterDirection.InputOutput;
-                    cmd.Parameters[0].Value = _c_numeric_val;
-
-                    param = cmd.Parameters.Add(new SqlParameter("@Cunique", SqlDbType.UniqueIdentifier));
-                    param.Direction = ParameterDirection.InputOutput;
-                    cmd.Parameters[1].Value = _c_guid_val;
-
-                    cmd.Parameters.Add(new SqlParameter("@Cnvarchar", SqlDbType.NVarChar, 10));
-                    cmd.Parameters[2].Direction = ParameterDirection.InputOutput;
-                    cmd.Parameters[2].Value = _c_nvarchar_val;
-
-                    cmd.Parameters.Add(new SqlParameter("@Cnchar", SqlDbType.NChar, 10));
-                    cmd.Parameters[3].Direction = ParameterDirection.InputOutput;
-                    cmd.Parameters[3].Value = _c_nchar_val;
-
-                    param = cmd.Parameters.Add(new SqlParameter("@Cbit", SqlDbType.Bit));
-                    param.Direction = ParameterDirection.InputOutput;
-                    cmd.Parameters[4].Value = _c_bit_val;
-
-                    param = cmd.Parameters.Add(new SqlParameter("@Ctinyint", SqlDbType.TinyInt));
-                    param.Direction = ParameterDirection.InputOutput;
-                    cmd.Parameters[5].Value = _c_tinyint_val;
-
-                    cmd.Parameters.Add(new SqlParameter("@Cvarbinary", SqlDbType.VarBinary, 16));
-                    cmd.Parameters[6].Direction = ParameterDirection.InputOutput;
-                    cmd.Parameters[6].Value = _c_varbinary_val;
-
-                    cmd.Parameters.Add(new SqlParameter("@Cbinary", SqlDbType.Binary, 16));
-                    cmd.Parameters[7].Direction = ParameterDirection.InputOutput;
-                    cmd.Parameters[7].Value = _c_binary_val;
-
-                    cmd.Parameters.Add(new SqlParameter("@Cchar", SqlDbType.Char, 10));
-                    cmd.Parameters[8].Direction = ParameterDirection.InputOutput;
-                    cmd.Parameters[8].Value = _c_char_val;
-
-                    param = cmd.Parameters.Add(new SqlParameter("@Cmoney", SqlDbType.Money));
-                    param.Direction = ParameterDirection.InputOutput;
-                    param.Scale = 4;
-                    cmd.Parameters[9].Value = _c_money_val;
-
-                    param = cmd.Parameters.Add(new SqlParameter("@Csmallmoney", SqlDbType.SmallMoney));
-                    param.Direction = ParameterDirection.InputOutput;
-                    param.Scale = 4;
-                    cmd.Parameters[10].Value = _c_smallmoney_val;
-
-                    param = cmd.Parameters.Add(new SqlParameter("@Cint", SqlDbType.Int));
-                    param.Direction = ParameterDirection.InputOutput;
-                    cmd.Parameters[11].Value = _c_int_val;
-
-                    param = cmd.Parameters.Add(new SqlParameter("@Csmallint", SqlDbType.SmallInt));
-                    param.Direction = ParameterDirection.InputOutput;
-                    cmd.Parameters[12].Value = _c_smallint_val;
-
-                    param = cmd.Parameters.Add(new SqlParameter("@Cfloat", SqlDbType.Float));
-                    param.Direction = ParameterDirection.InputOutput;
-                    cmd.Parameters[13].Value = _c_float_val;
-
-                    param = cmd.Parameters.Add(new SqlParameter("@Creal", SqlDbType.Real));
-                    param.Direction = ParameterDirection.InputOutput;
-                    cmd.Parameters[14].Value = _c_real_val;
-
-                    param = cmd.Parameters.Add(new SqlParameter("@Cdatetime", SqlDbType.DateTime));
-                    param.Direction = ParameterDirection.InputOutput;
-                    cmd.Parameters[15].Value = _c_datetime_val;
-
-                    param = cmd.Parameters.Add(new SqlParameter("@Csmalldatetime", SqlDbType.SmallDateTime));
-                    param.Direction = ParameterDirection.InputOutput;
-                    cmd.Parameters[16].Value = _c_smalldatetime_val;
-
-                    param = cmd.Parameters.Add(new SqlParameter("@Cvarchar", SqlDbType.VarChar, 10));
-                    param.Direction = ParameterDirection.InputOutput;
-                    cmd.Parameters[17].Value = _c_varchar_val;
-
-                    param = cmd.Parameters.Add(new SqlParameter("@return", SqlDbType.Int));
-                    param.Direction = ParameterDirection.ReturnValue;
-                    cmd.Parameters[18].Value = 17; // will be overwritten
-
-                    cmd.CommandType = CommandType.StoredProcedure;
-                    cmd.ExecuteNonQuery();
-
-                    string[] expectedStringValues =
+                for (int i = 0; i < cmd.Parameters.Count; i++)
+                {
+                    param = cmd.Parameters[i];
+                    switch (param.SqlDbType)
                     {
-                        "@Cnumeric : Decimal<42424242.42>",
-                        null,
-                        "@Cnvarchar : String:10<1234567890>",
-                        "@Cnchar : String:10<1234567890>",
-                        "@Cbit : Boolean<True>",
-                        "@Ctinyint : Byte<255>",
-                        null,
-                        null,
-                        "@Cchar : String:10<1234567890>",
-                        null,
-                        null,
-                        "@Cint : Int32<-1>",
-                        "@Csmallint : Int16<-1>",
-                        "@Cfloat : Double<12345678.2>",
-                        "@Creal : Single<12345.1>",
-                        null,
-                        null,
-                        "@Cvarchar : String:10<1234567890>",
-                        "@return : Int32<42>"
-                    };
-
-                    for (int i = 0; i < cmd.Parameters.Count; i++)
-                    {
-                        param = cmd.Parameters[i];
-                        switch (param.SqlDbType)
-                        {
-                            case SqlDbType.Binary:
-                                Assert.True(ByteArraysEqual(_c_binary_val, (byte[])param.Value), "FAILED: " + procName + ", Binary parameter");
-                                break;
-                            case SqlDbType.VarBinary:
-                                Assert.True(ByteArraysEqual(_c_varbinary_val, (byte[])param.Value), "FAILED: " + procName + ", VarBinary parameter");
-                                break;
-                            case SqlDbType.UniqueIdentifier:
-                                AssertUtilities.Equals(
-                                    _c_guid_val,
-                                    (Guid)param.Value,
-                                    $"{procName}, UniqueIdentifier parameter");
-                                break;
-                            case SqlDbType.DateTime:
-                                Assert.True(0 == DateTime.Compare((DateTime)param.Value, _c_datetime_val), "FAILED: " + procName + ", DateTime parameter");
-                                break;
-                            case SqlDbType.SmallDateTime:
-                                Assert.True(0 == DateTime.Compare((DateTime)param.Value, _c_smalldatetime_val), "FAILED: " + procName + ", SmallDateTime parameter");
-                                break;
-                            case SqlDbType.Money:
-                                Assert.True(
-                                    0 == decimal.Compare((decimal)param.Value, _c_money_val),
-                                    string.Format("FAILED: " + procName + ", Money parameter. Expected: {0}. Actual: {1}.", _c_money_val, (decimal)param.Value));
-                                break;
-                            case SqlDbType.SmallMoney:
-                                Assert.True(
-                                    0 == decimal.Compare((decimal)param.Value, _c_smallmoney_val),
-                                    string.Format("FAILED: " + procName + ", SmallMoney parameter. Expected: {0}. Actual: {1}.", _c_smallmoney_val, (decimal)param.Value));
-                                break;
-                            default:
-                                string actualValue = param.ParameterName + " : " + DBConvertToString(cmd.Parameters[i].Value);
-                                Assert.Equal(expectedStringValues[i], actualValue);
-                                break;
-                        }
+                        case SqlDbType.Binary:
+                            Assert.True(
+                                ByteArraysEqual(_c_binary_val, (byte[])param.Value),
+                                $"{sproc.Name}, Binary parameter");
+                            break;
+                        case SqlDbType.VarBinary:
+                            Assert.True(
+                                ByteArraysEqual(_c_varbinary_val, (byte[])param.Value),
+                                $"{sproc.Name}, VarBinary parameter");
+                            break;
+                        case SqlDbType.UniqueIdentifier:
+                            AssertUtilities.Equals(
+                                _c_guid_val, (Guid)param.Value,
+                                $"{sproc.Name}, UniqueIdentifier parameter");
+                            break;
+                        case SqlDbType.DateTime:
+                            Assert.True(
+                                DateTime.Compare((DateTime)param.Value, _c_datetime_val) == 0,
+                                $"{sproc.Name}, DateTime parameter");
+                            break;
+                        case SqlDbType.SmallDateTime:
+                            Assert.True(
+                                DateTime.Compare((DateTime)param.Value, _c_smalldatetime_val) == 0,
+                                $"{sproc.Name}, SmallDateTime parameter");
+                            break;
+                        case SqlDbType.Money:
+                            Assert.True(
+                                decimal.Compare((decimal)param.Value, _c_money_val) == 0,
+                                $"{sproc.Name}, Money parameter. Expected: {_c_money_val}. Actual: {(decimal)param.Value}");
+                            break;
+                        case SqlDbType.SmallMoney:
+                            Assert.True(
+                                decimal.Compare((decimal)param.Value, _c_smallmoney_val) == 0,
+                                $"{sproc.Name}, SmallMoney parameter. Expected {_c_smallmoney_val}. Actual {(decimal)param.Value}");
+                            break;
+                        default:
+                            string actualValue = $"{param.ParameterName} : {DBConvertToString(cmd.Parameters[i].Value)}";
+                            Assert.Equal(expectedStringValues[i], actualValue);
+                            break;
                     }
-                }
-            }
-            finally
-            {
-                if (dropSP)
-                {
-                    ExecuteNonQueryCommand(spDropAllTypes);
                 }
             }
         }
 
         // Synapse: The RETURN statement can only be used in user-defined functions.
+        // @TODO: Synapse - remove dependency on Northwind database
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup), nameof(DataTestUtility.IsNotAzureSynapse))]
         public void ParameterTest_InOut()
         {
-            string procName = NameUtilities.GenerateShortName("P");
-            // input, output
-            string spCreateInOut =
-                "CREATE PROCEDURE " + procName + " @in int, @inout int OUTPUT, @out nvarchar(8) OUTPUT " +
-                "AS SELECT @inout = (@in + @inout), @out = 'Success!' " +
-                "SELECT * From shippers where ShipperID = @in " +
-                "RETURN(42)";
-
-            string spDropInOut = "DROP PROCEDURE " + procName;
-            bool dropSP = false;
-
-            try
+            using (SqlConnection conn = DataTestUtility.CreateConnection())
+            using (SqlDataAdapter sqlAdapter = new SqlDataAdapter())
             {
-                ExecuteNonQueryCommand(spCreateInOut);
-                dropSP = true;
+                conn.Open();
 
-                using (SqlConnection conn = DataTestUtility.CreateConnection())
-                using (SqlCommand cmd = new SqlCommand(procName, conn))
-                using (SqlDataAdapter sqlAdapter = new SqlDataAdapter())
-                {
-                    conn.Open();
+                // - Create sproc for test
+                const string sprocDefinition =
+                    "(" +
+                    "  @in INT," +
+                    "  @inout INT OUTPUT," +
+                    "  @out NVARCHAR(8) OUTPUT" +
+                    ") AS" +
+                    "  SELECT" +
+                    "    @inout = (@in + @inout)," +
+                    "    @out = 'Success!';" +
+                    "  SELECT *" +
+                    "    FROM shippers" +
+                    "    WHERE ShipperID = @in;" +
+                    "  RETURN(42);";
+                using StoredProcedure sproc = new StoredProcedure(conn, "at_pinout", sprocDefinition);
 
-                    cmd.CommandType = CommandType.StoredProcedure;
-                    cmd.Parameters.Add(new SqlParameter("@in", SqlDbType.Int));
-                    cmd.Parameters[0].Value = 2;
+                using SqlCommand cmd = conn.CreateCommand();
+                cmd.CommandType = CommandType.StoredProcedure;
+                cmd.CommandText = sproc.Name;
 
-                    SqlParameter param = cmd.Parameters.Add(new SqlParameter("@inout", SqlDbType.Int));
-                    param.Direction = ParameterDirection.InputOutput;
-                    cmd.Parameters[1].Value = 1998;
+                cmd.Parameters.Add(new SqlParameter("@in", SqlDbType.Int));
+                cmd.Parameters[0].Value = 2;
 
-                    param = cmd.Parameters.Add(new SqlParameter("@out", SqlDbType.NVarChar, 8));
-                    param.Direction = ParameterDirection.Output;
+                SqlParameter param = cmd.Parameters.Add(new SqlParameter("@inout", SqlDbType.Int));
+                param.Direction = ParameterDirection.InputOutput;
+                cmd.Parameters[1].Value = 1998;
 
-                    param = cmd.Parameters.Add(new SqlParameter("@ret", SqlDbType.Int));
-                    param.Direction = ParameterDirection.ReturnValue;
+                param = cmd.Parameters.Add(new SqlParameter("@out", SqlDbType.NVarChar, 8));
+                param.Direction = ParameterDirection.Output;
 
-                    DataSet dataSet = new DataSet();
-                    sqlAdapter.TableMappings.Add("Table", "shipper");
-                    sqlAdapter.SelectCommand = cmd;
-                    sqlAdapter.Fill(dataSet);
+                param = cmd.Parameters.Add(new SqlParameter("@ret", SqlDbType.Int));
+                param.Direction = ParameterDirection.ReturnValue;
 
-                    // check our output and return value params
-                    Assert.True(VerifyOutputParams(cmd.Parameters), "FAILED: InputOutput parameter test with returned rows and bound return value!");
+                DataSet dataSet = new DataSet();
+                sqlAdapter.TableMappings.Add("Table", "shipper");
+                sqlAdapter.SelectCommand = cmd;
+                sqlAdapter.Fill(dataSet);
 
-                    Assert.True(1 == dataSet.Tables[0].Rows.Count, "FAILED:  Expected 1 row to be loaded in the dataSet!");
+                // check our output and return value params
+                Assert.True(VerifyOutputParams(cmd.Parameters), "FAILED: InputOutput parameter test with returned rows and bound return value!");
 
-                    DataRow row = dataSet.Tables[0].Rows[0];
-                    Assert.True((int)row["ShipperId"] == 2, "FAILED:  ShipperId column should be 2, not " + DBConvertToString(row["ShipperId"]));
+                Assert.True(1 == dataSet.Tables[0].Rows.Count, "FAILED:  Expected 1 row to be loaded in the dataSet!");
 
-                    // remember to reset params
-                    cmd.Parameters[0].Value = 2;
-                    cmd.Parameters[1].Value = 1998;
-                    cmd.Parameters[2].Value = Convert.DBNull;
-                    cmd.Parameters[3].Value = Convert.DBNull;
+                DataRow row = dataSet.Tables[0].Rows[0];
+                Assert.True((int)row["ShipperId"] == 2, "FAILED:  ShipperId column should be 2, not " + DBConvertToString(row["ShipperId"]));
 
-                    // now exec the same thing without a data set
-                    cmd.ExecuteNonQuery();
+                // remember to reset params
+                cmd.Parameters[0].Value = 2;
+                cmd.Parameters[1].Value = 1998;
+                cmd.Parameters[2].Value = Convert.DBNull;
+                cmd.Parameters[3].Value = Convert.DBNull;
 
-                    // check our output and return value params
-                    Assert.True(VerifyOutputParams(cmd.Parameters), "FAILED: InputOutput parameter test with no returned rows and bound return value!");
+                // now exec the same thing without a data set
+                cmd.ExecuteNonQuery();
 
-                    // now unbind the return value
-                    cmd.Parameters.RemoveAt(3);
+                // check our output and return value params
+                Assert.True(VerifyOutputParams(cmd.Parameters), "FAILED: InputOutput parameter test with no returned rows and bound return value!");
 
-                    // remember to reset input params
-                    cmd.Parameters[0].Value = 1; // use 1, just for the heck of it
-                    cmd.Parameters[1].Value = 1999;
-                    cmd.Parameters[2].Value = Convert.DBNull;
+                // now unbind the return value
+                cmd.Parameters.RemoveAt(3);
 
-                    dataSet.Reset();
+                // remember to reset input params
+                cmd.Parameters[0].Value = 1; // use 1, just for the heck of it
+                cmd.Parameters[1].Value = 1999;
+                cmd.Parameters[2].Value = Convert.DBNull;
 
-                    sqlAdapter.Fill(dataSet);
+                dataSet.Reset();
 
-                    // verify the ouptut parameter
-                    Assert.True(
-                        ((int)cmd.Parameters[1].Value == 2000) &&
-                        (0 == string.Compare(cmd.Parameters[2].Value.ToString(), "Success!", false, CultureInfo.InvariantCulture)),
-                        "FAILED:  unbound return value case, output param is not correct!");
+                sqlAdapter.Fill(dataSet);
 
-                    Assert.True(1 == dataSet.Tables[0].Rows.Count, "FAILED:  Expected 1 row to be loaded in the dataSet!");
+                // verify the ouptut parameter
+                Assert.True(
+                    ((int)cmd.Parameters[1].Value == 2000) &&
+                    (0 == string.Compare(cmd.Parameters[2].Value.ToString(), "Success!", false, CultureInfo.InvariantCulture)),
+                    "FAILED:  unbound return value case, output param is not correct!");
 
-                    row = dataSet.Tables[0].Rows[0];
-                    Assert.True((int)row["ShipperId"] == 1, "FAILED:  ShipperId column should be 1, not " + DBConvertToString(row["ShipperId"]));
-                }
-            }
-            finally
-            {
-                if (dropSP)
-                {
-                    ExecuteNonQueryCommand(spDropInOut);
-                }
+                Assert.True(1 == dataSet.Tables[0].Rows.Count, "FAILED:  Expected 1 row to be loaded in the dataSet!");
+
+                row = dataSet.Tables[0].Rows[0];
+                Assert.True((int)row["ShipperId"] == 1, "FAILED:  ShipperId column should be 1, not " + DBConvertToString(row["ShipperId"]));
             }
         }
 
@@ -932,56 +918,45 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup), nameof(DataTestUtility.IsNotAzureSynapse))]
         public void UpdateNullTest()
         {
-            string tableName = NameUtilities.GenerateShortName("AdapterTest");
-            string procName = NameUtilities.GenerateShortName("AdapterTest");
-            string createTable = "CREATE TABLE " + tableName + "(cvarbin VARBINARY(7000), cimage IMAGE)";
-
-            string createSP =
-                "CREATE PROCEDURE " + procName + " (@val_cvarbin VARBINARY(7000), @val_cimage IMAGE)" +
-                "AS INSERT INTO " + tableName + " (cvarbin, cimage)" +
-                "VALUES (@val_cvarbin, @val_cimage)";
-            bool dropSP = false;
-
-
             using (SqlConnection conn = DataTestUtility.CreateConnection())
-            using (SqlCommand cmdInsert = new SqlCommand(procName, conn))
-            using (SqlCommand cmdSelect = new SqlCommand("select * from " + tableName, conn))
-            using (SqlCommand tableClean = new SqlCommand("delete " + tableName, conn))
             using (SqlDataAdapter adapter = new SqlDataAdapter())
             {
-                try
-                {
-                    ExecuteNonQueryCommand(createTable);
-                    ExecuteNonQueryCommand(createSP);
-                    dropSP = true;
-                    conn.Open();
+                conn.Open();
 
-                    cmdInsert.CommandType = CommandType.StoredProcedure;
-                    SqlParameter p1 = cmdInsert.Parameters.Add(new SqlParameter("@val_cvarbin", SqlDbType.VarBinary, 7000));
-                    SqlParameter p2 = cmdInsert.Parameters.Add(new SqlParameter("@val_cimage", SqlDbType.Image, 8000));
+                // - Create test table
+                using Table testTable = new Table(conn, "at_updatenulltable", "(cvarbin VARBINARY(7000), cimage IMAGE)");
 
-                    tableClean.ExecuteNonQuery();
-                    p1.Value = Convert.DBNull;
-                    p2.Value = Convert.DBNull;
-                    int rowsAffected = cmdInsert.ExecuteNonQuery();
-                    Assert.Equal(1, rowsAffected);
+                // - Create test stored procedure
+                string sprocDefinition =
+                    $"(@val_cvarbin VARBINARY(7000), @val_cimage IMAGE) " +
+                    $"AS " +
+                    $"INSERT INTO {testTable.Name} (cvarbin, cimage) " +
+                    " VALUES (@val_cvarbin, @val_cimage)";
+                using StoredProcedure sproc = new StoredProcedure(conn, "at_updatenullsproc", sprocDefinition);
 
-                    DataSet ds = new DataSet();
-                    adapter.SelectCommand = cmdSelect;
-                    adapter.Fill(ds, "goofy");
-                    // should have 1 row in table (with two null entries)
-                    Assert.Equal(1, ds.Tables[0].Rows.Count);
-                    Assert.Equal(DBNull.Value, ds.Tables[0].Rows[0][0]);
-                    Assert.Equal(DBNull.Value, ds.Tables[0].Rows[0][1]);
-                }
-                finally
-                {
-                    if (dropSP)
-                    {
-                        DataTestUtility.DropStoredProcedure(conn, procName);
-                        DataTestUtility.DropTable(conn, tableName);
-                    }
-                }
+                using SqlCommand cmdInsert = conn.CreateCommand();
+                cmdInsert.CommandType = CommandType.StoredProcedure;
+                cmdInsert.CommandText = sproc.Name;
+
+                SqlParameter p1 = cmdInsert.Parameters.Add(new SqlParameter("@val_cvarbin", SqlDbType.VarBinary, 7000));
+                SqlParameter p2 = cmdInsert.Parameters.Add(new SqlParameter("@val_cimage", SqlDbType.Image, 8000));
+
+                p1.Value = Convert.DBNull;
+                p2.Value = Convert.DBNull;
+                int rowsAffected = cmdInsert.ExecuteNonQuery();
+                Assert.Equal(1, rowsAffected);
+
+                using SqlCommand cmdSelect = conn.CreateCommand();
+                cmdSelect.CommandType = CommandType.Text;
+                cmdSelect.CommandText = $"SELECT * FROM {testTable.Name}";
+
+                DataSet ds = new DataSet();
+                adapter.SelectCommand = cmdSelect;
+                adapter.Fill(ds, "goofy");
+                // should have 1 row in table (with two null entries)
+                Assert.Equal(1, ds.Tables[0].Rows.Count);
+                Assert.Equal(DBNull.Value, ds.Tables[0].Rows[0][0]);
+                Assert.Equal(DBNull.Value, ds.Tables[0].Rows[0][1]);
             }
         }
 
@@ -989,83 +964,58 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup), nameof(DataTestUtility.IsNotAzureSynapse))]
         public void UpdateOffsetTest()
         {
-            string tableName = NameUtilities.GenerateShortName("AdapterTest");
-            string procName = NameUtilities.GenerateShortName("AdapterTest");
-            string createTable = "CREATE TABLE " + tableName + "(cvarbin VARBINARY(7000), cimage IMAGE)";
-
-            string createSP =
-                "CREATE PROCEDURE " + procName + " (@val_cvarbin VARBINARY(7000), @val_cimage IMAGE)" +
-                "AS INSERT INTO " + tableName + " (cvarbin, cimage)" +
-                "VALUES (@val_cvarbin, @val_cimage)";
-            bool dropSP = false;
-
-
             using (SqlConnection conn = DataTestUtility.CreateConnection())
-            using (SqlCommand cmdInsert = new SqlCommand(procName, conn))
-            using (SqlCommand cmdSelect = new SqlCommand("select * from " + tableName, conn))
-            using (SqlCommand tableClean = new SqlCommand("delete " + tableName, conn))
             using (SqlDataAdapter adapter = new SqlDataAdapter())
             {
-                try
-                {
-                    ExecuteNonQueryCommand(createTable);
-                    ExecuteNonQueryCommand(createSP);
-                    dropSP = true;
-                    conn.Open();
+                conn.Open();
 
-                    cmdInsert.CommandType = CommandType.StoredProcedure;
-                    SqlParameter p1 = cmdInsert.Parameters.Add(new SqlParameter("@val_cvarbin", SqlDbType.VarBinary, 7000));
-                    SqlParameter p2 = cmdInsert.Parameters.Add(new SqlParameter("@val_cimage", SqlDbType.Image, 7000));
+                // - Create test table
+                using Table testTable = new Table(conn, "at_updateoffsettable", "(cvarbin VARBINARY(7000), cimage IMAGE)");
 
-                    tableClean.ExecuteNonQuery();
+                // - Create test stored procedure
+                string sprocDefinition =
+                    $"(@val_cvarbin VARBINARY(7000), @val_cimage IMAGE) " +
+                    $"AS " +
+                    $"INSERT INTO {testTable.Name} (cvarbin, cimage) " +
+                    " VALUES (@val_cvarbin, @val_cimage)";
+                using StoredProcedure sproc = new StoredProcedure(conn, "at_updatenullsproc", sprocDefinition);
 
-                    byte[] b = new byte[7];
-                    b[0] = 0x01;
-                    b[1] = 0x02;
-                    b[2] = 0x03;
-                    b[3] = 0x04;
-                    b[4] = 0x05;
-                    b[5] = 0x06;
-                    b[6] = 0x07;
-                    p1.Value = b;
-                    p1.Size = 4;
+                using SqlCommand cmdInsert = conn.CreateCommand();
+                cmdInsert.CommandType = CommandType.StoredProcedure;
+                cmdInsert.CommandText = sproc.Name;
 
-                    p2.Value = b;
-                    p2.Size = 3;
-                    p2.Offset = 4;
-                    int rowsAffected = cmdInsert.ExecuteNonQuery();
+                SqlParameter p1 = cmdInsert.Parameters.Add(new SqlParameter("@val_cvarbin", SqlDbType.VarBinary, 7000));
+                SqlParameter p2 = cmdInsert.Parameters.Add(new SqlParameter("@val_cimage", SqlDbType.Image, 7000));
 
-                    DataSet ds = new DataSet();
-                    adapter.SelectCommand = cmdSelect;
-                    adapter.Fill(ds, "goofy");
+                byte[] b = [0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07];
+                p1.Value = b;
+                p1.Size = 4;
 
-                    byte[] expectedBytes1 = { 0x01, 0x02, 0x03, 0x04 };
-                    byte[] val = (byte[])(ds.Tables[0].Rows[0][0]);
-                    Assert.True(ByteArraysEqual(expectedBytes1, val), "FAILED: Test 1: Unequal byte arrays.");
+                p2.Value = b;
+                p2.Size = 3;
+                p2.Offset = 4;
+                int rowsAffected = cmdInsert.ExecuteNonQuery();
 
-                    byte[] expectedBytes2 = { 0x05, 0x06, 0x07 };
-                    val = (byte[])(ds.Tables[0].Rows[0][1]);
-                    Assert.True(ByteArraysEqual(expectedBytes2, val), "FAILED: Test 2: Unequal byte arrays.");
-                }
-                finally
-                {
-                    if (dropSP)
-                    {
-                        DataTestUtility.DropStoredProcedure(conn, procName);
-                        DataTestUtility.DropTable(conn, tableName);
-                    }
-                }
+                using SqlCommand cmdSelect = conn.CreateCommand();
+                cmdSelect.CommandType = CommandType.Text;
+                cmdSelect.CommandText = $"SELECT * FROM {testTable.Name}";
+
+                DataSet ds = new DataSet();
+                adapter.SelectCommand = cmdSelect;
+                adapter.Fill(ds, "goofy");
+
+                byte[] expectedBytes1 = { 0x01, 0x02, 0x03, 0x04 };
+                byte[] val = (byte[])(ds.Tables[0].Rows[0][0]);
+                Assert.True(ByteArraysEqual(expectedBytes1, val), "FAILED: Test 1: Unequal byte arrays.");
+
+                byte[] expectedBytes2 = { 0x05, 0x06, 0x07 };
+                val = (byte[])(ds.Tables[0].Rows[0][1]);
+                Assert.True(ByteArraysEqual(expectedBytes2, val), "FAILED: Test 2: Unequal byte arrays.");
             }
         }
 
-        public static bool CanRunSchemaTests()
-        {
-            return DataTestUtility.AreConnStringsSetup() &&
-                // Tests switch to master database, which is not guaranteed when using Entra ID auth
-                DataTestUtility.TcpConnectionStringDoesNotUseAadAuth;
-        }
-
-        [ConditionalFact(nameof(CanRunSchemaTests))]
+        // Test switches to master database, which is not guaranteed when using Entra ID auth
+        [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup), nameof(DataTestUtility.TcpConnectionStringDoesNotUseAadAuth))]
         public void SelectAllTest()
         {
             // Test exceptions
@@ -1288,64 +1238,82 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             }
         }
 
-        [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup))]
+        // @TODO: Synapse: Remove dependency on northwind tables
+        // @TODO: Split up these tests.
+        [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup), nameof(DataTestUtility.IsNotAzureSynapse))]
         public void TestDeriveParameters()
         {
-            string procName = "Test_EmployeeSalesByCountry_" + _randomGuid + "";
-            string spEmployeeSales =
-            "create procedure [dbo].[" + procName + "] " +
-            "@Beginning_Date DateTime, @Ending_Date DateTime AS " +
-            "SELECT Employees.Country, Employees.LastName, Employees.FirstName, Orders.ShippedDate, Orders.OrderID, \"Order Subtotals\".Subtotal AS SaleAmount " +
-            "FROM Employees INNER JOIN " +
-                "(Orders INNER JOIN \"Order Subtotals\" ON Orders.OrderID = \"Order Subtotals\".OrderID) " +
-                "ON Employees.EmployeeID = Orders.EmployeeID " +
-            "WHERE Orders.ShippedDate Between @Beginning_Date And @Ending_Date";
-            string dropSpEmployeeSales = "drop procedure [dbo].[" + procName + "]";
-
-            string expectedParamResults =
-                "\"@RETURN_VALUE\" AS Int32 OF Int FOR Current \"\" " +
-                "0, 0, 0, ReturnValue, DEFAULT; " +
-                "\"@Beginning_Date\" AS DateTime OF DateTime FOR Current \"\" " +
-                "0, 0, 0, Input, DEFAULT; " +
-                "\"@Ending_Date\" AS DateTime OF DateTime FOR Current \"\" " +
-                "0, 0, 0, Input, DEFAULT; ";
-
-            try
+            using (SqlConnection connection = DataTestUtility.CreateConnection())
             {
-                ExecuteNonQueryCommand(spEmployeeSales);
-                using (SqlConnection connection = DataTestUtility.CreateConnection())
-                using (SqlCommand cmd = new SqlCommand(procName, connection))
+                connection.Open();
+
+                // - Create test sproc
+                const string sprocDefinition =
+                    "(@Beginning_Date DATETIME, @Ending_Date DATETIME) " +
+                    "AS " +
+                    "SELECT" +
+                    "  Employees.Country," +
+                    "  Employees.LastName," +
+                    "  Employees.FirstName," +
+                    "  Orders.ShippedDate," +
+                    "  Orders.OrderID," +
+                    "  \"Order Subtotals\".Subtotal AS SaleAmount " +
+                    "FROM Employees" +
+                    "  INNER JOIN (Orders INNER JOIN \"Order Subtotals\" ON Orders.OrderID = \"Order Subtotals\".OrderID)" +
+                    "    ON Employees.EmployeeID = Orders.EmployeeID " +
+                    "WHERE Orders.ShippedDate BETWEEN @Beginning_Date AND @Ending_Date";
+                using StoredProcedure sproc = new StoredProcedure(connection, "at_deriveparams", sprocDefinition);
+
+                using (SqlCommand cmd = connection.CreateCommand())
                 {
+                    cmd.CommandType = CommandType.Text;
+                    cmd.CommandText = sproc.Name;
+
                     string errorMessage = string.Format(SystemDataResourceManager.Instance.ADP_DeriveParametersNotSupported, "SqlCommand", cmd.CommandType);
                     AssertUtilities.Throws<InvalidOperationException>(
                         () => SqlCommandBuilder.DeriveParameters(cmd),
                         errorMessage);
+                }
 
-                    errorMessage = string.Format(SystemDataResourceManager.Instance.ADP_OpenConnectionRequired, "DeriveParameters", "");
+                using (SqlConnection unopenedConnection = DataTestUtility.CreateConnection())
+                using (SqlCommand cmd = unopenedConnection.CreateCommand())
+                {
                     cmd.CommandType = CommandType.StoredProcedure;
+                    cmd.CommandText = sproc.Name;
+
+                    string errorMessage = string.Format(SystemDataResourceManager.Instance.ADP_OpenConnectionRequired, "DeriveParameters", "");
                     AssertUtilities.Throws<InvalidOperationException>(
                         () => SqlCommandBuilder.DeriveParameters(cmd),
                         errorMessage);
+                }
 
-                    connection.Open();
+                using (SqlCommand cmd = connection.CreateCommand())
+                {
+                    cmd.CommandType = CommandType.StoredProcedure;
+                    cmd.CommandText = "nonexistent_sproc_name";
 
-                    SqlCommandBuilder.DeriveParameters(cmd);
-                    CheckParameters(cmd, expectedParamResults);
-
-                    cmd.CommandText = "Test_EmployeeSalesBy";
-                    errorMessage = string.Format(SystemDataResourceManager.Instance.ADP_NoStoredProcedureExists, cmd.CommandText);
+                    string errorMessage = string.Format(SystemDataResourceManager.Instance.ADP_NoStoredProcedureExists, cmd.CommandText);
                     AssertUtilities.Throws<InvalidOperationException>(
                         () => SqlCommandBuilder.DeriveParameters(cmd),
                         errorMessage);
+                }
 
-                    cmd.CommandText = procName;
+                using (SqlCommand cmd = connection.CreateCommand())
+                {
+                    cmd.CommandType = CommandType.StoredProcedure;
+                    cmd.CommandText = sproc.Name;
+
                     SqlCommandBuilder.DeriveParameters(cmd);
+
+                    const string expectedParamResults =
+                        "\"@RETURN_VALUE\" AS Int32 OF Int FOR Current \"\" " +
+                        "0, 0, 0, ReturnValue, DEFAULT; " +
+                        "\"@Beginning_Date\" AS DateTime OF DateTime FOR Current \"\" " +
+                        "0, 0, 0, Input, DEFAULT; " +
+                        "\"@Ending_Date\" AS DateTime OF DateTime FOR Current \"\" " +
+                        "0, 0, 0, Input, DEFAULT; ";
                     CheckParameters(cmd, expectedParamResults);
                 }
-            }
-            finally
-            {
-                ExecuteNonQueryCommand(dropSpEmployeeSales);
             }
         }
 

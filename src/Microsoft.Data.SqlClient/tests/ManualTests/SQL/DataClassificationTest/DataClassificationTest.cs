@@ -7,69 +7,57 @@ using System.Collections.ObjectModel;
 using System.Data;
 using Microsoft.Data.SqlClient.DataClassification;
 using Microsoft.Data.SqlClient.TestCommon;
+using Microsoft.Data.SqlClient.TestCommon.DatabaseObjects;
 using Xunit;
 
 namespace Microsoft.Data.SqlClient.ManualTesting.Tests
 {
     [Trait("Set", "2")]
-    public static class DataClassificationTest
+    public class DataClassificationTest
     {
-        private static string s_tableName;
-
         // Synapse: Azure Synapse does not support RANK
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup), nameof(DataTestUtility.IsNotAzureSynapse), nameof(DataTestUtility.IsDataClassificationSupported))]
         public static void TestDataClassificationResultSetRank()
         {
-            s_tableName = NameUtilities.GenerateLongName("DC");
-            using (SqlConnection sqlConnection = DataTestUtility.CreateConnection())
-            using (SqlCommand sqlCommand = sqlConnection.CreateCommand())
-            {
-                try
-                {
-                    sqlConnection.Open();
-                    Assert.True(DataTestUtility.IsDataClassificationSupported);
-                    CreateTable(sqlCommand);
-                    AddSensitivity(sqlCommand, rankEnabled: true);
-                    InsertData(sqlCommand);
-                    RunTestsForServer(sqlCommand, rankEnabled: true);
-                }
-                finally
-                {
-                    DataTestUtility.DropTable(sqlConnection, s_tableName);
-                }
-            }
+            // Arrange
+            // - Connect to db
+            using SqlConnection sqlConnection = DataTestUtility.CreateConnection();
+            sqlConnection.Open();
+
+            // - Create test table with rank enabled
+            using Table testTable = CreateTable(sqlConnection, "dct_resultsetrank");
+            AddSensitivityRanked(sqlConnection, testTable);
+            InsertData(sqlConnection, testTable);
+
+            // Act
+            RunTestsForServer(sqlConnection, testTable, rankEnabled: true);
         }
 
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.IsDataClassificationSupported))]
         public static void TestDataClassificationResultSet()
         {
-            s_tableName = NameUtilities.GenerateLongName("DC");
-            using (SqlConnection sqlConnection = DataTestUtility.CreateConnection())
-            using (SqlCommand sqlCommand = sqlConnection.CreateCommand())
-            {
-                try
-                {
-                    sqlConnection.Open();
-                    Assert.True(DataTestUtility.IsDataClassificationSupported);
-                    CreateTable(sqlCommand);
-                    AddSensitivity(sqlCommand);
-                    InsertData(sqlCommand);
-                    RunTestsForServer(sqlCommand);
-                }
-                finally
-                {
-                    DataTestUtility.DropTable(sqlConnection, s_tableName);
-                }
-            }
+            // Arrange
+            // - Connect to db
+            using SqlConnection sqlConnection = DataTestUtility.CreateConnection();
+            sqlConnection.Open();
+
+            // - Create test table without rank enabled
+            using Table testTable = CreateTable(sqlConnection, "dct_resultsetunranked");
+            AddSensitivityUnranked(sqlConnection, testTable);
+            InsertData(sqlConnection, testTable);
+
+            // Act
+            RunTestsForServer(sqlConnection, testTable, rankEnabled: false);
         }
 
-        private static void RunTestsForServer(SqlCommand sqlCommand, bool rankEnabled = false)
+        private static void RunTestsForServer(SqlConnection conn, Table testTable, bool rankEnabled = false)
         {
-            sqlCommand.CommandText = "SELECT * FROM " + s_tableName;
-            using (SqlDataReader reader = sqlCommand.ExecuteReader())
-            {
-                VerifySensitivityClassification(reader, rankEnabled);
-            }
+            using SqlCommand sqlCommand = conn.CreateCommand();
+            sqlCommand.CommandType = CommandType.Text;
+            sqlCommand.CommandText = $"SELECT * FROM {testTable.Name}";
+
+            using SqlDataReader reader = sqlCommand.ExecuteReader();
+            VerifySensitivityClassification(reader, rankEnabled);
         }
 
         private static void VerifySensitivityClassification(SqlDataReader reader, bool rankEnabled = false)
@@ -132,64 +120,125 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             Assert.Equal(i == 1 ? "Company Name" : (i == 2 ? "Person Name" : "Contact Information"), informationType.Name);
         }
 
-        private static void CreateTable(SqlCommand sqlCommand)
+        private static Table CreateTable(SqlConnection conn, string tableNamePrefix)
         {
-            sqlCommand.CommandText = "CREATE TABLE " + s_tableName + " ("
-                + "[Id] [int] IDENTITY(1,1) NOT NULL,"
-                + "[CompanyName] [nvarchar](40) NOT NULL,"
-                + "[ContactName] [nvarchar](50) NULL,"
-                + "[ContactTitle] [nvarchar](40) NULL,"
-                + "[City] [nvarchar](40) NULL,"
-                + "[CountryName] [nvarchar](40) NULL,"
-                + "[Phone] [nvarchar](30) MASKED WITH (FUNCTION = 'default()') NULL,"
-                + "[Fax] [nvarchar](30) MASKED WITH (FUNCTION = 'default()') NULL)";
+            const string tableDefinition =
+                "(" +
+                "  [Id] INT IDENTITY(1,1) NOT NULL," +
+                "  [CompanyName] NVARCHAR(40) NOT NULL," +
+                "  [ContactName] NVARCHAR(50) NULL," +
+                "  [ContactTitle] NVARCHAR(40) NULL," +
+                "  [City] NVARCHAR(40) NULL," +
+                "  [CountryName] NVARCHAR(40) NULL," +
+                "  [Phone] NVARCHAR(30) MASKED WITH (FUNCTION = 'default()') NULL," +
+                "  [Fax] NVARCHAR(30) MASKED WITH (FUNCTION = 'default()') NULL" +
+                ")";
+            return new Table(conn, tableNamePrefix, tableDefinition);
+        }
+
+        private static void AddSensitivityRanked(SqlConnection conn, Table testTable)
+        {
+            using SqlCommand sqlCommand = conn.CreateCommand();
+            sqlCommand.CommandType = CommandType.Text;
+
+            sqlCommand.CommandText =
+                $"ADD SENSITIVITY CLASSIFICATION TO {testTable.Name}.CompanyName " +
+                $"WITH (" +
+                $"  LABEL='PII', " +
+                $"  LABEL_ID='L1', " +
+                $"  INFORMATION_TYPE='Company Name', " +
+                $"  INFORMATION_TYPE_ID='COMPANY', " +
+                $"  RANK=LOW" +
+                $")";
+            sqlCommand.ExecuteNonQuery();
+
+            sqlCommand.CommandText =
+                $"ADD SENSITIVITY CLASSIFICATION TO {testTable.Name}.ContactName " +
+                $"WITH (" +
+                $"  LABEL='PII', " +
+                $"  LABEL_ID='L1', " +
+                $"  INFORMATION_TYPE='Person Name', " +
+                $"  INFORMATION_TYPE_ID='NAME', " +
+                $"  RANK=LOW" +
+                $")";
+            sqlCommand.ExecuteNonQuery();
+
+            sqlCommand.CommandText =
+                $"ADD SENSITIVITY CLASSIFICATION TO {testTable.Name}.Phone " +
+                $"WITH (" +
+                $"  LABEL='PII'," +
+                $"  LABEL_ID='L1', " +
+                $"  INFORMATION_TYPE='Contact Information', " +
+                $"  INFORMATION_TYPE_ID='CONTACT', " +
+                $"  RANK=MEDIUM" +
+                $")";
+            sqlCommand.ExecuteNonQuery();
+
+            sqlCommand.CommandText =
+                $"ADD SENSITIVITY CLASSIFICATION TO {testTable.Name}.Fax " +
+                $"WITH (" +
+                $"  LABEL='PII', " +
+                $"  LABEL_ID='L1', " +
+                $"  INFORMATION_TYPE='Contact Information', " +
+                $"  INFORMATION_TYPE_ID='CONTACT', " +
+                $"  RANK=MEDIUM" +
+                $")";
             sqlCommand.ExecuteNonQuery();
         }
 
-        private static void AddSensitivity(SqlCommand sqlCommand, bool rankEnabled = false)
+        private static void AddSensitivityUnranked(SqlConnection conn, Table testTable)
         {
-            if (rankEnabled)
-            {
-                sqlCommand.CommandText = "ADD SENSITIVITY CLASSIFICATION TO " + s_tableName
-                        + ".CompanyName WITH (LABEL='PII', LABEL_ID='L1', INFORMATION_TYPE='Company Name', INFORMATION_TYPE_ID='COMPANY', RANK=LOW)";
-                sqlCommand.ExecuteNonQuery();
+            using SqlCommand sqlCommand = conn.CreateCommand();
+            sqlCommand.CommandType = CommandType.Text;
 
-                sqlCommand.CommandText = "ADD SENSITIVITY CLASSIFICATION TO " + s_tableName
-                        + ".ContactName WITH (LABEL='PII', LABEL_ID='L1', INFORMATION_TYPE='Person Name', INFORMATION_TYPE_ID='NAME', RANK=LOW)";
-                sqlCommand.ExecuteNonQuery();
+            sqlCommand.CommandText =
+                $"ADD SENSITIVITY CLASSIFICATION TO {testTable.Name}.CompanyName " +
+                $"WITH (" +
+                $"  LABEL='PII', " +
+                $"  LABEL_ID='L1', " +
+                $"  INFORMATION_TYPE='Company Name', " +
+                $"  INFORMATION_TYPE_ID='COMPANY'" +
+                $")";
+            sqlCommand.ExecuteNonQuery();
 
-                sqlCommand.CommandText = "ADD SENSITIVITY CLASSIFICATION TO " + s_tableName
-                        + ".Phone WITH (LABEL='PII', LABEL_ID='L1', INFORMATION_TYPE='Contact Information', INFORMATION_TYPE_ID='CONTACT', RANK=MEDIUM)";
-                sqlCommand.ExecuteNonQuery();
+            sqlCommand.CommandText =
+                $"ADD SENSITIVITY CLASSIFICATION TO {testTable.Name}.ContactName " +
+                $"WITH (" +
+                $"  LABEL='PII', " +
+                $"  LABEL_ID='L1', " +
+                $"  INFORMATION_TYPE='Person Name', " +
+                $"  INFORMATION_TYPE_ID='NAME'" +
+                $")";
+            sqlCommand.ExecuteNonQuery();
 
-                sqlCommand.CommandText = "ADD SENSITIVITY CLASSIFICATION TO " + s_tableName
-                        + ".Fax WITH (LABEL='PII', LABEL_ID='L1', INFORMATION_TYPE='Contact Information', INFORMATION_TYPE_ID='CONTACT', RANK=MEDIUM)";
-                sqlCommand.ExecuteNonQuery();
-            }
-            else
-            {
-                sqlCommand.CommandText = "ADD SENSITIVITY CLASSIFICATION TO " + s_tableName
-                        + ".CompanyName WITH (LABEL='PII', LABEL_ID='L1', INFORMATION_TYPE='Company Name', INFORMATION_TYPE_ID='COMPANY')";
-                sqlCommand.ExecuteNonQuery();
+            sqlCommand.CommandText =
+                $"ADD SENSITIVITY CLASSIFICATION TO {testTable.Name}.Phone " +
+                $"WITH (" +
+                $"  LABEL='PII', " +
+                $"  LABEL_ID='L1', " +
+                $"  INFORMATION_TYPE='Contact Information', " +
+                $"  INFORMATION_TYPE_ID='CONTACT'" +
+                $")";
+            sqlCommand.ExecuteNonQuery();
 
-                sqlCommand.CommandText = "ADD SENSITIVITY CLASSIFICATION TO " + s_tableName
-                        + ".ContactName WITH (LABEL='PII', LABEL_ID='L1', INFORMATION_TYPE='Person Name', INFORMATION_TYPE_ID='NAME')";
-                sqlCommand.ExecuteNonQuery();
-
-                sqlCommand.CommandText = "ADD SENSITIVITY CLASSIFICATION TO " + s_tableName
-                        + ".Phone WITH (LABEL='PII', LABEL_ID='L1', INFORMATION_TYPE='Contact Information', INFORMATION_TYPE_ID='CONTACT')";
-                sqlCommand.ExecuteNonQuery();
-
-                sqlCommand.CommandText = "ADD SENSITIVITY CLASSIFICATION TO " + s_tableName
-                        + ".Fax WITH (LABEL='PII', LABEL_ID='L1', INFORMATION_TYPE='Contact Information', INFORMATION_TYPE_ID='CONTACT')";
-                sqlCommand.ExecuteNonQuery();
-            }
+            sqlCommand.CommandText =
+                $"ADD SENSITIVITY CLASSIFICATION TO {testTable.Name}.Fax " +
+                $"WITH (" +
+                $"  LABEL='PII', " +
+                $"  LABEL_ID='L1', " +
+                $"  INFORMATION_TYPE='Contact Information', " +
+                $"  INFORMATION_TYPE_ID='CONTACT'" +
+                $")";
+            sqlCommand.ExecuteNonQuery();
         }
 
-        private static void InsertData(SqlCommand sqlCommand)
+        private static void InsertData(SqlConnection conn, Table testTable)
         {
-            // INSERT ROWS OF DATA
-            sqlCommand.CommandText = "INSERT INTO " + s_tableName + " VALUES (@companyName, @contactName, @contactTitle, @city, @country, @phone, @fax)";
+            using SqlCommand sqlCommand = conn.CreateCommand();
+            sqlCommand.CommandType = CommandType.Text;
+            sqlCommand.CommandText =
+                $"INSERT INTO {testTable.Name} " +
+                $"VALUES (@companyName, @contactName, @contactTitle, @city, @country, @phone, @fax)";
 
             sqlCommand.Parameters.AddWithValue("@companyName", "Exotic Liquids");
             sqlCommand.Parameters.AddWithValue("@contactName", "Charlotte Cooper");
@@ -234,42 +283,38 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             data.Rows.Add(Guid.NewGuid(), "Company 2", "sample2@contoso.com", 1);
             data.Rows.Add(Guid.NewGuid(), "Company 3", "sample3@contoso.com", 1);
 
-            var tableName = NameUtilities.GenerateLongName("DC");
+            // - Connect to db
+            using SqlConnection connection = DataTestUtility.CreateConnection();
+            connection.Open();
 
-            using (var connection = DataTestUtility.CreateConnection())
+            // - Create test table
+            const string testTableDefinition =
+                "(" +
+                "  [CompanyId] UNIQUEIDENTIFIER NOT NULL," +
+                "  [CompanyName] NVARCHAR(255) NOT NULL," +
+                "  [Email] NVARCHAR(50) NULL," +
+                "  [CompanyType] INT NOT NULL" +
+                ")";
+            using Table testTable = new Table(connection, "dct_bulkcopy", testTableDefinition);
+
+            // - Add classification data to the table
+            using SqlCommand sqlCommand = connection.CreateCommand();
+
+            sqlCommand.CommandText = $"ADD SENSITIVITY CLASSIFICATION TO {testTable.Name}.CompanyName WITH (label = 'Confidential', label_id = 'c185460f-4e20-4b89-9876-ae95f07ba087', information_type = 'Contact Info', information_type_id = '5c503e21-22c6-81fa-620b-f369b8ec38d1');";
+            sqlCommand.ExecuteNonQuery();
+
+            sqlCommand.CommandText = $"ADD SENSITIVITY CLASSIFICATION TO {testTable.Name}.Email WITH (label = 'Confidential', label_id = 'c185460f-4e20-4b89-9876-ae95f07ba087', information_type = 'Contact Info', information_type_id = '5c503e21-22c6-81fa-620b-f369b8ec38d1', rank = HIGH);";
+            sqlCommand.ExecuteNonQuery();
+
+            // Perform Bulk Insert
+            using (var bulk = new SqlBulkCopy(connection))
             {
-                connection.Open();
-                try
-                {
-                    // Setup Table
-                    using (SqlCommand sqlCommand = connection.CreateCommand())
-                    {
-                        sqlCommand.CommandText = $"CREATE TABLE {tableName} (" +
-                            $" [CompanyId] [uniqueidentifier] NOT NULL," +
-                            $" [CompanyName][nvarchar](255) NOT NULL," +
-                            $" [Email] [nvarchar](50) NULL," +
-                            $" [CompanyType] [int] not null)";
-                        sqlCommand.ExecuteNonQuery();
-                        sqlCommand.CommandText = $"ADD SENSITIVITY CLASSIFICATION TO {tableName}.CompanyName WITH (label = 'Confidential', label_id = 'c185460f-4e20-4b89-9876-ae95f07ba087', information_type = 'Contact Info', information_type_id = '5c503e21-22c6-81fa-620b-f369b8ec38d1');";
-                        sqlCommand.CommandText = $"ADD SENSITIVITY CLASSIFICATION TO {tableName}.Email WITH (label = 'Confidential', label_id = 'c185460f-4e20-4b89-9876-ae95f07ba087', information_type = 'Contact Info', information_type_id = '5c503e21-22c6-81fa-620b-f369b8ec38d1', rank = HIGH);";
-                        sqlCommand.ExecuteNonQuery();
-                    }
-
-                    // Perform Bulk Insert
-                    using (var bulk = new SqlBulkCopy(connection))
-                    {
-                        bulk.DestinationTableName = tableName;
-                        bulk.ColumnMappings.Add("CompanyId", "CompanyId");
-                        bulk.ColumnMappings.Add("CompanyName", "CompanyName");
-                        bulk.ColumnMappings.Add("Email", "Email");
-                        bulk.ColumnMappings.Add("CompanyType", "CompanyType");
-                        bulk.WriteToServer(data);
-                    }
-                }
-                finally
-                {
-                    DataTestUtility.DropTable(connection, tableName);
-                }
+                bulk.DestinationTableName = testTable.Name;
+                bulk.ColumnMappings.Add("CompanyId", "CompanyId");
+                bulk.ColumnMappings.Add("CompanyName", "CompanyName");
+                bulk.ColumnMappings.Add("Email", "Email");
+                bulk.ColumnMappings.Add("CompanyType", "CompanyType");
+                bulk.WriteToServer(data);
             }
         }
     }

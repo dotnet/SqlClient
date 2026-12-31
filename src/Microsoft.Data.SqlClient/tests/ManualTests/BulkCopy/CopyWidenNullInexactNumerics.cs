@@ -3,9 +3,9 @@
 // See the LICENSE file in the project root for more information.
 
 using System;
-using System.Collections.Generic;
 using Microsoft.Data.SqlClient.ManualTesting.Tests;
 using Microsoft.Data.SqlClient.TestCommon;
+using Microsoft.Data.SqlClient.TestCommon.DatabaseObjects;
 using Xunit;
 
 namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
@@ -16,81 +16,44 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup), nameof(DataTestUtility.IsNotAzureServer))]
         public void Test()
         {
-            string sourceDatabaseConnectionString = DataTestUtility.TCPConnectionString;
-            string destinationDatabaseConnectionString = DataTestUtility.TCPConnectionString;
-            string sourceTableName = NameUtilities.GenerateLongName("BCP_SRC");
-            string destTableName = NameUtilities.GenerateLongName("BCP_DST");
-
             // this test copies float and real inexact numeric types into decimal targets using bulk copy to check that the widening of the type succeeds.
-            using (var sourceConnection = new SqlConnection(sourceDatabaseConnectionString))
-            using (var destinationConnection = new SqlConnection(destinationDatabaseConnectionString))
+            using (var sourceConnection = new SqlConnection(DataTestUtility.TCPConnectionString))
+            using (var destinationConnection = new SqlConnection(DataTestUtility.TCPConnectionString))
             {
+                sourceConnection.Open();
+                destinationConnection.Open();
+
+                // - Create source table
+                const string srcTableDefinition = "(floatVal FLOAT NULL, realVal REAL NULL)";
+                using Table srcTable = new Table(sourceConnection, "bcp_copywidensrc", srcTableDefinition);
+
+                string insertSrcSql =
+                    $"INSERT INTO {srcTable.Name} (floatVal, realVal) " +
+                    $"VALUES (1,1), (2,2), (null, null), (0.00000000000001,0.00000000000001)";
+                DataTestUtility.RunNonQuery(sourceConnection, insertSrcSql);
+
+                // - Create destination table
+                const string dstTableDefinition = "(floatVal DECIMAL(18,10) NULL, realVal DECIMAL(18,10) NULL)";
+                using Table dstTable = new Table(destinationConnection, "bcp_copywidendst", dstTableDefinition);
+
+                Exception error = null;
                 try
                 {
-                    sourceConnection.Open();
-                    destinationConnection.Open();
+                    using var bulkCopy = new SqlBulkCopy(destinationConnection, SqlBulkCopyOptions.Default, null);
+                    bulkCopy.DestinationTableName = dstTable.Name;
 
-                    RunCommands(sourceConnection,
-                        new[]
-                        {
-                            $"drop table if exists {sourceTableName}",
-                            $"create table {sourceTableName} (floatVal float null, realVal real null)",
-                            $"insert {sourceTableName}(floatVal,realVal) values(1,1),(2,2),(null,null),(0.00000000000001,0.00000000000001)"
-                        }
-                    );
-
-                    RunCommands(destinationConnection,
-                        new[]
-                        {
-                            $"drop table if exists {destTableName}",
-                            $"create table {destTableName} (floatVal decimal(18,10) null,realVal decimal(18,10) null)"
-                        }
-                    );
-
-                    Exception error = null;
-                    try
+                    using (var sourceCommand = new SqlCommand($"SELECT * FROM {srcTable.Name}", sourceConnection, null))
+                    using (var sourceReader = sourceCommand.ExecuteReader())
                     {
-                        using (var bulkCopy = new SqlBulkCopy(destinationConnection, SqlBulkCopyOptions.Default, null)
-                        {
-                            DestinationTableName = destTableName
-                        })
-                        using (var sourceCommand = new SqlCommand($"select * from {sourceTableName}", sourceConnection, null))
-                        using (var sourceReader = sourceCommand.ExecuteReader())
-                        {
-                            bulkCopy.WriteToServer(sourceReader);
-                        }
+                        bulkCopy.WriteToServer(sourceReader);
                     }
-                    catch (Exception ex)
-                    {
-                        error = ex;
-                    }
-                    finally
-                    {
-                        RunCommands(sourceConnection,
-                            new[]
-                            {
-                                $"drop table if exists {sourceTableName}",
-                                $"drop table if exists {destTableName}",
-                            }
-                        );
-                    }
-                    Assert.Null(error);
                 }
-                catch
+                catch (Exception ex)
                 {
-                    throw;
+                    error = ex;
                 }
-            }
-        }
 
-        public static void RunCommands(SqlConnection connection, IEnumerable<string> commands)
-        {
-            using (var sqlCommand = connection.CreateCommand())
-            {
-                foreach (var command in commands)
-                {
-                    Helpers.TryExecute(sqlCommand, command);
-                }
+                Assert.Null(error);
             }
         }
     }

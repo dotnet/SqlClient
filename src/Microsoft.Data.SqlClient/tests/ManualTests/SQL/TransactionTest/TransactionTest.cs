@@ -5,6 +5,7 @@
 using System;
 using System.Data;
 using Microsoft.Data.SqlClient.TestCommon;
+using Microsoft.Data.SqlClient.TestCommon.DatabaseObjects;
 using Xunit;
 
 namespace Microsoft.Data.SqlClient.ManualTesting.Tests
@@ -116,110 +117,59 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
 
         private sealed class TransactionTestWorker
         {
-            private readonly string _tempTableName1;
-            private readonly string _tempTableName2;
             private string _connectionString;
 
             public TransactionTestWorker(string connectionString)
             {
                 _connectionString = connectionString;
-
-                _tempTableName1 = string.Format("TEST_{0}{1}{2}", Environment.GetEnvironmentVariable("ComputerName"), Environment.TickCount, Guid.NewGuid()).Replace('-', '_');
-                _tempTableName2 = _tempTableName1 + "_2";
             }
 
             public void StartTest()
             {
-                try
-                {
-                    PrepareTables();
+                using SqlConnection setupConn = new SqlConnection(_connectionString);
+                setupConn.Open();
 
-                    CommitTransactionTest();
-                    ResetTables();
+                const string testTable1Definition =
+                    "(" +
+                    "  [CustomerID] NCHAR(5) NOT NULL PRIMARY KEY," +
+                    "  [CompanyName] NVARCHAR(40) NOT NULL," +
+                    "  [ContactName] NVARCHAR(30) NULL" +
+                    ")";
+                using Table testTable1 = new Table(setupConn, "txntest1", testTable1Definition);
 
-                    RollbackTransactionTest();
-                    ResetTables();
+                CommitTransactionTest(testTable1);
+                testTable1.Truncate();
 
-                    ScopedTransactionTest();
-                    ResetTables();
+                RollbackTransactionTest(testTable1);
+                testTable1.Truncate();
 
-                    ExceptionTest();
-                    ResetTables();
+                ScopedTransactionTest(testTable1);
+                testTable1.Truncate();
 
-                    ReadUncommitedIsolationLevel_ShouldReturnUncommitedData();
-                    ResetTables();
+                ExceptionTest();
+                testTable1.Truncate();
 
-                    ReadCommitedIsolationLevel_ShouldReceiveTimeoutExceptionBecauseItWaitsForUncommitedTransaction();
-                    ResetTables();
-                }
-                finally
-                {
-                    //make sure to clean up
-                    DropTempTables();
-                }
+                ReadUncommitedIsolationLevel_ShouldReturnUncommitedData(testTable1);
+                testTable1.Truncate();
+
+                ReadCommitedIsolationLevel_ShouldReceiveTimeoutExceptionBecauseItWaitsForUncommitedTransaction(testTable1);
+                testTable1.Truncate();
             }
 
-            private void PrepareTables()
-            {
-                using (var conn = new SqlConnection(_connectionString))
-                {
-                    conn.Open();
-                    SqlCommand command = new SqlCommand(string.Format("CREATE TABLE [{0}]([CustomerID] [nchar](5) NOT NULL PRIMARY KEY, [CompanyName] [nvarchar](40) NOT NULL, [ContactName] [nvarchar](30) NULL)", _tempTableName1), conn);
-                    command.ExecuteNonQuery();
-                    command.CommandText = "create table " + _tempTableName2 + "(col1 int, col2 varchar(32))";
-                    command.ExecuteNonQuery();
-                }
-            }
-
-            private void DropTempTables()
-            {
-                using (var conn = new SqlConnection(_connectionString))
-                {
-                    conn.Open();
-
-                    // NOTE: The drops are guarded and issued separately. Previously they shared a
-                    //   single unguarded batch, so a failure to drop the first table also leaked
-                    //   the second one.
-                    DropTempTable(conn, _tempTableName1);
-                    DropTempTable(conn, _tempTableName2);
-                }
-            }
-
-            private static void DropTempTable(SqlConnection connection, string tableName)
-            {
-                try
-                {
-                    using SqlCommand command = new SqlCommand(
-                        string.Format("IF (OBJECT_ID('[{0}]') IS NOT NULL) DROP TABLE [{0}]", tableName), connection);
-                    command.ExecuteNonQuery();
-                }
-                catch (Exception ex)
-                {
-                    Console.WriteLine($"TransactionTest: failed to drop table '{tableName}': {ex.Message}");
-                }
-            }
-
-            public void ResetTables()
+            private void CommitTransactionTest(Table testTable1)
             {
                 using (SqlConnection connection = new SqlConnection(_connectionString))
                 {
                     connection.Open();
-                    using (SqlCommand command = new SqlCommand(string.Format("TRUNCATE TABLE [{0}]; TRUNCATE TABLE [{1}]", _tempTableName1, _tempTableName2), connection))
-                    {
-                        command.ExecuteNonQuery();
-                    }
-                }
-            }
 
-            private void CommitTransactionTest()
-            {
-                using (SqlConnection connection = new SqlConnection(_connectionString))
-                {
-                    SqlCommand command = new SqlCommand("select * from " + _tempTableName1 + " where CustomerID='ZYXWV'", connection);
+                    using SqlTransaction tx = connection.BeginTransaction();
 
-                    connection.Open();
-
-                    SqlTransaction tx = connection.BeginTransaction();
+                    using SqlCommand command = connection.CreateCommand();
+                    command.CommandType = CommandType.Text;
+                    command.CommandText =
+                        $"SELECT * " +
+                        $"FROM {testTable1.Name} " +
+                        $"WHERE CustomerID='ZYXWV'";
                     command.Transaction = tx;
 
                     using (SqlDataReader reader = command.ExecuteReader())
@@ -227,36 +177,44 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                         Assert.False(reader.HasRows, "Error: table is in incorrect state for test.");
                     }
 
-                    using (SqlCommand command2 = connection.CreateCommand())
-                    {
-                        command2.Transaction = tx;
+                    using SqlCommand command2 = connection.CreateCommand();
+                    command2.CommandType = CommandType.Text;
+                    command2.CommandText =
+                        $"INSERT INTO {testTable1.Name} " +
+                        $"VALUES ('ZYXWV', 'XYZ', 'John')";
+                    command2.Transaction = tx;
 
-                        command2.CommandText = "INSERT INTO " + _tempTableName1 + " VALUES ( 'ZYXWV', 'XYZ', 'John' );";
-                        command2.ExecuteNonQuery();
-                    }
-
+                    command2.ExecuteNonQuery();
                     tx.Commit();
 
                     using (SqlDataReader reader = command.ExecuteReader())
                     {
                         int count = 0;
                         while (reader.Read())
-                        { count++; }
+                        {
+                            count++;
+                        }
+
                         Assert.True(count == 1, "Error: incorrect number of rows in table after update.");
                         Assert.Equal(1, count);
                     }
                 }
             }
 
-            private void RollbackTransactionTest()
+            private void RollbackTransactionTest(Table testTable1)
             {
                 using (SqlConnection connection = new SqlConnection(_connectionString))
                 {
-                    SqlCommand command = new SqlCommand("select * from " + _tempTableName1 + " where CustomerID='ZYXWV'",
-                        connection);
                     connection.Open();
 
-                    SqlTransaction tx = connection.BeginTransaction();
+                    using SqlTransaction tx = connection.BeginTransaction();
+
+                    using SqlCommand command = connection.CreateCommand();
+                    command.CommandType = CommandType.Text;
+                    command.CommandText =
+                        $"SELECT * " +
+                        $"FROM {testTable1.Name} " +
+                        $"WHERE CustomerID='ZYXWV'";
                     command.Transaction = tx;
 
                     using (SqlDataReader reader = command.ExecuteReader())
@@ -264,14 +222,14 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                         Assert.False(reader.HasRows, "Error: table is in incorrect state for test.");
                     }
 
-                    using (SqlCommand command2 = connection.CreateCommand())
-                    {
-                        command2.Transaction = tx;
+                    using SqlCommand command2 = connection.CreateCommand();
+                    command2.CommandType = CommandType.Text;
+                    command2.CommandText =
+                        $"INSERT INTO {testTable1.Name} " +
+                        $"VALUES ('ZYXWV', 'XYZ', 'John')";
+                    command2.Transaction = tx;
 
-                        command2.CommandText = "INSERT INTO " + _tempTableName1 + " VALUES ( 'ZYXWV', 'XYZ', 'John' );";
-                        command2.ExecuteNonQuery();
-                    }
-
+                    command2.ExecuteNonQuery();
                     tx.Rollback();
 
                     using (SqlDataReader reader = command.ExecuteReader())
@@ -291,27 +249,36 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             }
 
 
-            private void ScopedTransactionTest()
+            private void ScopedTransactionTest(Table testTable1)
             {
                 using (SqlConnection connection = new SqlConnection(_connectionString))
                 {
-                    SqlCommand command = new SqlCommand("select * from " + _tempTableName1 + " where CustomerID='ZYXWV'",
-                        connection);
-
                     connection.Open();
 
-                    SqlTransaction tx = connection.BeginTransaction("transName");
+                    using SqlTransaction tx = connection.BeginTransaction("txnName");
+
+                    using SqlCommand command = connection.CreateCommand();
+                    command.CommandType = CommandType.Text;
+                    command.CommandText =
+                        $"SELECT * " +
+                        $"FROM {testTable1.Name} " +
+                        $"WHERE CustomerID='ZYXWV'";
                     command.Transaction = tx;
 
                     using (SqlDataReader reader = command.ExecuteReader())
                     {
                         Assert.False(reader.HasRows, "Error: table is in incorrect state for test.");
                     }
+
+
                     using (SqlCommand command2 = connection.CreateCommand())
                     {
+                        command2.CommandType = CommandType.Text;
+                        command2.CommandText =
+                            $"INSERT INTO {testTable1.Name} " +
+                            $"VALUES ('ZYXWV', 'XYZ', 'John')";
                         command2.Transaction = tx;
 
-                        command2.CommandText = "INSERT INTO " + _tempTableName1 + " VALUES ( 'ZYXWV', 'XYZ', 'John' );";
                         command2.ExecuteNonQuery();
                     }
                     tx.Save("saveName");
@@ -319,12 +286,14 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                     //insert another one
                     using (SqlCommand command2 = connection.CreateCommand())
                     {
+                        command2.CommandType = CommandType.Text;
+                        command2.CommandText =
+                            $"INSERT INTO {testTable1.Name} " +
+                            $"VALUES ('ZYXW2', 'XY2', 'KK')";
                         command2.Transaction = tx;
 
-                        command2.CommandText = "INSERT INTO " + _tempTableName1 + " VALUES ( 'ZYXW2', 'XY2', 'KK' );";
                         command2.ExecuteNonQuery();
                     }
-
                     tx.Rollback("saveName");
 
                     using (SqlDataReader reader = command.ExecuteReader())
@@ -408,27 +377,31 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                 }
             }
 
-            private void ReadUncommitedIsolationLevel_ShouldReturnUncommitedData()
+            private void ReadUncommitedIsolationLevel_ShouldReturnUncommitedData(Table testTable1)
             {
                 using (SqlConnection connection1 = new SqlConnection(_connectionString))
                 {
                     connection1.Open();
-                    SqlTransaction tx1 = connection1.BeginTransaction();
+                    using SqlTransaction tx1 = connection1.BeginTransaction();
 
                     using (SqlCommand command1 = connection1.CreateCommand())
                     {
+                        command1.CommandType = CommandType.Text;
+                        command1.CommandText = $"INSERT INTO {testTable1.Name} VALUES ( 'ZYXWV', 'XYZ', 'John' );";
                         command1.Transaction = tx1;
 
-                        command1.CommandText = "INSERT INTO " + _tempTableName1 + " VALUES ( 'ZYXWV', 'XYZ', 'John' );";
                         command1.ExecuteNonQuery();
                     }
+
                     using (SqlConnection connection2 = new SqlConnection(_connectionString))
                     {
-                        SqlCommand command2 =
-                            new SqlCommand("select * from " + _tempTableName1 + " where CustomerID='ZYXWV'",
-                                connection2);
                         connection2.Open();
-                        SqlTransaction tx2 = connection2.BeginTransaction(IsolationLevel.ReadUncommitted);
+
+                        using SqlTransaction tx2 = connection2.BeginTransaction(IsolationLevel.ReadUncommitted);
+
+                        using SqlCommand command2 = connection2.CreateCommand();
+                        command2.CommandType = CommandType.Text;
+                        command2.CommandText = $"SELECT * FROM {testTable1.Name} WHERE CustomerID='ZYXWV'";
                         command2.Transaction = tx2;
 
                         using (SqlDataReader reader = command2.ExecuteReader())
@@ -451,28 +424,33 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                 }
             }
 
-            private void ReadCommitedIsolationLevel_ShouldReceiveTimeoutExceptionBecauseItWaitsForUncommitedTransaction()
+            private void ReadCommitedIsolationLevel_ShouldReceiveTimeoutExceptionBecauseItWaitsForUncommitedTransaction(
+                Table testTable1)
             {
                 using (SqlConnection connection1 = new SqlConnection(_connectionString))
                 {
                     connection1.Open();
-                    SqlTransaction tx1 = connection1.BeginTransaction();
+
+                    using SqlTransaction tx1 = connection1.BeginTransaction();
 
                     using (SqlCommand command1 = connection1.CreateCommand())
                     {
+                        command1.CommandType = CommandType.Text;
+                        command1.CommandText = $"INSERT INTO {testTable1.Name} VALUES ( 'ZYXWV', 'XYZ', 'John' );";
                         command1.Transaction = tx1;
-                        command1.CommandText = "INSERT INTO " + _tempTableName1 + " VALUES ( 'ZYXWV', 'XYZ', 'John' );";
+
                         command1.ExecuteNonQuery();
                     }
 
                     using (SqlConnection connection2 = new SqlConnection(_connectionString))
                     {
-                        SqlCommand command2 =
-                            new SqlCommand("select * from " + _tempTableName1 + " where CustomerID='ZYXWV'",
-                                connection2);
-
                         connection2.Open();
-                        SqlTransaction tx2 = connection2.BeginTransaction(IsolationLevel.ReadCommitted);
+
+                        using SqlTransaction tx2 = connection2.BeginTransaction(IsolationLevel.ReadCommitted);
+
+                        using SqlCommand command2 = connection2.CreateCommand();
+                        command2.CommandType = CommandType.Text;
+                        command2.CommandText = $"SELECT * FROM {testTable1.Name} WHERE CustomerID='ZYXWV'";
                         command2.Transaction = tx2;
 
                         AssertUtilities.Throws<SqlException>(() => command2.ExecuteReader(), SystemDataResourceManager.Instance.SQL_Timeout_Execution as string);

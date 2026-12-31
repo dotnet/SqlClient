@@ -13,6 +13,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Xml;
 using Microsoft.Data.SqlClient.TestCommon;
+using Microsoft.Data.SqlClient.TestCommon.DatabaseObjects;
 using Xunit;
 using Xunit.Abstractions;
 
@@ -258,32 +259,26 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
 
             byte[] inputData = null;
             byte[] outputData = null;
-            string tableName = NameUtilities.GenerateLongName("data");
 
             using (SqlConnection connection = new(connectionString))
             {
                 await connection.OpenAsync();
 
-                try
-                {
-                    inputData = CreateBinaryTable(connection, tableName, packetSize);
+                // - Create table
+                using Table testTable = new Table(connection, "dst_binary", "(id INT, foo VARBINARY(MAX))");
+                inputData = InsertBinaryData(connection, testTable.Name, packetSize);
 
-                    using SqlCommand command = new($"SELECT foo FROM {tableName}", connection);
-                    using SqlDataReader reader = await command.ExecuteReaderAsync(System.Data.CommandBehavior.SequentialAccess);
-                    await reader.ReadAsync();
+                using SqlCommand command = new($"SELECT foo FROM {testTable.Name}", connection);
+                using SqlDataReader reader = await command.ExecuteReaderAsync(System.Data.CommandBehavior.SequentialAccess);
+                await reader.ReadAsync();
 
-                    using Stream stream = reader.GetStream(0);
-                    using CancellationTokenSource cancellationTokenSource = new(TimeSpan.FromSeconds(60));
-                    using MemoryStream memory = new(16 * 1024);
+                using Stream stream = reader.GetStream(0);
+                using CancellationTokenSource cancellationTokenSource = new(TimeSpan.FromSeconds(60));
+                using MemoryStream memory = new(16 * 1024);
 
-                    // prime number sized buffer to cause many cross packet partial reads
-                    await LocalCopyTo(stream, memory, 37, cancellationTokenSource.Token);
-                    outputData = memory.ToArray();
-                }
-                finally
-                {
-                    DataTestUtility.DropTable(connection, tableName);
-                }
+                // prime number sized buffer to cause many cross packet partial reads
+                await LocalCopyTo(stream, memory, 37, cancellationTokenSource.Token);
+                outputData = memory.ToArray();
             }
 
             static async Task LocalCopyTo(Stream source, Stream destination, int bufferSize, CancellationToken cancellationToken)
@@ -330,8 +325,9 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
 
         }
 
-        private static byte[] CreateBinaryTable(SqlConnection connection, string tableName, int packetSize)
+        private static byte[] InsertBinaryData(SqlConnection connection, string tableName, int packetSize)
         {
+            // @TODO: ... what is this actually doing? (document it, pls)
             byte[] pattern = new byte[] { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13 };
             byte[] data = new byte[packetSize * 10];
             int position = 0;
@@ -342,20 +338,14 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                 position += copyCount;
             }
 
-            using (var cmd = connection.CreateCommand())
-            {
-                cmd.CommandText = $@"
-IF OBJECT_ID('dbo.{tableName}', 'U') IS NOT NULL
-DROP TABLE {tableName};
-CREATE TABLE {tableName} (id INT, foo VARBINARY(MAX))
-";
-                cmd.ExecuteNonQuery();
+            using SqlCommand insertCommand = connection.CreateCommand();
+            insertCommand.CommandType = CommandType.Text;
+            insertCommand.CommandText = $"INSERT INTO {tableName} (id, foo) VALUES (@id, @foo)";
 
-                cmd.CommandText = $"INSERT INTO {tableName} (id, foo) VALUES (@id, @foo)";
-                cmd.Parameters.AddWithValue("id", 1);
-                cmd.Parameters.AddWithValue("foo", data);
-                cmd.ExecuteNonQuery();
-            }
+            insertCommand.Parameters.AddWithValue("id", 1);
+            insertCommand.Parameters.AddWithValue("foo", data);
+
+            insertCommand.ExecuteNonQuery();
 
             return data;
         }
@@ -715,41 +705,39 @@ CREATE TABLE {tableName} (id INT, foo VARBINARY(MAX))
 
         private static void TimestampRead(string connectionString)
         {
-            string tempTable = NameUtilities.GenerateLongName("##Temp");
-
             using (SqlConnection conn = new SqlConnection(connectionString))
             {
                 conn.Open();
+
+                // - Create test table
+                using Table testTable = new Table(conn, "dst_timestamp", "(c1 INT, c2 TIMESTAMP)");
+
+                // - Insert into test table
+                using (SqlCommand insertCommand = conn.CreateCommand())
+                {
+                    insertCommand.CommandType = CommandType.Text;
+                    insertCommand.CommandText = $"INSERT INTO {testTable.Name} (c1) VALUES (1)";
+
+                    insertCommand.ExecuteNonQuery();
+                }
+
                 using (SqlCommand cmdDefault = new SqlCommand("", conn))
                 {
-                    try
+                    cmdDefault.CommandText = $"SELECT * FROM {testTable.Name}";
+                    using (SqlDataReader reader = cmdDefault.ExecuteReader())
                     {
-                        cmdDefault.CommandText = "create table " + tempTable + "(c1 int, c2 timestamp)";
-                        cmdDefault.ExecuteNonQuery();
+                        Assert.Equal("timestamp", reader.GetDataTypeName(1));
+                        reader.Read();
 
-                        cmdDefault.CommandText = "insert into " + tempTable + "(c1) values (1)";
-                        cmdDefault.ExecuteNonQuery();
+                        object o = reader[1];
 
-                        cmdDefault.CommandText = "select * from " + tempTable;
-                        using (SqlDataReader reader = cmdDefault.ExecuteReader())
-                        {
-                            Assert.Equal("timestamp", reader.GetDataTypeName(1));
-                            reader.Read();
+                        // timestamps are really 8-byte binary
+                        byte[] b = (byte[])o;
+                        AssertUtilities.Equals(8, b.Length, "Retrieved byte array had incorrect length");
 
-                            object o = reader[1];
-
-                            // timestamps are really 8-byte binary
-                            byte[] b = (byte[])o;
-                            AssertUtilities.Equals(8, b.Length, "Retrieved byte array had incorrect length");
-
-                            SqlBinary sqlBin = reader.GetSqlBinary(1);
-                            b = sqlBin.Value;
-                            AssertUtilities.Equals(8, b.Length, "Retrieved SqlBinary value had incorrect length");
-                        }
-                    }
-                    finally
-                    {
-                        DataTestUtility.DropTable(conn, tempTable);
+                        SqlBinary sqlBin = reader.GetSqlBinary(1);
+                        b = sqlBin.Value;
+                        AssertUtilities.Equals(8, b.Length, "Retrieved SqlBinary value had incorrect length");
                     }
                 }
             }
@@ -1243,47 +1231,49 @@ CREATE TABLE {tableName} (id INT, foo VARBINARY(MAX))
 
         private static void NumericRead(string connectionString)
         {
-            string tempTable = NameUtilities.GenerateLongName("##Temp");
-
             using (SqlConnection conn = new SqlConnection(connectionString))
             {
                 conn.Open();
+
+                // - Create test table
+                using Table testTable = new Table(conn, "dst_numeric", "(c1 SQL_VARIANT, c2 NUMERIC(38, 23))");
+
+                // - Insert into test table
+                using (SqlCommand insertCommand = conn.CreateCommand())
+                {
+                    insertCommand.CommandType = CommandType.Text;
+                    insertCommand.CommandText =
+                        $"INSERT INTO {testTable.Name} " +
+                        $"VALUES (" +
+                        $"  CONVERT(NUMERIC(38, 23), -123456789012345.67890123456789012345678)," +
+                        $"  CONVERT(NUMERIC(38, 23), -123456789012345.67890123456789012345678)" +
+                        $")";
+
+                    insertCommand.ExecuteNonQuery();
+                }
+
                 using (SqlCommand cmd = conn.CreateCommand())
                 {
-                    try
+                    cmd.CommandText = $"SELECT * FROM {testTable.Name}";
+                    using (SqlDataReader reader = cmd.ExecuteReader())
                     {
-                        cmd.CommandText = "create table " + tempTable + "(c1 sql_variant, c2 numeric(38,23))";
-                        cmd.ExecuteNonQuery();
+                        reader.Read();
 
-                        cmd.CommandText = "insert into " + tempTable + " values (convert(numeric(38,23), -123456789012345.67890123456789012345678), convert(numeric(38,23), -123456789012345.67890123456789012345678))";
-                        cmd.ExecuteNonQuery();
+                        object o = reader.GetSqlValue(0);
+                        SqlDecimal n = reader.GetSqlDecimal(1);
 
-                        cmd.CommandText = "select * from " + tempTable;
-                        using (SqlDataReader reader = cmd.ExecuteReader())
-                        {
-                            reader.Read();
+                        Assert.True(o is SqlDecimal, "FAILED: Query result was not a SqlDecimal value");
+                        Assert.Equal("-123456789012345.67890123456789012345678", ((SqlDecimal)o).ToString());
+                        Assert.Equal("-123456789012345.67890123456789012345678", n.ToString());
 
-                            object o = reader.GetSqlValue(0);
-                            SqlDecimal n = reader.GetSqlDecimal(1);
-
-                            Assert.True(o is SqlDecimal, "FAILED: Query result was not a SqlDecimal value");
-                            Assert.Equal("-123456789012345.67890123456789012345678", ((SqlDecimal)o).ToString());
-                            Assert.Equal("-123456789012345.67890123456789012345678", n.ToString());
-
-                            // com+ type coercion should fail
-                            // Em
-                            object value;
-                            string errorMessage = SystemDataResourceManager.Instance.SqlMisc_ConversionOverflowMessage;
-                            AssertUtilities.Throws<OverflowException>(() => value = reader[0], errorMessage);
-                            AssertUtilities.Throws<OverflowException>(() => value = reader[1], errorMessage);
-                            AssertUtilities.Throws<OverflowException>(() => value = reader.GetDecimal(0), errorMessage);
-                            AssertUtilities.Throws<OverflowException>(() => value = reader.GetDecimal(1), errorMessage);
-                        }
-                    }
-                    finally
-                    {
-                        cmd.CommandText = "DROP TABLE " + tempTable;
-                        cmd.ExecuteNonQuery();
+                        // com+ type coercion should fail
+                        // Em
+                        object value;
+                        string errorMessage = SystemDataResourceManager.Instance.SqlMisc_ConversionOverflowMessage;
+                        AssertUtilities.Throws<OverflowException>(() => value = reader[0], errorMessage);
+                        AssertUtilities.Throws<OverflowException>(() => value = reader[1], errorMessage);
+                        AssertUtilities.Throws<OverflowException>(() => value = reader.GetDecimal(0), errorMessage);
+                        AssertUtilities.Throws<OverflowException>(() => value = reader.GetDecimal(1), errorMessage);
                     }
                 }
             }

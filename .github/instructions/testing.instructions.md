@@ -530,8 +530,13 @@ Extended assertions for SqlClient:
 AssertExtensions.ThrowsContains<SqlException>(() => action(), "expected message");
 ```
 
-### RAII Database Object Classes
-When writing manual integration tests that require transient database objects, use the RAII classes from `Microsoft.Data.SqlClient.Tests.Common.Fixtures.DatabaseObjects` instead of manually writing `try/finally` blocks with DDL `DROP`/`CREATE` statements.
+### Disposable Database Objects
+
+Use the disposable fixtures in `Microsoft.Data.SqlClient.TestCommon.DatabaseObjects` for tables,
+stored procedures, and other supported database objects created as setup for a test or suite of
+tests. Use `using` for test-local objects and dispose shared objects in the owning suite fixture.
+Keep DDL explicit when executing the DDL itself is part of the behavior under test. For example,
+a `StatementCompleted` test may need to execute `CREATE TABLE` on the command being observed.
 
 **Available classes:**
 
@@ -541,7 +546,7 @@ When writing manual integration tests that require transient database objects, u
 | `StoredProcedure` | `CREATE PROCEDURE {Name} {definition}` | `"AS BEGIN SELECT 1 END"` |
 | `UserDefinedType` | `CREATE TYPE [dbo].{Name} AS {definition}` | `"TABLE (f1 INT)"` |
 
-Each class generates a unique object name from the given prefix (incorporating a timestamp-based GUID, username, and machine name), creates the object on construction (requiring the connection to already be open), and drops it when disposed. The generated name is available via the `.Name` property.
+These fixtures generate unique names, create their objects during construction, and handle cleanup when disposed.
 
 **Pattern:**
 ```csharp
@@ -557,10 +562,11 @@ cmd.CommandType = CommandType.StoredProcedure;
 // ... objects are automatically dropped when the scope ends
 ```
 
-**Rules:**
-- Open the connection **before** constructing any database object (the constructor executes DDL immediately)
-- When objects depend on each other (e.g., a stored procedure that references a table), declare the dependent object **last** so it is disposed first — `using` declarations are disposed in reverse order
-- Use the `.Name` property directly wherever you need to reference the object in SQL; for `UserDefinedType` this already includes the `[dbo].` schema prefix, making it suitable for use as a TVP `TypeName`
+- Open the connection before constructing fixtures and keep it available until they are disposed.
+- Dispose dependent objects before their dependencies. With `using` declarations, declare a stored
+  procedure after the table it references so the procedure is disposed first.
+- Use `.Name` directly in SQL because it already includes identifier brackets. Qualify the name
+  where needed. For a `UserDefinedType` fixture, use `$"[dbo].{testType.Name}"` as the TVP `TypeName`.
 
 ## Code Coverage
 

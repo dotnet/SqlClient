@@ -3,7 +3,7 @@
 // See the LICENSE file in the project root for more information.
 
 using System.Threading.Tasks;
-using Microsoft.Data.SqlClient.TestCommon;
+using Microsoft.Data.SqlClient.TestCommon.DatabaseObjects;
 using Xunit;
 
 namespace Microsoft.Data.SqlClient.ManualTesting.Tests
@@ -21,38 +21,33 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup))]
         public static void ExecuteScalar_ShouldThrowOnConversionError()
         {
-            string tableName = NameUtilities.GenerateLongName("GH3736");
-
+            // Arrange
+            // - Open connection to DB
             using SqlConnection connection = DataTestUtility.CreateConnection();
             connection.Open();
 
-            try
-            {
-                // Arrange
-                // Insert valid VARCHAR values - '42-43' is a valid string, not an invalid number
-                DataTestUtility.CreateTable(connection, tableName, "(Id INT IDENTITY(1,1) NOT NULL, Val VARCHAR(10) NOT NULL)");
-                using (SqlCommand insertCmd = connection.CreateCommand())
-                {
-                    insertCmd.CommandText =
-                        $"INSERT INTO {tableName} (Val) VALUES ('12345'); " +
-                        $"INSERT INTO {tableName} (Val) VALUES ('42-43');";
-                    insertCmd.ExecuteNonQuery();
-                }
+            // - Create test table
+            const string testTableDefinition = "(Id INT IDENTITY(1,1) NOT NULL, Val VARCHAR(10) NOT NULL)";
+            using Table testTable = new Table(connection, "gh3736", testTableDefinition);
 
-                // Act
-                // The WHERE clause compares VARCHAR to INT (no quotes around 12345), causing SQL Server
-                // to convert each Val to INT. '12345' converts fine, but '42-43' fails with error 245.
-                using SqlCommand cmd = new($"SELECT Id FROM {tableName} WHERE Val = 12345", connection);
-                SqlException ex = Assert.Throws<SqlException>(() => cmd.ExecuteScalar());
-
-                // Assert
-                Assert.Equal(245, ex.Number);
-                Assert.Contains("Conversion failed", ex.Message);
-            }
-            finally
+            // - Insert valid VARCHAR values - '42-43' is a valid string, not an invalid number
+            using (SqlCommand insertCmd = connection.CreateCommand())
             {
-                DataTestUtility.DropTable(connection, tableName);
+                insertCmd.CommandText =
+                    $"INSERT INTO {testTable.Name} (Val) VALUES ('12345'); " +
+                    $"INSERT INTO {testTable.Name} (Val) VALUES ('42-43');";
+                insertCmd.ExecuteNonQuery();
             }
+
+            // Act
+            // The WHERE clause compares VARCHAR to INT (no quotes around 12345), causing SQL Server
+            // to convert each Val to INT. '12345' converts fine, but '42-43' fails with error 245.
+            using SqlCommand cmd = new($"SELECT Id FROM {testTable.Name} WHERE Val = 12345", connection);
+            SqlException ex = Assert.Throws<SqlException>(() => cmd.ExecuteScalar());
+
+            // Assert
+            Assert.Equal(245, ex.Number);
+            Assert.Contains("Conversion failed", ex.Message);
         }
 
         /// <summary>
@@ -61,59 +56,63 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup))]
         public static void ExecuteScalar_TransactionShouldRollbackOnError()
         {
-            string sourceTable = NameUtilities.GenerateLongName("GH3736_Src");
-            string targetTable = NameUtilities.GenerateLongName("GH3736_Tgt");
-
+            // Arrange
+            // - Open connection to DB
             using SqlConnection connection = DataTestUtility.CreateConnection();
             connection.Open();
 
-            try
+            // - Create source and target tables
+            const string sourceTableDefinition =
+                "(" +
+                "  Id INT IDENTITY(1, 1) NOT NULL," +
+                "  Val VARCHAR(10) NOT NULL" +
+                ")";
+            using Table sourceTable = new Table(connection, "gh3736_src", sourceTableDefinition);
+
+            const string targetTableDefinition =
+                "(" +
+                "  Id INT IDENTITY(1, 1) NOT NULL," +
+                "  Val1 INT NOT NULL," +
+                "  Val2 INT NOT NULL" +
+                ")";
+            using Table targetTable = new Table(connection, "gh3736_tgt", targetTableDefinition);
+
+            // - sourceTable.Val is VARCHAR - both '12345' and '42-43' are valid strings
+            using (SqlCommand insertCmd = connection.CreateCommand())
             {
-                // Arrange
-                // sourceTable.Val is VARCHAR - both '12345' and '42-43' are valid strings
-                DataTestUtility.CreateTable(connection, sourceTable, "(Id INT IDENTITY(1,1) NOT NULL, Val VARCHAR(10) NOT NULL)");
-                DataTestUtility.CreateTable(connection, targetTable, "(Id INT IDENTITY(1,1) NOT NULL, Val1 INT NOT NULL, Val2 INT NOT NULL)");
-                using (SqlCommand insertCmd = connection.CreateCommand())
-                {
-                    insertCmd.CommandText =
-                        $"INSERT INTO {sourceTable} (Val) VALUES ('12345'); " +
-                        $"INSERT INTO {sourceTable} (Val) VALUES ('42-43');";
-                    insertCmd.ExecuteNonQuery();
-                }
-
-                // Act
-                // The conversion error occurs in cmd2's WHERE clause (Val = 12345 without quotes),
-                // not during the INSERT statements above.
-                SqlException ex = Assert.Throws<SqlException>(() =>
-                {
-                    using SqlTransaction transaction = connection.BeginTransaction();
-                    using (SqlCommand cmd1 = new($"INSERT INTO {targetTable} (Val1, Val2) VALUES (42, 43)", connection, transaction))
-                    {
-                        cmd1.ExecuteNonQuery();
-                    }
-                    using (SqlCommand cmd2 = new($"SELECT Id FROM {sourceTable} WHERE Val = 12345", connection, transaction))
-                    {
-                        cmd2.ExecuteScalar();
-                    }
-                    using (SqlCommand cmd3 = new($"INSERT INTO {targetTable} (Val1, Val2) VALUES (100, 200)", connection, transaction))
-                    {
-                        cmd3.ExecuteNonQuery();
-                    }
-                    transaction.Commit();
-                });
-
-                // Assert
-                Assert.Equal(245, ex.Number);
-                using (SqlCommand verifyCmd = new($"SELECT COUNT(*) FROM {targetTable}", connection))
-                {
-                    int count = (int)verifyCmd.ExecuteScalar();
-                    Assert.Equal(0, count);
-                }
+                insertCmd.CommandText =
+                    $"INSERT INTO {sourceTable.Name} (Val) VALUES ('12345'); " +
+                    $"INSERT INTO {sourceTable.Name} (Val) VALUES ('42-43');";
+                insertCmd.ExecuteNonQuery();
             }
-            finally
+
+            // Act
+            // The conversion error occurs in cmd2's WHERE clause (Val = 12345 without quotes),
+            // not during the INSERT statements above.
+            SqlException ex = Assert.Throws<SqlException>(() =>
             {
-                DataTestUtility.DropTable(connection, sourceTable);
-                DataTestUtility.DropTable(connection, targetTable);
+                using SqlTransaction transaction = connection.BeginTransaction();
+                using (SqlCommand cmd1 = new($"INSERT INTO {targetTable.Name} (Val1, Val2) VALUES (42, 43)", connection, transaction))
+                {
+                    cmd1.ExecuteNonQuery();
+                }
+                using (SqlCommand cmd2 = new($"SELECT Id FROM {sourceTable.Name} WHERE Val = 12345", connection, transaction))
+                {
+                    cmd2.ExecuteScalar();
+                }
+                using (SqlCommand cmd3 = new($"INSERT INTO {targetTable.Name} (Val1, Val2) VALUES (100, 200)", connection, transaction))
+                {
+                    cmd3.ExecuteNonQuery();
+                }
+                transaction.Commit();
+            });
+
+            // Assert
+            Assert.Equal(245, ex.Number);
+            using (SqlCommand verifyCmd = new($"SELECT COUNT(*) FROM {targetTable.Name}", connection))
+            {
+                int count = (int)verifyCmd.ExecuteScalar();
+                Assert.Equal(0, count);
             }
         }
 
@@ -159,35 +158,30 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup))]
         public static async Task ExecuteScalarAsync_ShouldThrowOnConversionError()
         {
-            string tableName = NameUtilities.GenerateLongName("GH3736_Async");
-
+            // Arrange
+            // - Open connection to db
             using SqlConnection connection = DataTestUtility.CreateConnection();
             await connection.OpenAsync();
 
-            try
-            {
-                // Arrange
-                DataTestUtility.CreateTable(connection, tableName, "(Id INT IDENTITY(1,1) NOT NULL, Val VARCHAR(10) NOT NULL)");
-                using (SqlCommand insertCmd = connection.CreateCommand())
-                {
-                    insertCmd.CommandText =
-                        $"INSERT INTO {tableName} (Val) VALUES ('12345'); " +
-                        $"INSERT INTO {tableName} (Val) VALUES ('42-43');";
-                    await insertCmd.ExecuteNonQueryAsync();
-                }
+            // - Create test table
+            const string testTableDefinition = "(Id INT IDENTITY(1,1) NOT NULL, Val VARCHAR(10) NOT NULL)";
+            using Table testTable = new Table(connection, "gh3736_async", testTableDefinition);
 
-                // Act
-                using SqlCommand cmd = new($"SELECT Id FROM {tableName} WHERE Val = 12345", connection);
-                SqlException ex = await Assert.ThrowsAsync<SqlException>(() => cmd.ExecuteScalarAsync());
-
-                // Assert
-                Assert.Equal(245, ex.Number);
-                Assert.Contains("Conversion failed", ex.Message);
-            }
-            finally
+            using (SqlCommand insertCmd = connection.CreateCommand())
             {
-                DataTestUtility.DropTable(connection, tableName);
+                insertCmd.CommandText =
+                    $"INSERT INTO {testTable.Name} (Val) VALUES ('12345'); " +
+                    $"INSERT INTO {testTable.Name} (Val) VALUES ('42-43');";
+                await insertCmd.ExecuteNonQueryAsync();
             }
+
+            // Act
+            using SqlCommand cmd = new($"SELECT Id FROM {testTable.Name} WHERE Val = 12345", connection);
+            SqlException ex = await Assert.ThrowsAsync<SqlException>(() => cmd.ExecuteScalarAsync());
+
+            // Assert
+            Assert.Equal(245, ex.Number);
+            Assert.Contains("Conversion failed", ex.Message);
         }
 
         /// <summary>
@@ -196,59 +190,63 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup))]
         public static async Task ExecuteScalarAsync_TransactionShouldRollbackOnError()
         {
-            string sourceTable = NameUtilities.GenerateLongName("GH3736_AsyncSrc");
-            string targetTable = NameUtilities.GenerateLongName("GH3736_AsyncTgt");
-
+            // Arrange
+            // - Open connection to the DB
             using SqlConnection connection = DataTestUtility.CreateConnection();
             await connection.OpenAsync();
 
-            try
+            // - Create test tables
+            const string sourceTableDefinition =
+                "(" +
+                "  Id INT IDENTITY(1, 1) NOT NULL," +
+                "  Val VARCHAR(10) NOT NULL" +
+                ")";
+            using Table sourceTable = new Table(connection, "gh3736_asyncsrc", sourceTableDefinition);
+
+            const string targetTableDefinition =
+                "(" +
+                "  Id INT IDENTITY(1, 1) NOT NULL," +
+                "  Val1 INT NOT NULL," +
+                "  Val2 INT NOT NULL" +
+                ")";
+            using Table targetTable = new Table(connection, "gh3736_asynctgt", targetTableDefinition);
+
+            // sourceTable.Val is VARCHAR - both '12345' and '42-43' are valid strings
+            using (SqlCommand insertCmd = connection.CreateCommand())
             {
-                // Arrange
-                // sourceTable.Val is VARCHAR - both '12345' and '42-43' are valid strings
-                DataTestUtility.CreateTable(connection, sourceTable, "(Id INT IDENTITY(1,1) NOT NULL, Val VARCHAR(10) NOT NULL)");
-                DataTestUtility.CreateTable(connection, targetTable, "(Id INT IDENTITY(1,1) NOT NULL, Val1 INT NOT NULL, Val2 INT NOT NULL)");
-                using (SqlCommand insertCmd = connection.CreateCommand())
-                {
-                    insertCmd.CommandText =
-                        $"INSERT INTO {sourceTable} (Val) VALUES ('12345'); " +
-                        $"INSERT INTO {sourceTable} (Val) VALUES ('42-43');";
-                    await insertCmd.ExecuteNonQueryAsync();
-                }
-
-                // Act
-                // The conversion error occurs in cmd2's WHERE clause (Val = 12345 without quotes),
-                // not during the INSERT statements above.
-                SqlException ex = await Assert.ThrowsAsync<SqlException>(async () =>
-                {
-                    using SqlTransaction transaction = connection.BeginTransaction();
-                    using (SqlCommand cmd1 = new($"INSERT INTO {targetTable} (Val1, Val2) VALUES (42, 43)", connection, transaction))
-                    {
-                        await cmd1.ExecuteNonQueryAsync();
-                    }
-                    using (SqlCommand cmd2 = new($"SELECT Id FROM {sourceTable} WHERE Val = 12345", connection, transaction))
-                    {
-                        await cmd2.ExecuteScalarAsync();
-                    }
-                    using (SqlCommand cmd3 = new($"INSERT INTO {targetTable} (Val1, Val2) VALUES (100, 200)", connection, transaction))
-                    {
-                        await cmd3.ExecuteNonQueryAsync();
-                    }
-                    transaction.Commit();
-                });
-
-                // Assert
-                Assert.Equal(245, ex.Number);
-                using (SqlCommand verifyCmd = new($"SELECT COUNT(*) FROM {targetTable}", connection))
-                {
-                    int count = (int)await verifyCmd.ExecuteScalarAsync();
-                    Assert.Equal(0, count);
-                }
+                insertCmd.CommandText =
+                    $"INSERT INTO {sourceTable.Name} (Val) VALUES ('12345'); " +
+                    $"INSERT INTO {sourceTable.Name} (Val) VALUES ('42-43');";
+                await insertCmd.ExecuteNonQueryAsync();
             }
-            finally
+
+            // Act
+            // The conversion error occurs in cmd2's WHERE clause (Val = 12345 without quotes),
+            // not during the INSERT statements above.
+            SqlException ex = await Assert.ThrowsAsync<SqlException>(async () =>
             {
-                DataTestUtility.DropTable(connection, sourceTable);
-                DataTestUtility.DropTable(connection, targetTable);
+                using SqlTransaction transaction = connection.BeginTransaction();
+                using (SqlCommand cmd1 = new($"INSERT INTO {targetTable.Name} (Val1, Val2) VALUES (42, 43)", connection, transaction))
+                {
+                    await cmd1.ExecuteNonQueryAsync();
+                }
+                using (SqlCommand cmd2 = new($"SELECT Id FROM {sourceTable.Name} WHERE Val = 12345", connection, transaction))
+                {
+                    await cmd2.ExecuteScalarAsync();
+                }
+                using (SqlCommand cmd3 = new($"INSERT INTO {targetTable.Name} (Val1, Val2) VALUES (100, 200)", connection, transaction))
+                {
+                    await cmd3.ExecuteNonQueryAsync();
+                }
+                transaction.Commit();
+            });
+
+            // Assert
+            Assert.Equal(245, ex.Number);
+            using (SqlCommand verifyCmd = new($"SELECT COUNT(*) FROM {targetTable.Name}", connection))
+            {
+                int count = (int)await verifyCmd.ExecuteScalarAsync();
+                Assert.Equal(0, count);
             }
         }
 

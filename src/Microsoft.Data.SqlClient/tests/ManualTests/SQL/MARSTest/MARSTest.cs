@@ -9,6 +9,7 @@ using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Data.SqlClient.TestCommon;
+using Microsoft.Data.SqlClient.TestCommon.DatabaseObjects;
 using Xunit;
 
 namespace Microsoft.Data.SqlClient.ManualTesting.Tests
@@ -649,58 +650,32 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         [Trait("category", "flaky")]
         public static void MarsConcurrencyTest()
         {
-            var table = NameUtilities.GenerateShortName("MarsConcurrencyTest", escape: false);
-            using (var conn = DataTestUtility.CreateConnection())
-            {
-                conn.Open();
-                using var cmd = new SqlCommand
-                {
-                    Connection = conn,
-                    CommandText = @$"
-                        DROP TABLE IF EXISTS [{table}];
-                        CREATE TABLE [{table}] (
-                            [Id] INTEGER,
-                            [IsDeleted] BIT
-                        )"
-                };
+            using SqlConnection nonMarsConn = DataTestUtility.CreateConnection();
+            nonMarsConn.Open();
 
-                cmd.ExecuteNonQuery();
-            }
+            // - Create test table
+            using Table testTable = new Table(nonMarsConn, "mars_concurrency", "([Id] INT, [IsDeleted] BIT)");
 
             var connString = new SqlConnectionStringBuilder(DataTestUtility.TCPConnectionString) { MultipleActiveResultSets = true }.ConnectionString;
             using (var conn = new SqlConnection(connString))
             {
                 conn.Open();
-                try
+                for (int i = 0; i < 5; i++)
                 {
-                    for (int i = 0; i < 5; i++)
+                    Parallel.For(0, 300, i =>
                     {
-                        Parallel.For(
-                            0, 300,
-                            i =>
-                            {
-                                using var cmd = new SqlCommand
-                                {
-                                    Connection = conn,
-                                    CommandText = @$"
-                                SELECT [l].[Id], [l].[IsDeleted]
-                                FROM [{table}] AS [l]
-                                WHERE ([l].[IsDeleted] = CAST(0 AS bit)) AND [l].[Id] IN (1, 2, 3)"
-                                };
+                        using var cmd = new SqlCommand
+                        {
+                            Connection = conn,
+                            CommandText =
+                                $"SELECT [Id], [IsDeleted] " +
+                                $"FROM {testTable.Name} " +
+                                $"WHERE [IsDeleted] = CAST(0 AS bit) " +
+                                $"  AND [Id] IN (1, 2, 3)"
+                        };
 
-                                using SqlDataReader _ = cmd.ExecuteReader();
-                            });
-                    }
-                }
-                catch (Exception e)
-                {
-                    Assert.Fail("CRITIAL: Test should not fail randomly. Exception occurred: " + e.Message);
-                }
-                finally
-                {
-                    using var dropConn = DataTestUtility.CreateConnection();
-                    dropConn.Open();
-                    DataTestUtility.DropTable(dropConn, table);
+                        using SqlDataReader _ = cmd.ExecuteReader();
+                    });
                 }
             }
         }

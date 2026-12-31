@@ -6,7 +6,7 @@ using System;
 using System.Data;
 using System.Data.SqlTypes;
 using Microsoft.Data.SqlClient.ManualTesting.Tests;
-using Microsoft.Data.SqlClient.TestCommon;
+using Microsoft.Data.SqlClient.TestCommon.DatabaseObjects;
 using Microsoft.Data.SqlClient.Tests.Common;
 using Xunit;
 
@@ -15,6 +15,7 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
     [Trait("Set", "2")]
     public static class AdjustPrecScaleForBulkCopy
     {
+        // @TODO: Split into separate tests.
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup))]
         public static void RunTest()
         {
@@ -46,41 +47,46 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
             Assert.Throws<InvalidOperationException>(() => BulkCopySqlDecimalToTable(new SqlDecimal(111.00), 7, 2, 2, 0));
         }
 
-        private static SqlDecimal BulkCopySqlDecimalToTable(SqlDecimal decimalValue, int sourcePrecision, int sourceScale, int targetPrecision, int targetScale)
+        private static SqlDecimal BulkCopySqlDecimalToTable(
+            SqlDecimal decimalValue,
+            int sourcePrecision,
+            int sourceScale,
+            int targetPrecision,
+            int targetScale)
         {
-            string tableName = NameUtilities.GenerateLongName("Table");
+            // Arrange
+            // - Open connection for creating test table
             string connectionString = DataTestUtility.TCPConnectionString;
+            using SqlConnection connection = new SqlConnection(connectionString);
+            connection.Open();
 
-            SqlDecimal resultValue;
-            try
+            // - Create test table
+            string tableColumns = $"(target_column DECIMAL({targetPrecision}, {targetScale}))";
+            using Table targetTable = new Table(connection, "bulkcopy_decimaltest", tableColumns);
+
+            SqlDecimal inputValue = SqlDecimal.ConvertToPrecScale(decimalValue, sourcePrecision, sourceScale);
+
+            // - Setup data table to copy to database
+            DataTable dt = new DataTable();
+            dt.Clear();
+            dt.Columns.Add("source_column", typeof(SqlDecimal));
+
+            DataRow row = dt.NewRow();
+            row["source_column"] = inputValue;
+            dt.Rows.Add(row);
+
+            // Act
+            // - Copy data from datatable to database
+            using (SqlBulkCopy sbc = new SqlBulkCopy(connectionString, SqlBulkCopyOptions.KeepIdentity))
             {
-                DataTestUtility.RunNonQuery(connectionString, $"create table {tableName} (target_column decimal({targetPrecision}, {targetScale}))");
-
-                SqlDecimal inputValue = SqlDecimal.ConvertToPrecScale(decimalValue, sourcePrecision, sourceScale);
-
-                DataTable dt = new DataTable();
-                dt.Clear();
-                dt.Columns.Add("source_column", typeof(SqlDecimal));
-                DataRow row = dt.NewRow();
-                row["source_column"] = inputValue;
-                dt.Rows.Add(row);
-
-                using (SqlBulkCopy sbc = new SqlBulkCopy(connectionString, SqlBulkCopyOptions.KeepIdentity))
-                {
-                    sbc.DestinationTableName = tableName;
-                    sbc.ColumnMappings.Add("source_column", "target_column");
-                    sbc.WriteToServer(dt);
-                }
-
-                DataTable resultTable = DataTestUtility.RunQuery(connectionString, $"select * from {tableName}");
-                resultValue = new SqlDecimal((decimal)resultTable.Rows[0][0]);
-            }
-            finally
-            {
-                DataTestUtility.RunNonQuery(connectionString, $"drop table {tableName}");
+                sbc.DestinationTableName = targetTable.Name;
+                sbc.ColumnMappings.Add("source_column", "target_column");
+                sbc.WriteToServer(dt);
             }
 
-            return resultValue;
+            // - Retrieve data from database to verify value
+            DataTable resultTable = DataTestUtility.RunQuery(connection, $"select * from {targetTable.Name}");
+            return new SqlDecimal((decimal)resultTable.Rows[0][0]);
         }
     }
 }

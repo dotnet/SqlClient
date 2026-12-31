@@ -14,6 +14,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Data.SqlClient.TestCommon;
+using Microsoft.Data.SqlClient.TestCommon.DatabaseObjects;
 using Xunit;
 
 using SwitchesHelper = Microsoft.Data.SqlClient.Tests.Common.LocalAppContextSwitchesHelper;
@@ -121,64 +122,45 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         }
 
         // Checks for the IsColumnSet bit in the GetSchemaTable for Sparse columns
-        // TODO Synapse:  Cannot find data type 'xml'.
+        // Synapse:  Cannot find data type 'xml'.
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup), nameof(DataTestUtility.IsNotAzureSynapse))]
         public static void CheckSparseColumnBit()
         {
+            // Arrange
+            // - Connect to DB
+            using SqlConnection con = DataTestUtility.CreateConnection();
+            con.Open();
+
+            // - Create test table with sparse columns
+            StringBuilder tableDefinition = new StringBuilder("( ");
+            tableDefinition.Append("[ID] INT PRIMARY KEY, ");
+            tableDefinition.Append("[CSET] XML COLUMN_SET FOR ALL_SPARSE_COLUMNS NULL ");
+
+            // - add sparse columns
             const int sparseColumns = 4095;
-            string tempTableName = NameUtilities.GenerateShortName("DataReaderTest");
-
-            // TSQL for "CREATE TABLE" with sparse columns
-            // table name will be provided as an argument
-            StringBuilder createBuilder = new("CREATE TABLE {0} ([ID] int PRIMARY KEY, [CSET] xml COLUMN_SET FOR ALL_SPARSE_COLUMNS NULL");
-
-            // TSQL to create the same table, but without the column set column and without sparse
-            // also, it has only 1024 columns, which is the server limit in this case
-            StringBuilder createNonSparseBuilder = new("CREATE TABLE {0} ([ID] int PRIMARY KEY");
-
-            // TSQL to select all columns from the sparse table, without columnset one
-            StringBuilder selectBuilder = new("SELECT [ID]");
-
-            // TSQL to select all columns from the sparse table, with a limit of 1024 (for bulk-copy test)
-            StringBuilder selectNonSparseBuilder = new("SELECT [ID]");
-
-            // add sparse columns
             for (int c = 0; c < sparseColumns; c++)
             {
-                createBuilder.AppendFormat(", [C{0}] int SPARSE NULL", c);
-                selectBuilder.AppendFormat(", [C{0}]", c);
+                tableDefinition.Append($", [C{c}] int SPARSE NULL");
             }
+            tableDefinition.Append(')');
 
-            createBuilder.Append(")");
-            // table name provided as an argument
-            selectBuilder.Append(" FROM {0}");
+            using Table testTable = new Table(con, "drt_sparsecolumnbit", tableDefinition.ToString());
 
-            string selectStatementFormat = selectBuilder.ToString();
-            string createStatementFormat = createBuilder.ToString();
-
-            // add a row with nulls only
-            using SqlConnection con = DataTestUtility.CreateConnection();
-            using SqlCommand cmd = con.CreateCommand();
-            try
+            // - Insert row with values set to their defaults (DBNULL)
+            using (SqlCommand insertCommand = con.CreateCommand())
             {
-                con.Open();
+                insertCommand.CommandType = CommandType.Text;
+                insertCommand.CommandText = $"INSERT INTO {testTable.Name} ([ID]) VALUES (0)";
 
-                cmd.CommandType = CommandType.Text;
-                cmd.CommandText = string.Format(createStatementFormat, tempTableName);
-                cmd.ExecuteNonQuery();
-
-                cmd.CommandText = string.Format("INSERT INTO {0} ([ID]) VALUES (0)", tempTableName);// insert row with values set to their defaults (DBNULL)
-                cmd.ExecuteNonQuery();
-
-                // run the test cases
-                Assert.True(IsColumnBitSet(con, string.Format("SELECT [ID], [CSET], [C1] FROM {0}", tempTableName), indexOfColumnSet: 1));
+                insertCommand.ExecuteNonQuery();
             }
-            finally
-            {
-                // drop the temp table to release its resources
-                cmd.CommandText = "DROP TABLE " + tempTableName;
-                cmd.ExecuteNonQuery();
-            }
+
+            // Act
+            string selectSql = $"SELECT [ID], [CSET], [C1] FROM {testTable.Name}";
+            bool isColumnBitSet = IsColumnBitSet(con, selectSql, indexOfColumnSet: 1);
+
+            // Assert
+            Assert.True(isColumnBitSet);
         }
 
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup))]
@@ -275,6 +257,7 @@ deallocate c";
                 DataTable schemaTable = reader.GetSchemaTable();
                 for (int i = 0; i < schemaTable.Rows.Count; i++)
                 {
+                    // @TODO: This isn't being used anywhere... and basically we just return true when i = whatever indexOfColumnSet is...
                     bool isColumnSet = (bool)schemaTable.Rows[i]["IsColumnSet"];
 
                     if (indexOfColumnSet == i)
@@ -296,21 +279,6 @@ deallocate c";
             // requested. The additional key information is provided as hidden columns and can be seen using
             // the difference between VisibleFieldCount and FieldCount on the reader
 
-            string tempTableName = NameUtilities.GenerateShortName("DataReaderTest", escape: false);
-
-            string createQuery = $@"
-                create table [{tempTableName}] (
-	                user_id int not null identity(1,1),
-	                first_name varchar(100) null,
-	                last_name varchar(100) null);
-
-                alter table [{tempTableName}] add constraint pk_{tempTableName}_user_id primary key (user_id);
-
-                insert into [{tempTableName}] (first_name,last_name) values ('Joe','Smith')
-                ";
-
-            string dataQuery = $@"select first_name, last_name from [{tempTableName}]";
-
             int fieldCount = 0;
             int visibleFieldCount = 0;
             Type[] types = null;
@@ -320,30 +288,44 @@ deallocate c";
             {
                 connection.Open();
 
-                try
+                // - Create test table
+                const string tableDefinition =
+                    "(" +
+                    "  user_id INT NOT NULL IDENTITY(1,1) PRIMARY KEY," +
+                    "  first_name VARCHAR(100) NULL," +
+                    "  last_name VARCHAR(100) NULL" +
+                    ")";
+                using Table testTable = new Table(connection, "drt_hiddencol", tableDefinition);
+
+                // - Insert record into table
+                using (SqlCommand insertCommand = connection.CreateCommand())
                 {
-                    using (SqlCommand createCommand = new(createQuery, connection))
-                    {
-                        createCommand.ExecuteNonQuery();
-                    }
-                    using SqlCommand queryCommand = new(dataQuery, connection);
-                    using SqlDataReader reader = queryCommand.ExecuteReader(CommandBehavior.KeyInfo);
-                    fieldCount = reader.FieldCount;
-                    visibleFieldCount = reader.VisibleFieldCount;
-                    types = new Type[fieldCount];
-                    names = new string[fieldCount];
-                    for (int index = 0; index < fieldCount; index++)
-                    {
-                        types[index] = reader.GetFieldType(index);
-                        names[index] = reader.GetName(index);
-                    }
+                    insertCommand.CommandType = CommandType.Text;
+                    insertCommand.CommandText =
+                        $"INSERT INTO {testTable.Name} (first_name, last_name) " +
+                        $"VALUES ('Joe', 'Smith')";
+
+                    insertCommand.ExecuteNonQuery();
                 }
-                finally
+
+                // Act
+                string dataQuery = $@"SELECT first_name, last_name FROM {testTable.Name}";
+                using SqlCommand queryCommand = new(dataQuery, connection);
+                using SqlDataReader reader = queryCommand.ExecuteReader(CommandBehavior.KeyInfo);
+
+                fieldCount = reader.FieldCount;
+                visibleFieldCount = reader.VisibleFieldCount;
+
+                types = new Type[fieldCount];
+                names = new string[fieldCount];
+                for (int index = 0; index < fieldCount; index++)
                 {
-                    DataTestUtility.DropTable(connection, tempTableName);
+                    types[index] = reader.GetFieldType(index);
+                    names[index] = reader.GetName(index);
                 }
             }
 
+            // Assert
             Assert.Equal(3, fieldCount);
             Assert.Equal(2, visibleFieldCount);
             Assert.NotNull(types);
@@ -609,8 +591,6 @@ deallocate c";
    </book>
 </catalog>";
 
-            string tableName = NameUtilities.GenerateShortName("DataReaderTest", escape: false);
-
             SqlConnectionStringBuilder builder = new SqlConnectionStringBuilder(DataTestUtility.TCPConnectionString);
             builder.PersistSecurityInfo = true;
             builder.PacketSize = 3096; // should reproduce failure that this tests for in <100 reads
@@ -619,73 +599,48 @@ deallocate c";
             {
                 await connection.OpenAsync();
 
-                try
+                // - Create test table
+                using Table testTable = new Table(connection, "drt_xml", "(Id INT PRIMARY KEY, Data XML NOT NULL)");
+
+                // @TODO: Prepare command for better perf
+                for (var i = 0; i < 100; i++)
                 {
-                    // setup
-                    using (var dropCommand = connection.CreateCommand())
+                    using (var insertCommand = connection.CreateCommand())
                     {
-                        dropCommand.CommandText = $"DROP TABLE IF EXISTS [{tableName}]";
-                        dropCommand.ExecuteNonQuery();
+                        insertCommand.CommandText = $"INSERT INTO {testTable.Name} (Id, Data) VALUES (@id, @data)";
+                        insertCommand.Parameters.AddWithValue("@id", i);
+                        insertCommand.Parameters.AddWithValue("@data", xml);
+                        insertCommand.ExecuteNonQuery();
                     }
+                }
 
-                    using (var createCommand = connection.CreateCommand())
-                    {
-                        createCommand.CommandText = $"CREATE TABLE [{tableName}] (Id int PRIMARY KEY, Data xml NOT NULL)";
-                        createCommand.ExecuteNonQuery();
-                    }
+                // execute
+                int id = 0;
 
-                    for (var i = 0; i < 100; i++)
+                using (var command = connection.CreateCommand())
+                {
+                    command.CommandText = $"SELECT Data FROM {testTable.Name} ORDER BY Id";
+                    using (var reader = await command.ExecuteReaderAsync())
                     {
-                        using (var insertCommand = connection.CreateCommand())
+                        string expectedResult = null;
+                        while (await reader.ReadAsync())
                         {
-                            insertCommand.CommandText = $"INSERT INTO [{tableName}] (Id, Data) VALUES (@id, @data)";
-                            insertCommand.Parameters.AddWithValue("@id", i);
-                            insertCommand.Parameters.AddWithValue("@data", xml);
-                            insertCommand.ExecuteNonQuery();
-                        }
-                    }
-
-                    // execute
-                    int id = 0;
-
-                    using (var command = connection.CreateCommand())
-                    {
-                        command.CommandText = $"SELECT Data FROM [{tableName}] ORDER BY Id";
-                        using (var reader = await command.ExecuteReaderAsync())
-                        {
-                            string expectedResult = null;
-                            while (await reader.ReadAsync())
+                            var result = reader.GetString(0);
+                            if (expectedResult == null)
                             {
-                                var result = reader.GetString(0);
-                                if (expectedResult == null)
-                                {
-                                    expectedResult = result;
-                                }
-                                else
-                                {
-                                    Assert.Equal(expectedResult, result);
-                                }
-                                id++;
+                                expectedResult = result;
                             }
+                            else
+                            {
+                                Assert.Equal(expectedResult, result);
+                            }
+                            id++;
                         }
                     }
-                    return id;
+                }
+                return id;
 
-                }
-                finally
-                {
-                    try
-                    {
-                        using (var dropCommand = connection.CreateCommand())
-                        {
-                            dropCommand.CommandText = $"DROP TABLE IF EXISTS [{tableName}]";
-                            dropCommand.ExecuteNonQuery();
-                        }
-                    }
-                    catch
-                    {
-                    }
-                }
+                // @TODO: What is even being tested here??
             }
         }
 
@@ -746,53 +701,34 @@ deallocate c";
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup))]
         public static async Task CanReadBinaryData()
         {
-            const int Size = 20_000;
-
-            byte[] data = Enumerable.Range(0, Size)
-                .Select(i => (byte)(i % 256))
-                .ToArray();
-            string tableName = NameUtilities.GenerateShortName("DataReaderTest", escape: false);
-
             using (var connection = DataTestUtility.CreateConnection())
             {
                 await connection.OpenAsync();
 
-                try
+                // - Create test table
+                const string tableDefinition = "(Id INT IDENTITY(1,1) PRIMARY KEY, Data VARBINARY(MAX))";
+                using Table testTable = new Table(connection, "drt_binary", tableDefinition);
+
+                // - Insert data into table
+                //   This generates 20k bytes in ascending order, wrapping at 256.
+                const int size = 20_000;
+                byte[] data = Enumerable.Range(0, size)
+                    .Select(i => (byte)(i % 256))
+                    .ToArray();
+                using (SqlCommand insertCommand = connection.CreateCommand())
                 {
-                    using (var createCommand = connection.CreateCommand())
-                    {
-                        createCommand.CommandText = $@"
-DROP TABLE IF EXISTS [{tableName}]
-CREATE TABLE [{tableName}] (Id INT IDENTITY(1,1) PRIMARY KEY, Data VARBINARY(MAX));
-INSERT INTO [{tableName}] (Data) VALUES (@data);";
-                        createCommand.Parameters.Add(new SqlParameter("@data", SqlDbType.VarBinary, Size) { Value = data });
-                        await createCommand.ExecuteNonQueryAsync();
-                    }
-
-                    using (var command = connection.CreateCommand())
-                    {
-
-                        command.CommandText = $"SELECT Data FROM [{tableName}]";
-                        command.Parameters.Clear();
-                        var result = (byte[])await command.ExecuteScalarAsync();
-
-                        Assert.Equal(data, result);
-                    }
-
+                    insertCommand.CommandType = CommandType.Text;
+                    insertCommand.CommandText = $"INSERT INTO {testTable.Name} (Data) VALUES (@data)";
+                    insertCommand.Parameters.Add(new SqlParameter("@data", SqlDbType.VarBinary, size) { Value = data });
+                    await insertCommand.ExecuteNonQueryAsync();
                 }
-                finally
+
+                using (var command = connection.CreateCommand())
                 {
-                    try
-                    {
-                        using (var dropCommand = connection.CreateCommand())
-                        {
-                            dropCommand.CommandText = $"DROP TABLE IF EXISTS [{tableName}]";
-                            dropCommand.ExecuteNonQuery();
-                        }
-                    }
-                    catch
-                    {
-                    }
+                    command.CommandText = $"SELECT Data FROM {testTable.Name}";
+                    var result = (byte[])await command.ExecuteScalarAsync();
+
+                    Assert.Equal(data, result);
                 }
             }
         }
@@ -906,69 +842,52 @@ INSERT INTO [{tableName}] (Data) VALUES (@data);";
         {
             string stringValue = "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NAoFbTozNjIKBm06NDkwMAoLbTo5OTk4MDMxNDQKBW06Mzk2CgZtOjQ5MzQKBG06NzUKC206OTk5ODA2MDA0CgZtOjYxNDAKBm06NjEzOQoGbTo2MTIwCgVtOjExOAoEbTo3OAoGbTo5MTIxCgZtOjYxMjEKBm06NjEyOAoGbTo2MTMwCgZtOjYxMzEKBm06NjEzMgoGbTo2MTI5CgZtOjYxMjYKBm06NjEyNAoGbTo2MTI1CgZtOjkxNTkKBm06NjEyMwoGbTo2MTIyCgZtOjYxMzMKBW06MTY2CgVtOjE2NwoFbToxNjgKBG06MTcKBm06NTEwOQoGbTo1MTE4CgZtOjUxMTAKBW06MTcxCgVtOjE3MgoGbTo2NDA0CgZtOjkwNDkKBm06OTE2NAoGbTo5MDQ3CgZtOjkxNjIKBm06OTA0OAoGbTo5MTYzCgZtOjkwNTUKBm06OTA1NgoGbTo5MDU3CgZtOjkwNTgKBm06OTA1OQoGbTo5MDYwCgZtOjkxNzQKBm06OTE3MgoGbTo5MTczCgZtOjkxMTMKCm06OTk5ODAyMjkKBW06MzEzCgZtOjQ2MTMKBm06OTEwNgoEbTo3MQoFbTo0MTkKBm06NTYzMwoFbToxMjEKBW06MjE5CgVtOjIxOAoFbToyMjEKBW06MjIwCgVtOjIyMwoFbToyMjIKBm06NDU5OQoGbTo0NTk4CgVtOjI2MAoGbTo0MTA3CgZtOjkwNTMKBW06MjYxCgZtOjQxMDgKBm06OTA1NAoGbTo0NTkzCgZtOjQ1OTIKBm06NDU5MQoGbTo0NTkwCgZtOjQ1ODkKBm06NDU4OAoGbTo0NTk1CgZtOjQ1OTQKBm06NDU5NwoGbTo0NTk2CgZtOjQzNTAKBW06MjU2CgZtOjQxMDMKBm06NDYwMQoGbTo0NjAwCgZtOjkwODcKBm06OTA4OAoFbToyOTQKBm06NDM2OQoGbTo2MTQ1CgZtOjYxNDYKBW06Mjc2CgZtOjQxMjMKBG06NzQKBG06NzMKBm06OTA1MgoGbTo5MTY3CgZtOjkwNTAKBm06OTE2NQoGbTo5MDUxCgZtOjkxNjYKBW06MTYzCgVtOjE2NAoFbToxNjUKBm06OTA2MQoGbTo5MDYyCgZtOjkwNjMKBm06OTA2NAoGbTo5MDY1CgZtOjkwNjYKBm06OTA2OQoGbTo5MDcwCgZtOjkwNDEKBm06OTA0MgoGbTo5MDQzCgZtOjkwNDQKBm06OTA0NQoGbTo5MDQ2CgZtOjYxMTkKBG06MjIKBG06MjMKBG06MjQKBm06NDM2NQoGbTo5MDgzCgZtOjQzNjYKBm06OTA4NAoKbTo5OTk4MDEzNQoFbTo0MTcKBm06NTM3NwoFbToyMDAKBG06NjkKBm06OTE2MAoGbTo5MTYxCgZtOjQ1ODYKBm06NDU4NQoGbTo2NDAyCgZtOjY0MDMKC206OTk5ODAzMTIwCgZtOjYxMzcKBW06MjAxCgVtOjIxNQoGbTo5MTU2CgZtOjkxNTUKBm06OTE1MgoGbTo5MTUxCgZtOjkxNTgKBm06OTE0OAoGbTo5MTU0CgZtOjkxNTMKBm06OTE0NwoGbTo5MTQ2CgZtOjkxNTcKBW06MTc4CgVtOjE3NwoGbTo2MTM0CgZtOjkxNTAKBm06OTE0OQoGbTo2MTM1CgZtOjYxMzYKBW06MjEwCgRtOjc2CgRtOjc3CgRtOjgyCgZtOjUwOTgKBm06NjEyNwoEbTozMgoGbTo1MzcwCgZtOjkxMzgKBm06OTE0MAoGbTo5MTM5CgZtOjUzNzMKBG06ODAKBW06NDM4CgVtOjQzNwoFbTo0MzYKBW06NDM1CgZtOjY0MDEKBm06NjQwNgoGbTo2NDA1CgZtOjkxNzcKBm06OTE3NQoGbTo5MTc2CgZtOjEwMDAKBm06MTAwMQoEbTo2NAoKbTo5OTk4MDEzNgoFbToxOTUKBW06MTE3CgttOjk5OTgwNDAwNQoFbTo0MTYKBm06NTEyNAoFbTo0MTUKBm06NTEyMwoGbTo5MTcwCgZtOjkxNjgKBm06OTE2OQoGbTo5MTcxCgZtOjY0MDcKBm06NjQwOAoFbTozMjkKBm06NDg2NwoGbTo0OTI4CgVtOjM4OQoGbTo5MTI3CgZtOjUxMDQKBW06NDE4CgZtOjUzNzgKBW06MjUxCgZtOjkwODkKBm06OTA5MAoFbToyOTYKBW06Mjk3CgVtOjI2MgoFbToyNjMKBm06OTA3MQoGbTo5MDcyCgZtOjkwOTUKBm06OTA5NgoFbTozMDIKBW06MzAzCgVtOjI2OAoFbToyNjkKBW06MjUwCgVtOjI3OAoFbToyNzkKBW06MjUzCgZtOjkwOTEKBm06OTA5MgoFbToyOTgKBW06Mjk5CgVtOjI2NAoFbToyNjUKBm06OTA3MwoGbTo5MDc0CgZtOjkwOTcKBm06OTA5OAoFbTozMDQKBW06MzA1CgVtOjI3MAoFbToyNzEKBW06MjUyCgVtOjI4MAoFbToyODEKBW06MjU1CgZtOjkwOTMKBm06OTA5NAoFbTozMDAKBW06MzAxCgVtOjI2NgoFbToyNjcKBm06OTA3NQoGbTo5MDc2CgZtOjkwOTkKBm06OTEwMAoFbTozMDYKBW06MzA3CgVtOjI3MgoFbToyNzMKBW06MjU0CgVtOjI4MgoFbToyODMKBm06NDA5OAoGbTo0MzcxCgZtOjQzNzIKBm06NDEwOQoGbTo0MTEwCgZtOjQzNzcKBm06NDM3OAoGbTo0MTE1CgZtOjQxMTYKBm06NDA5NwoGbTo0MzUzCgZtOjQzNTQKBm06NDEwMAoGbTo0MzczCgZtOjQzNzQKBm06NDExMQoGbTo0MTEyCgZtOjQzNzkKBm06NDM4MAoGbTo0MTE3CgZtOjQxMTgKBm06NDA5OQoGbTo0MzU1CgZtOjQzNTYKBm06NDEwMgoGbTo0Mzc1CgZtOjQzNzYKBm06NDExMwoGbTo0MTE0CgZtOjQzODEKBm06NDM4MgoGbTo0MTE5CgZtOjQxMjAKBm06NDEwMQoGbTo0MzU3CgZtOjQzNTgKBW06Mzc3CgZtOjQ5MTUKBm06OTE5OQoGbTo5MTk4CgVtOjQyNgoGbTo1ODk0CgVtOjQyNQoGbTo1ODkzCgVtOjEzNwoFbToxMzUKBW06MTM2CgZtOjkxMzUKBm06OTEzNAoGbTo5MTM2CgNkOjcKA2Q6NAoDZDoxCgNkOjgKA2Q6OQoDZDoyCgNkOjUKA2Q6MwoDZDo2CgRkcDoyCgVkcDozNgoFZHA6MjkKBWRwOjE3CgRkcDo4CgVkcDozMAoEZHA6NwoEZHA6MwoFZHA6MjgKBWRwOjMyCgVkcDoxMAoFZHA6MjcKBWRwOjMzCgVkcDoyMQoFZHA6MTMKBWRwOjI2CgVkcDozOAoFZHA6MTgKBWRwOjI0CgRkcDo5CgVkcDozMQoFZHA6MTYKBWRwOjExCgVkcDoxOQoFZHA6MjIKBWRwOjIzCgVkcDoyMAoFZHA6MzQKBWRwOjM1CgRkcDo2CgVkcDozNwoEZHA6NQoFZHA6MTUKBWRwOjI1CgRkcDo0CgRkcDoxCgVkcDoxMgoFZHA6MTQKBGk6MjYKBWk6MTY0CgVpOjIyMQoFaToyMjIKBGk6MTQKBWk6MTgxCgNpOjQKBGk6MTAKBGk6MTYKBWk6MTUxCgRpOjE3CgVpOjE0OQoEaTo5NAoEaTo5MwoFaToyMjUKBWk6MjE4CgVpOjIxNgoFaToyNjQKBWk6MjY1CgVpOjI1OQoFaToxODUKBGk6OTEKBGk6OTIKBGk6MjEKBWk6Mjc4CgRpOjcwCgRpOjcxCgRpOjU2CgRpOjU1CgVpOjI4MgoFaToyMDIKBWk6MjA2CgRpOjc0CgRpOjUwCgRpOjgzCgRpOjgyCgRpOjgxCgVpOjI4OQoEaTozNAoFaToyNzIKBWk6MjE3CgVpOjI0NwoFaToyNDYKBWk6MTYxCgRpOjg4CgVpOjIwNwoFaToyMDgKBGk6NDMKBGk6NjYKBWk6MjUzCgVpOjI1NAoEaToxMQoEaToxMgoEaTo5MAoEaTo1MwoEaTozOAoFaToyODEKBWk6MTc5CgVpOjE4OQoFaToyMjYKBWk6MjAxCgRpOjI0CgRpOjI1CgVpOjE1MwoDaToxCgRpOjk2CgRpOjk1CgVpOjEzMQoFaToxMzMKBWk6MTMyCgVpOjE5NQoFaToyNTgKBGk6MzAKBGk6NzcKBGk6MzUKBGk6MjcKBGk6NDkKBGk6MzkKBWk6MjYzCgRpOjQ1CgRpOjQ2CgRpOjQ0CgVpOjI4NQoFaToyODQKBWk6MTQyCgVpOjE0NQoFaToxNTIKBWk6MTY2CgVpOjE2NQoFaToxNTgKBWk6MTYzCgVpOjE0NAoFaToxNDMKBWk6MjczCgVpOjI3NAoFaToyNzUKBWk6MjQyCgVpOjEwMwoFaToxNzIKBWk6MTcxCgVpOjI3MQoFaToxMDAKBWk6MTAxCgRpOjk4CgRpOjk5CgRpOjg3CgVpOjEyOAoFaToxMTAKBWk6MTA5CgVpOjEwNgoFaToxMjMKBWk6MTI3CgVpOjExMgoFaToxMDgKBWk6MTExCgVpOjExNgoFaToxMTUKBWk6MTI5CgVpOjEwNwoFaToxMTkKBWk6MTEzCgVpOjExNAoFaToxMTcKBWk6MTIwCgVpOjExOAoFaToxMjEKBWk6MTIyCgVpOjEyNgoFaToxMjQKBWk6MTI1CgRpOjc1CgVpOjI2OAoFaToyNjkKBWk6MTU5CgVpOjI2NgoFaToyNzAKBWk6MTY4CgRpOjEzCgVpOjE1MAoFaToxNjcKBWk6MjU3CgVpOjIxOQoEaTo2MAoEaTo1OQoFaToxMzcKBWk6MTM4CgVpOjIyNwoDaTo5CgVpOjI0MwoEaTo2NQoFaToyMjMKBWk6MjI0CgRpOjY4CgRpOjY0CgVpOjE2MAoFaToyMDMKBGk6ODAKBWk6MTk3CgVpOjE4MgoEaToyOAoEaTo3OQoEaTo4NQoFaToyNjcKBGk6NTEKBGk6NzMKBGk6NzgKBGk6ODQKBGk6ODkKBWk6MTM0CgVpOjE3MwoFaToxMDQKA2k6NwoEaToyMgoEaTo1MgoFaToxNDYKBWk6MTk0CgRpOjM2CgRpOjQwCgVpOjE2MgoFaToyNDUKBWk6MTk5CgRpOjY5CgRpOjY3CgVpOjE1NAoFaToxNzYKBWk6MjIwCgVpOjIzMwoFaToxNTYKBWk6MTkzCgRpOjg2CgVpOjE5OAoFaToyNzcKBWk6MjA5CgVpOjIxMAoFaToyMzIKBWk6MjE1CgRpOjYyCgRpOjMyCgVpOjE3MAoFaToxNTcKBWk6MjUyCgRpOjU0CgRpOjQxCgVpOjE1NQoFaToyNzkKBWk6MTY5CgVpOjE0NwoFaToxNDgKBGk6MzcKBGk6MjkKBWk6MTc4CgVpOjE3NwoFaToyMTMKBGk6MzMKBWk6MjgzCgVpOjE3NQoEaTo1OAoEaToyMAoEaTo2MwoEaToxNQoDaTozCgVpOjIwMAoDaToyCgVpOjI2MQoFaToyODYKBWk6MTM1CgVpOjEzNgoFaToyNzYKBGk6NDcKA2k6OAoEaTo5NwoFaToyODgKBWk6MTM5CgVpOjI4NwoFaToxOTAKBWk6MTkyCgVpOjE5MQoEaToxOAoEaTo3NgoFaToxMzAKBWk6MjA0CgVpOjI2MAoFaToyMzEKBWk6MjE0CgRpOjYxCgVpOjE0MQoFaToyODAKBWk6MjI4CgVpOjIyOQoFaToyMzQKBWk6MjM1CgVpOjI1MAoFaToyNTEKBWk6MTg2CgVpOjE4OAoFaToxODcKBWk6MjMwCgRpOjQyCgVpOjE5NgoFaToyNDAKBWk6MjM5CgVpOjE0MAoEaToyMwoFaToyNDEKBWk6MTc0CgRpOjcyCgVpOjIwNQoFaToyNTYKBWk6MjU1CgRpOjE5CgRpOjQ4CgNpOjYKBWk6MTAyCgVpOjIxMQoFaToyMTIKBGk6NTcKBWk6MjYyCgVpOjI0NAoFaToyMzYKBWk6MjM3CgVpOjIzOAoDaTo1CgVpOjEwNQoFaToyNDgKBWk6MjQ5CgVpOjE4MwoFaToxODQKBGk6MzEKBWk6MTgwCgN0OjMKBHQ6MTEKBHQ6MTAKBHQ6MjEKA3Q6NAoDdDo2CgN0OjkKA3Q6NwoDdDo4CgR0OjEzCgR0OjE4CgR0OjEyCgR0OjE5CgR0OjE3CgN0OjUKBHQ6MTUKA3Q6MQoEdDoyMAoDdDoyCgR0OjE2CgR0OjE0";
 
-            using (var cn = new Microsoft.Data.SqlClient.SqlConnection(DataTestUtility.TCPConnectionString))
+            using (var cn = new SqlConnection(DataTestUtility.TCPConnectionString))
             {
                 await cn.OpenAsync();
 
-                string tableName = NameUtilities.GenerateShortName("DataReaderTest", escape: false);
+                // - Create test table
+                const string tableDefinition =
+                    "(" +
+                    "  User_ID VARCHAR(22) NOT NULL," +
+                    "  StringName VARCHAR(255) NOT NULL," +
+                    "  IsGlobal BIT NOT NULL," +
+                    "  List NTEXT," +
+                    "  UseProtoSerializer BIT," +
+                    "  ModuleNameForUse TINYINT," +
+                    "  IsReadOnly BIT NOT NULL," +
+                    "  VersionNumber SMALLINT NOT NULL," +
+                    "  UserGlobalSet_ID UNIQUEIDENTIFIER NOT NULL," +
+                    "  IsProtoCorrected BIT DEFAULT 1" +
+                    ")";
+                using Table testTable = new Table(cn, "drt_ntext", tableDefinition);
 
-                try
+                // - Insert data into table
+                using (SqlCommand insertCommand = cn.CreateCommand())
                 {
-                    using (var cmd = cn.CreateCommand())
-                    {
-                        cmd.CommandText = $"""
-                   create table [{tableName}]
-                   (
-                       User_ID            varchar(22)      not null,
-                       StringName         varchar(255)     not null,
-                       IsGlobal           bit              not null,
-                       List               ntext,
-                       UseProtoSerializer bit,
-                       ModuleNameForUse   tinyint,
-                       IsReadOnly         bit              not null,
-                       VersionNumber      smallint         not null,
-                       UserGlobalSet_ID   uniqueidentifier not null,
-                       IsProtoCorrected   bit default 1
-                   )
+                    insertCommand.CommandType = CommandType.Text;
+                    insertCommand.CommandText =
+                        $"INSERT INTO {testTable.Name} (" +
+                        $"  User_ID, StringName, IsGlobal, List, UseProtoSerializer, ModuleNameForUse, IsReadOnly," +
+                        $"  VersionNumber, UserGlobalSet_ID, IsProtoCorrected" +
+                        $") VALUES ('80004Q4WZ1350KO8NT59RM', '_', 1, '{stringValue}', 1, 2, 1, 1, newid(), 1)";
 
-                      insert into [{tableName}](User_ID, StringName, IsGlobal, List, UseProtoSerializer, ModuleNameForUse,
-                                                             IsReadOnly, VersionNumber, UserGlobalSet_ID, IsProtoCorrected)
-                      values ('80004Q4WZ1350KO8NT59RM', '_', 1, '{stringValue}', 1, 2, 1, 1, newid(), 1);
-
-                   """;
-
-                        await cmd.ExecuteNonQueryAsync();
-
-                        cmd.CommandText = $""""
-                  SELECT
-                  	[gs].[List],
-                  	[gs].[UseProtoSerializer]
-                  FROM
-                  	[{tableName}] [gs]
-                  WHERE
-                  	([gs].[IsGlobal] = 1 OR [gs].[User_ID] = '{"80004Q4WZ1350KO8NT59RM"}') AND
-                  	([gs].[ModuleNameForUse] IS NULL OR [gs].[ModuleNameForUse] = {2})
-
-                  """";
-
-                        var l = (string)await cmd.ExecuteScalarAsync();
-                        Assert.Equal(stringValue, l);
-
-                    }
+                    await insertCommand.ExecuteNonQueryAsync();
                 }
-                finally
+
+                using (var cmd = cn.CreateCommand())
                 {
-                    try
-                    {
-                        using (var dropCommand = cn.CreateCommand())
-                        {
-                            dropCommand.CommandText = $"DROP TABLE IF EXISTS [{tableName}]";
-                            dropCommand.ExecuteNonQuery();
-                        }
-                    }
-                    catch
-                    {
-                    }
+                    cmd.CommandType = CommandType.Text;
+                    cmd.CommandText =
+                        $"SELECT [List], [UseProtoSerializer] " +
+                        $"FROM {testTable.Name} " +
+                        $"WHERE" +
+                        $"  ([IsGlobal] = 1 OR [User_ID] = '80004Q4WZ1350KO8NT59RM') AND" +
+                        $"  ([ModuleNameForUse] IS NULL OR [ModuleNameForUse] = 2)";
+
+                    var l = (string)await cmd.ExecuteScalarAsync();
+
+                    Assert.Equal(stringValue, l);
                 }
             }
         }
@@ -1114,89 +1033,82 @@ INSERT INTO [{tableName}] (Data) VALUES (@data);";
                 new _Row(27967708, new Guid("C214F6BB-53EB-4858-A944-D227F9A2846F"), "1hlglR0vEPdA3ZxqVI3E59targ", "9yl8QMmpLjCGS8F2ETvyCeo"),
             };
 
-            using (var cn = new Microsoft.Data.SqlClient.SqlConnection(DataTestUtility.TCPConnectionString))
+            using (var cn = new SqlConnection(DataTestUtility.TCPConnectionString))
             {
                 await cn.OpenAsync();
 
-                string tableName = NameUtilities.GenerateShortName("DataReaderTest", escape: false);
+                // - Create test table
+                const string tableDefinition =
+                    $"(" +
+                    $"  [Id] INT NOT NULL," +
+                    $"  [DocumentIdentificationId] UNIQUEIDENTIFIER NOT NULL," +
+                    $"  [Name] NVARCHAR(40) NULL," +
+                    $"  [Value] NVARCHAR(MAX) NULL" +
+                    $")";
+                using Table testTable = new Table(cn, "drt_awkwardlength", tableDefinition);
 
-                try
+                // - Insert some data into the test table
+                using (SqlCommand insertCommand = cn.CreateCommand())
                 {
-                    using (var cmd = cn.CreateCommand())
+                    insertCommand.CommandType = CommandType.Text;
+                    insertCommand.CommandText = $"INSERT INTO {testTable.Name} VALUES (@id, @docId, @name, @value)";
+
+                    SqlParameter id = insertCommand.Parameters.AddWithValue("@id", 0);
+                    SqlParameter docId = insertCommand.Parameters.AddWithValue("@docId", Guid.Empty);
+                    SqlParameter name = insertCommand.Parameters.AddWithValue("@name", "");
+                    SqlParameter value = insertCommand.Parameters.AddWithValue("@value", "");
+
+                    foreach (var row in rows)
                     {
-                        cmd.CommandText = $"""
-                   create table [{tableName}]
-                   (
-                       [Id] [int] NOT NULL,
-                       [DocumentIdentificationId] [uniqueidentifier] NOT NULL,
-                       [Name] [nvarchar](40) NULL,
-                       [Value] [nvarchar](max) NULL
-                   )
-                   """;
+                        id.Value = row.Id;
+                        docId.Value = row.DocumentIdentificationId;
+                        name.Value = row.Name;
+                        value.Value = row.Value == null ? DBNull.Value : row.Value;
 
-                        await cmd.ExecuteNonQueryAsync();
-
-                        cmd.CommandText = $"INSERT INTO [{tableName}] VALUES (@id,@docId,@name,@value)";
-                        SqlParameter id = cmd.Parameters.AddWithValue("@id", 0);
-                        SqlParameter docId = cmd.Parameters.AddWithValue("@docId", Guid.Empty);
-                        SqlParameter name = cmd.Parameters.AddWithValue("@name", "");
-                        SqlParameter value = cmd.Parameters.AddWithValue("@value", "");
-
-                        foreach (var row in rows)
-                        {
-                            id.Value = row.Id;
-                            docId.Value = row.DocumentIdentificationId;
-                            name.Value = row.Name;
-                            value.Value = row.Value == null ? DBNull.Value : row.Value;
-                            await cmd.ExecuteNonQueryAsync();
-                        }
-                    }
-
-                    SqlConnectionStringBuilder builder = new SqlConnectionStringBuilder(DataTestUtility.TCPConnectionString);
-                    builder.PersistSecurityInfo = true;
-                    builder.Pooling = false;
-
-                    for (int packetSize = 512; packetSize<2048; packetSize+=3)
-                    {
-                        builder.PacketSize = packetSize;
-                        using (SqlConnection sizedConnection = DataTestUtility.CreateConnection(builder.ToString()))
-                        using (SqlCommand cmd = sizedConnection.CreateCommand())
-                        {
-                            sizedConnection.Open();
-
-                            cmd.CommandText = $"SELECT [d].[Id], [d].[DocumentIdentificationId], [d].[Name], [d].[Value] FROM [{tableName}] AS [d]";
-                            using (var reader = await cmd.ExecuteReaderAsync())
-                            {
-                                int row = 0;
-                                while (await reader.ReadAsync())
-                                {
-                                    int id = await reader.GetFieldValueAsync<int>(0, default);
-                                    Guid docId = await reader.GetFieldValueAsync<Guid>(1, default);
-                                    string name = await reader.GetFieldValueAsync<string>(2, default);
-                                    string value = null;
-                                    if (!await reader.IsDBNullAsync(3, default))
-                                    {
-                                        value = await reader.GetFieldValueAsync<string>(3, default);
-                                    }
-
-                                    Assert.Equal(id, rows[row].Id);
-                                    Assert.Equal(docId, rows[row].DocumentIdentificationId);
-                                    Assert.Equal(name, rows[row].Name);
-                                    Assert.Equal(value, rows[row].Value);
-                                    row += 1;
-                                }
-                            }
-                        }
+                        await insertCommand.ExecuteNonQueryAsync();
                     }
                 }
-                finally
+
+                SqlConnectionStringBuilder builder = new SqlConnectionStringBuilder(DataTestUtility.TCPConnectionString);
+                builder.PersistSecurityInfo = true;
+                builder.Pooling = false;
+
+                // @TODO: This could be broken into separate test cases, but since they share a table, it could be better
+                //    set up as a class of tests. That way you can see which specific packet size fails.
+                for (int packetSize = 512; packetSize<2048; packetSize+=3)
                 {
-                    try
+                    builder.PacketSize = packetSize;
+
+                    using (SqlConnection sizedConnection = DataTestUtility.CreateConnection(builder.ToString()))
+                    using (SqlCommand cmd = sizedConnection.CreateCommand())
                     {
-                        DataTestUtility.DropTable(cn, tableName);
-                    }
-                    catch
-                    {
+                        sizedConnection.Open();
+
+                        cmd.CommandText =
+                            $"SELECT [Id], [DocumentIdentificationId], [Name], [Value] " +
+                            $"FROM {testTable.Name}";
+
+                        using (var reader = await cmd.ExecuteReaderAsync())
+                        {
+                            int row = 0;
+                            while (await reader.ReadAsync())
+                            {
+                                int id = await reader.GetFieldValueAsync<int>(0, default);
+                                Guid docId = await reader.GetFieldValueAsync<Guid>(1, default);
+                                string name = await reader.GetFieldValueAsync<string>(2, default);
+                                string value = null;
+                                if (!await reader.IsDBNullAsync(3, default))
+                                {
+                                    value = await reader.GetFieldValueAsync<string>(3, default);
+                                }
+
+                                Assert.Equal(id, rows[row].Id);
+                                Assert.Equal(docId, rows[row].DocumentIdentificationId);
+                                Assert.Equal(name, rows[row].Name);
+                                Assert.Equal(value, rows[row].Value);
+                                row += 1;
+                            }
+                        }
                     }
                 }
             }

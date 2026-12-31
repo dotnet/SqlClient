@@ -5,7 +5,7 @@
 using System;
 using System.Collections.Generic;
 using System.Data;
-using Microsoft.Data.SqlClient.TestCommon;
+using Microsoft.Data.SqlClient.TestCommon.DatabaseObjects;
 using Xunit;
 
 namespace Microsoft.Data.SqlClient.ManualTesting.Tests
@@ -17,39 +17,22 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup), nameof(DataTestUtility.IsNotAzureSynapse))]
         public void SqlAdapterTest()
         {
-            string tableName = NameUtilities.GenerateLongName("Adapter");
-            string tableNameNoBrackets = tableName.Substring(1, tableName.Length - 2);
-            try
-            {
-                var createTableQuery = "IF NOT EXISTS (SELECT * FROM sysobjects WHERE name='" + tableNameNoBrackets + "' AND xtype='U')" +
-                    " CREATE TABLE [dbo]." + tableName + "([TransactionNumber][int] IDENTITY(1, 1) NOT NULL,[Level] [nvarchar] (50) NOT NULL," +
-                    "[Message] [nvarchar] (500) NOT NULL,[EventTime] [datetime]NOT NULL,CONSTRAINT[" + "pk" + tableNameNoBrackets + "] " +
-                    "PRIMARY KEY CLUSTERED([TransactionNumber] ASC)WITH(PAD_INDEX = OFF,STATISTICS_NORECOMPUTE = OFF, " +
-                    "IGNORE_DUP_KEY = OFF,ALLOW_ROW_LOCKS = ON,ALLOW_PAGE_LOCKS = ON,FILLFACTOR = 90) ON[PRIMARY]) ON[PRIMARY]";
+            using SqlConnection connection = DataTestUtility.CreateConnection();
+            connection.Open();
 
-                using (var connection = DataTestUtility.CreateConnection())
-                using (var cmd = new SqlCommand(createTableQuery, connection))
-                {
-                    connection.Open();
-                    cmd.ExecuteNonQuery();
-                }
-                ExecuteNonQueries(tableName);
-            }
-            catch (Exception ex)
-            {
-                Console.Error.WriteLine(ex.Message);
-                Console.Error.WriteLine(ex.StackTrace);
-            }
-            finally
-            {
-                var dropTableQuery = "DROP TABLE IF EXISTS " + tableName;
-                using var connection = DataTestUtility.CreateConnection();
-                using var cmd = new SqlCommand(dropTableQuery, connection);
-                connection.Open();
-                cmd.ExecuteNonQuery();
-            }
+            // - Create test table
+            const string testTableDefinition =
+                "(" +
+                "  [TransactionNumber] INT IDENTITY(1,1) NOT NULL PRIMARY KEY," +
+                "  [Level] NVARCHAR(50) NOT NULL," +
+                "  [Message] NVARCHAR(500) NOT NULL," +
+                "  [EventTime] DATETIME NOT NULL" +
+                ")";
+            using Table testTable = new Table(connection, "adapterupdatebatch", testTableDefinition);
+
+
+            ExecuteNonQueries(testTable.Name);
         }
-
 
         public class EventInfo
         {

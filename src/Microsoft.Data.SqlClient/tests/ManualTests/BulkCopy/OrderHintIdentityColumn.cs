@@ -5,7 +5,7 @@
 using System;
 using System.Data.Common;
 using Microsoft.Data.SqlClient.ManualTesting.Tests;
-using Microsoft.Data.SqlClient.TestCommon;
+using Microsoft.Data.SqlClient.TestCommon.DatabaseObjects;
 using Xunit;
 
 namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
@@ -14,57 +14,59 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
     public class OrderHintIdentityColumn
     {
         private static readonly string sourceTable = "Customers";
-        private static readonly string initialQueryTemplate = "create table {0} (CustomerID int IDENTITY NOT NULL, CompanyName nvarchar(50), ContactName nvarchar(50))";
-        private static readonly string sourceQueryTemplate = "SELECT CustomerId, CompanyName, ContactName FROM {0}";
+        private static readonly string sourceQueryTemplate = "SELECT CustomerID, CompanyName, ContactName FROM {0}";
         private static readonly string getRowCountQueryTemplate = "SELECT COUNT(*) FROM {0}";
-        [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup))]
+
+        // Synapse: remove dependency on northwind db
+        [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup), nameof(DataTestUtility.IsNotAzureSynapse))]
         [ActiveIssue("12219")]
         public void Test()
         {
             string connStr = DataTestUtility.TCPConnectionString;
-            string dstTable = NameUtilities.GenerateShortName("SqlBulkCopyTest_OrderHintIdentityColumn", escape: false);
+
             string sourceQuery = string.Format(sourceQueryTemplate, sourceTable);
-            string initialQuery = string.Format(initialQueryTemplate, dstTable);
             string getRowCountQuery = string.Format(getRowCountQueryTemplate, sourceTable);
 
             using (SqlConnection dstConn = new SqlConnection(connStr))
-            using (SqlCommand dstCmd = dstConn.CreateCommand())
             {
                 dstConn.Open();
-                Helpers.TryExecute(dstCmd, initialQuery);
+
+                const string dstTableColumns = $"(" +
+                                               $"  CustomerID INT IDENTITY NOT NULL," +
+                                               $"  CompanyName NVARCHAR(50)," +
+                                               $"  ContactName NVARCHAR(50)" +
+                                               $")";
+                using Table dstTable = new Table(dstConn, "bcp_orderhintdst", dstTableColumns);
+
+
                 using (SqlConnection srcConn = new SqlConnection(connStr))
                 using (SqlCommand srcCmd = new SqlCommand(getRowCountQuery, srcConn))
                 {
                     srcConn.Open();
-                    try
+
+                    int nRowsInSource = Convert.ToInt32(srcCmd.ExecuteScalar());
+                    srcCmd.CommandText = sourceQuery;
+                    using (SqlBulkCopy bulkcopy = new SqlBulkCopy(dstConn))
                     {
-                        int nRowsInSource = Convert.ToInt32(srcCmd.ExecuteScalar());
-                        srcCmd.CommandText = sourceQuery;
-                        using (SqlBulkCopy bulkcopy = new SqlBulkCopy(dstConn))
+                        bulkcopy.DestinationTableName = dstTable.Name;
+
+                        // no mapping
+                        using (DbDataReader reader = srcCmd.ExecuteReader())
                         {
-                            bulkcopy.DestinationTableName = dstTable;
+                            bulkcopy.ColumnOrderHints.Add("CustomerID", SortOrder.Ascending);
+                            bulkcopy.WriteToServer(reader);
+                            Helpers.VerifyResults(dstConn, dstTable.Name, 3, nRowsInSource);
+                        }
 
-                            // no mapping
-                            using (DbDataReader reader = srcCmd.ExecuteReader())
-                            {
-                                bulkcopy.ColumnOrderHints.Add("CustomerID", SortOrder.Ascending);
-                                bulkcopy.WriteToServer(reader);
-                                Helpers.VerifyResults(dstConn, dstTable, 3, nRowsInSource);
-                            }
-
-                            // with mapping
-                            using (DbDataReader reader = srcCmd.ExecuteReader())
-                            {
-                                bulkcopy.ColumnMappings.Add(0, 1);
-                                bulkcopy.WriteToServer(reader);
-                                Helpers.VerifyResults(dstConn, dstTable, 3, nRowsInSource);
-                            }
+                        // with mapping
+                        using (DbDataReader reader = srcCmd.ExecuteReader())
+                        {
+                            bulkcopy.ColumnMappings.Add(0, 1);
+                            bulkcopy.WriteToServer(reader);
+                            Helpers.VerifyResults(dstConn, dstTable.Name, 3, nRowsInSource);
                         }
                     }
-                    finally
-                    {
-                        DataTestUtility.DropTable(dstConn, dstTable);
-                    }
+
                 }
             }
         }
