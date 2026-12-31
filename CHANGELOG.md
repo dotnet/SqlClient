@@ -240,6 +240,7 @@ See the [core release notes](release-notes/8.1/8.1.0-preview1.md) for platform a
   the error path stopped before completing. Receive errors are now reported as intended.
   (net10.0, managed SNI only)
   ([#5356](https://github.com/dotnet/SqlClient/pull/5356))
+
 - Fixed `SqlDataReader.GetFieldValue<byte[]>` and `GetFieldValueAsync<byte[]>` throwing
   `InvalidCastException` for native `json` columns. These methods now return UTF-8 bytes
   without first allocating a string when bytes are requested first. Each read returns an
@@ -258,6 +259,7 @@ See the [core release notes](release-notes/8.1/8.1.0-preview1.md) for platform a
   Text and byte reads both benefit; no public API or switch default is changed.
   ([#5263](https://github.com/dotnet/SqlClient/issues/5263),
   [#5269](https://github.com/dotnet/SqlClient/pull/5269))
+
 - Fixed SQL error 8525 when reusing a pooled connection after a distributed `TransactionScope`
   completes with `Switch.Microsoft.Data.SqlClient.EnableTransactionIsolationLevelReset=true`.
   The driver now clears a completed distributed-transaction enlistment before resetting the
