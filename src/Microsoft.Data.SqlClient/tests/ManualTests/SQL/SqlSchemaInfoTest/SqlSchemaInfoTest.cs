@@ -43,7 +43,6 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         [InlineData(true)]
         [InlineData(false)]
         [Trait("category", "flaky")]
-        [Trait("category", "probation")]
         public static void TestGetSchema(bool openTransaction)
         {
             using (SqlConnection conn = DataTestUtility.CreateConnection())
@@ -105,7 +104,6 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         [InlineData(true)]
         [InlineData(false)]
         [Trait("category", "flaky")]
-        [Trait("category", "probation")]
         public static async Task TestGetSchemaAsync(bool openTransaction)
         {
             using (SqlConnection conn = DataTestUtility.CreateConnection())

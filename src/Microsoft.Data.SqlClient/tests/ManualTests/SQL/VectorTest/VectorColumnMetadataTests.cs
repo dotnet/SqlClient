@@ -170,7 +170,6 @@ public sealed class VectorColumnMetadataTests
     /// </summary>
     [ConditionalFact(nameof(IsSupported))]
     [Trait("category", "flaky")]
-    [Trait("category", "probation")]
     public void SchemaCollectionIncludesVectorType()
     {
         // Arrange
@@ -199,7 +198,6 @@ public sealed class VectorColumnMetadataTests
     [InlineData("float32")]
     [InlineData("float16")]
     [Trait("category", "flaky")]
-    [Trait("category", "probation")]
     public void V2CreationFormatIncludesBaseType(string baseType)
     {
         // Arrange
@@ -233,8 +231,6 @@ public sealed class VectorColumnMetadataTests
     /// makes it correct on Azure SQL.
     /// </summary>
     [ConditionalFact(nameof(IsSupported))]
-    [Trait("category", "flaky")]
-    [Trait("category", "probation")]
     public void SchemaCollectionOmitsVectorTypeWhenItIsNotNegotiated()
     {
         // Arrange

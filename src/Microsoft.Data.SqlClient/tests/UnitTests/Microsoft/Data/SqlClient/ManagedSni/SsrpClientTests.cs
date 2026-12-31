@@ -28,8 +28,6 @@ namespace Microsoft.Data.SqlClient.UnitTests.ManagedSni
         /// </summary>
         /// <param name="addressCount">The number of loopback addresses to query in parallel.</param>
         // CI Assert.Equal expected byte[] [5, 1, 0, 66], but the UDP response was null.
-        [Trait("category", "flaky")]
-        [Trait("category", "probation")]
         [Theory]
         [InlineData(1)]
         [InlineData(2)]
@@ -74,8 +72,6 @@ namespace Microsoft.Data.SqlClient.UnitTests.ManagedSni
         /// Parallel requests must retain the real UDP response independently of scheduler coverage.
         /// </summary>
         /// <param name="addressCount">The number of loopback addresses to query in parallel.</param>
-        [Trait("category", "flaky")]
-        [Trait("category", "probation")]
         [Theory]
         [InlineData(1)]
         [InlineData(2)]
