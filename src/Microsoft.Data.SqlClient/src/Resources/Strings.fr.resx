@@ -1203,9 +1203,6 @@
   <data name="SqlProvider_SortOrdinalGreaterThanFieldCount" xml:space="preserve">
     <value>L'ordinal de tri {0} sur le champ {1} dépasse le nombre total de champs.</value>
   </data>
-  <data name="IEnumerableOfSqlDataRecordHasNoRows" xml:space="preserve">
-    <value>Il n'existe aucun enregistrement dans l'énumération SqlDataRecord. Pour envoyer un table-valued parameter sans ligne, utilisez plutôt une référence null pour la valeur.</value>
-  </data>
   <data name="SNI_PN0" xml:space="preserve">
     <value>Fournisseur HTTP</value>
   </data>

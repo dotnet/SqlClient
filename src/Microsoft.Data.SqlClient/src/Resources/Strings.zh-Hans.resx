@@ -1203,9 +1203,6 @@
   <data name="SqlProvider_SortOrdinalGreaterThanFieldCount" xml:space="preserve">
     <value>字段 {1} 的排序序号 {0} 超过字段总数。</value>
   </data>
-  <data name="IEnumerableOfSqlDataRecordHasNoRows" xml:space="preserve">
-    <value>SqlDataRecord 枚举中没有记录。要发送不包含行的 table-valued parameter，请对该值改用 null 引用。</value>
-  </data>
   <data name="SNI_PN0" xml:space="preserve">
     <value>HTTP 提供程序</value>
   </data>

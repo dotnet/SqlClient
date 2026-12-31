@@ -1203,9 +1203,6 @@
   <data name="SqlProvider_SortOrdinalGreaterThanFieldCount" xml:space="preserve">
     <value>{1} alanındaki {0} sıra sayısı toplam alan sayısını aşıyor.</value>
   </data>
-  <data name="IEnumerableOfSqlDataRecordHasNoRows" xml:space="preserve">
-    <value>SqlDataRecord numaralandırması içinde kayıt yok. Satır içermeyen tablo değerli bir parametre göndermek için değer olarak bunun yerine bir null başvuru kullanın.</value>
-  </data>
   <data name="SNI_PN0" xml:space="preserve">
     <value>HTTP Sağlayıcısı</value>
   </data>

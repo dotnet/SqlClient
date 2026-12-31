@@ -1203,9 +1203,6 @@
   <data name="SqlProvider_SortOrdinalGreaterThanFieldCount" xml:space="preserve">
     <value>A classificação ordinal {0} no campo {1} excede o número total de campos.</value>
   </data>
-  <data name="IEnumerableOfSqlDataRecordHasNoRows" xml:space="preserve">
-    <value>Não há registros na enumeração SqlDataRecord. Para enviar um table-valued parameter sem linhas, use uma referência null para o valor.</value>
-  </data>
   <data name="SNI_PN0" xml:space="preserve">
     <value>Provedor de HTTP</value>
   </data>
