@@ -164,6 +164,14 @@ namespace Microsoft.Data.SqlClient.ManagedSni
             {
                 while (true)
                 {
+                    // Once the connection has failed, nothing more is sent, and the peer can no
+                    // longer open the send window.
+                    if (TryGetConnectionError(out SniError connectionError))
+                    {
+                        SqlClientEventSource.Log.TrySNITraceEvent(nameof(SniMarsHandle), EventType.ERR, "MARS Session Id {0}, _sequenceNumber {1}, _sendHighwater {2}, _connectionError found: {3}.", args0: ConnectionId, args1: _sequenceNumber, args2: _sendHighwater, args3: connectionError);
+                        return SniCommon.ReportSNIError(connectionError);
+                    }
+
                     lock (this)
                     {
                         if (_sequenceNumber < _sendHighwater)
@@ -279,11 +287,51 @@ namespace Microsoft.Data.SqlClient.ManagedSni
                     _sendPacketQueue.Enqueue(packet);
                 }
 
+                // A send after the connection has failed is failed here without being written.
+                // SniMarsConnection fails the sends queued before the failure.
+                FailQueuedSends();
                 SendPendingPackets();
                 SqlClientEventSource.Log.TrySNITraceEvent(nameof(SniMarsHandle), EventType.INFO, "MARS Session Id {0}, _sendPacketQueue enqueued, count {1}", args0: ConnectionId, args1: _sendPacketQueue?.Count);
 
                 return TdsEnums.SNI_SUCCESS_IO_PENDING;
             }
+        }
+
+        /// <summary>
+        /// Completes sends still waiting for the send window with the connection error. Without
+        /// this, a send queued when the connection fails is never completed, because no
+        /// acknowledgment can arrive.
+        /// </summary>
+        /// <remarks>
+        /// Takes the session lock, which a sender holds while it takes
+        /// <see cref="SniMarsConnection.DemuxerSync"/>, so it must not be called with that lock held.
+        /// </remarks>
+        internal void FailQueuedSends()
+        {
+            if (!TryGetConnectionError(out SniError connectionError))
+            {
+                return;
+            }
+
+            lock (this)
+            {
+                while (_sendPacketQueue.Count > 0)
+                {
+                    SniPacket packet = _sendPacketQueue.Dequeue();
+                    SqlClientEventSource.Log.TrySNITraceEvent(nameof(SniMarsHandle), EventType.ERR, "MARS Session Id {0}, failing queued send after connection error {1}", args0: ConnectionId, args1: connectionError);
+                    HandleSendComplete(packet, SniCommon.ReportSNIError(connectionError));
+                }
+            }
+        }
+
+        private bool TryGetConnectionError(out SniError connectionError)
+        {
+            lock (_receivedPacketQueue)
+            {
+                connectionError = _connectionError;
+            }
+
+            return connectionError != null;
         }
 
         /// <summary>
@@ -364,6 +412,11 @@ namespace Microsoft.Data.SqlClient.ManagedSni
                 {
                     ((TdsParserStateObject)_callbackObject).ReadAsyncCallback(PacketHandle.FromManagedPacket(packet), 1);
                 }
+
+                // Releases a synchronous send waiting for an acknowledgment, which then finds
+                // _connectionError. Queued asynchronous sends need the session lock, so
+                // SniMarsConnection fails them after it has released DemuxerSync.
+                _ackEvent.Set();
             }
         }
 
