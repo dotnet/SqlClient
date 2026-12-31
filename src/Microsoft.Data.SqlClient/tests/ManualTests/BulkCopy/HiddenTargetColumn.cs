@@ -24,6 +24,7 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
             using (SqlConnection dstConn = new SqlConnection(connectionString))
             {
                 dstConn.Open();
+                using Table employees = Table.CreateNorthwindEmployees(dstConn);
 
                 // Drops the history table as well as the table itself, in the required order.
                 using TemporalTable destinationTable = new(dstConn, "HiddenTargetColumn", "HiddenTargetColumn_History", """
@@ -38,7 +39,7 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
 """);
 
                 using (SqlConnection srcConn = new SqlConnection(connectionString))
-                using (SqlCommand srcCmd = new SqlCommand("select top 5 EmployeeID, FirstName, LastName, HireDate, sysdatetime() as CurrentDate from employees", srcConn))
+                using (SqlCommand srcCmd = new SqlCommand($"select top 5 EmployeeID, FirstName, LastName, HireDate, sysdatetime() as CurrentDate from {employees.Name}", srcConn))
                 {
                     srcConn.Open();
 

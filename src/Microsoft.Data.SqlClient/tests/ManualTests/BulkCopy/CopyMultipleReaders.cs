@@ -20,6 +20,7 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
             using (SqlConnection dstConn = new SqlConnection(dstConstr))
             {
                 dstConn.Open();
+                using Table employees = Table.CreateNorthwindEmployees(dstConn);
 
                 using Table dstTable = new Table(dstConn, "SqlBulkCopyTest_CopyMultipleReaders", "(col1 int, col2 nvarchar(20), col3 nvarchar(10))");
 
@@ -31,21 +32,21 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
                     using (SqlBulkCopy bulkcopy = new SqlBulkCopy(dstConn))
                     {
                         bulkcopy.DestinationTableName = dstTable.Name;
-                        srcCmd.CommandText = "select EmployeeID, LastName from employees where LastName < 'E%'";
+                        srcCmd.CommandText = $"select EmployeeID, LastName from {employees.Name} where LastName < 'E%'";
                         using (DbDataReader reader = srcCmd.ExecuteReader())
                         {
                             bulkcopy.WriteToServer(reader);
                         }
                         Assert.Empty(bulkcopy.ColumnMappings);
 
-                        srcCmd.CommandText = "select EmployeeID, LastName, FirstName from employees where LastName > 'D%'";
+                        srcCmd.CommandText = $"select EmployeeID, LastName, FirstName from {employees.Name} where LastName > 'D%'";
                         using (DbDataReader reader = srcCmd.ExecuteReader())
                         {
                             bulkcopy.WriteToServer(reader);
                         }
                         Assert.Empty(bulkcopy.ColumnMappings);
 
-                        srcCmd.CommandText = "select EmployeeID, FirstName from employees where LastName < 'E%'";
+                        srcCmd.CommandText = $"select EmployeeID, FirstName from {employees.Name} where LastName < 'E%'";
                         using (DbDataReader reader = srcCmd.ExecuteReader())
                         {
                             bulkcopy.WriteToServer(reader);

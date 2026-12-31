@@ -44,6 +44,157 @@ public sealed class Table : DatabaseObject<string>
         new(NameUtilities.QuoteIdentifier(name), connection, definition, schemaName);
 
     /// <summary>
+    /// Creates a disposable table with the Northwind Employees columns and primary key.
+    /// </summary>
+    /// <param name="connection">The connection to the database where the table will be created.</param>
+    /// <param name="seedData">
+    /// Whether to insert nine sample employees with compact photo and notes values.
+    /// </param>
+    /// <returns>A uniquely named table that the caller must dispose.</returns>
+    public static Table CreateNorthwindEmployees(SqlConnection connection, bool seedData = true)
+    {
+        const string definition =
+            "(" +
+            "  EmployeeID INT NOT NULL PRIMARY KEY," +
+            "  LastName NVARCHAR(20) NOT NULL," +
+            "  FirstName NVARCHAR(10) NOT NULL," +
+            "  Title NVARCHAR(30) NULL," +
+            "  TitleOfCourtesy NVARCHAR(25) NULL," +
+            "  BirthDate DATETIME NULL," +
+            "  HireDate DATETIME NULL," +
+            "  Address NVARCHAR(60) NULL," +
+            "  City NVARCHAR(15) NULL," +
+            "  Region NVARCHAR(15) NULL," +
+            "  PostalCode NVARCHAR(10) NULL," +
+            "  Country NVARCHAR(15) NULL," +
+            "  HomePhone NVARCHAR(24) NULL," +
+            "  Extension NVARCHAR(4) NULL," +
+            "  Photo IMAGE NULL," +
+            "  Notes NTEXT NULL," +
+            "  ReportsTo INT NULL," +
+            "  PhotoPath NVARCHAR(255) NULL" +
+            ")";
+        Table table = new(connection, "Employees", definition);
+
+        if (!seedData)
+        {
+            return table;
+        }
+
+        try
+        {
+            using SqlCommand command = connection.CreateCommand();
+            command.CommandType = CommandType.Text;
+            command.CommandText =
+                $"INSERT INTO {table.Name} " +
+                "(EmployeeID, LastName, FirstName, Title, TitleOfCourtesy, BirthDate, HireDate, " +
+                " Address, City, Region, PostalCode, Country, HomePhone, Extension, Photo, Notes, ReportsTo, PhotoPath) " +
+                "SELECT EmployeeID, LastName, FirstName, Title, N'Dr.', DATEADD(YEAR, EmployeeID, '19500101'), HireDate, " +
+                "       N'1 Test Street', City, Region, N'00000', Country, N'555-0100', N'1000', " +
+                "       0x151C2F0002, N'Sample employee notes', ReportsTo, N'employee.bmp' " +
+                $"FROM (VALUES" +
+                $"  (1, N'Davolio', N'Nancy', N'Sales Representative', '19920501', N'Seattle', N'WA', N'USA', 2)," +
+                $"  (2, N'Fuller', N'Andrew', N'Vice President, Sales', '19920814', N'Tacoma', N'WA', N'USA', NULL)," +
+                $"  (3, N'Leverling', N'Janet', N'Sales Representative', '19920401', N'Kirkland', N'WA', N'USA', 2)," +
+                $"  (4, N'Peacock', N'Margaret', N'Sales Representative', '19930503', N'Redmond', N'WA', N'USA', 2)," +
+                $"  (5, N'Buchanan', N'Steven', N'Sales Manager', '19931017', N'London', NULL, N'UK', 2)," +
+                $"  (6, N'Suyama', N'Michael', N'Sales Representative', '19931017', N'London', NULL, N'UK', 5)," +
+                $"  (7, N'King', N'Robert', N'Sales Representative', '19940102', N'London', NULL, N'UK', 5)," +
+                $"  (8, N'Callahan', N'Laura', N'Inside Sales Coordinator', '19940305', N'Seattle', N'WA', N'USA', 2)," +
+                $"  (9, N'Dodsworth', N'Anne', N'Sales Representative', '19941115', N'London', NULL, N'UK', 5)" +
+                $") AS Employees (EmployeeID, LastName, FirstName, Title, HireDate, City, Region, Country, ReportsTo);";
+            command.ExecuteNonQuery();
+            return table;
+        }
+        catch
+        {
+            table.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Creates a disposable Orders table with the column types and ordinals used by reader and bulk copy tests.
+    /// </summary>
+    /// <param name="connection">The connection used to create and seed the table.</param>
+    /// <param name="rowCount">The number of sample rows, from zero through one thousand.</param>
+    /// <returns>A uniquely named table that the caller must dispose.</returns>
+    public static Table CreateNorthwindOrders(SqlConnection connection, int rowCount = 100)
+    {
+        if (rowCount < 0 || rowCount > 1000)
+        {
+            throw new ArgumentOutOfRangeException(nameof(rowCount));
+        }
+
+        const string tableDefinition =
+            "(" +
+            "  OrderID INT NOT NULL PRIMARY KEY," +
+            "  CustomerID NCHAR(5) NULL," +
+            "  EmployeeID INT NULL," +
+            "  OrderDate DATETIME NULL," +
+            "  RequiredDate DATETIME NULL," +
+            "  ShippedDate DATETIME NULL," +
+            "  ShipVia INT NULL," +
+            "  Freight MONEY NULL," +
+            "  ShipName NVARCHAR(40) NULL," +
+            "  ShipAddress NVARCHAR(60) NULL," +
+            "  ShipCity NVARCHAR(15) NULL," +
+            "  ShipRegion NVARCHAR(15) NULL," +
+            "  ShipPostalCode NVARCHAR(10) NULL," +
+            "  ShipCountry NVARCHAR(15) NULL" +
+            ")";
+        Table table = new(connection, "Orders", tableDefinition);
+
+        if (rowCount == 0)
+        {
+            return table;
+        }
+
+        try
+        {
+            const string digits = "(VALUES (0),(1),(2),(3),(4),(5),(6),(7),(8),(9))";
+            using SqlCommand command = connection.CreateCommand();
+            command.CommandText =
+                $"INSERT INTO {table.Name}" +
+                $"  SELECT " +
+                $"  TOP (@rowCount) 10248 + numbers.n," +     // OrderID
+                $"  CASE" +
+                $"    WHEN numbers.n % 2 = 0 THEN N'ALFKI'" +
+                $"    ELSE N'ANATR'" +
+                $"  END, " +                                  // CustomerID
+                $"  1," +                                     // EmployeeID
+                $"  '19960704'," +                            // OrderDate
+                $"  '19960801'," +                            // RequiredDate
+                $"  '19960716', " +                           // ShippedDate
+                $"  1, " +                                    // ShipVia
+                $"  32.38, " +                                // Freight
+                $"  N'Sample recipient'," +                   // ShipName
+                $"  N'1 Test Street'," +                      // ShipAddress
+                $"  N'Reims'," +                              // ShipCity
+                $"  CASE" +
+                $"    WHEN numbers.n < 5 THEN NULL " +
+                $"    ELSE N'Sample region'" +
+                $"  END," +                                   // ShipRegion
+                $"  N'51100'," +                              // ShipPostalCode
+                $"  N'France'" +                              // ShipCountry
+                $"  FROM {digits} AS ones(n)" +               // Generates numbers from 1 to whatever row count
+                $"    CROSS JOIN {digits} AS tens(n)" +       // was specified in the parameters
+                $"    CROSS JOIN {digits} AS hundreds(n)" +
+                $"    CROSS APPLY (VALUES (ones.n + 10 * tens.n + 100 * hundreds.n)) AS numbers(n) " +
+                $"  ORDER BY numbers.n";
+            command.Parameters.Add("@rowCount", SqlDbType.Int).Value = rowCount;
+
+            command.ExecuteNonQuery();
+            return table;
+        }
+        catch
+        {
+            table.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>
     /// Deletes all data from the table.
     /// </summary>
     public void DeleteData()

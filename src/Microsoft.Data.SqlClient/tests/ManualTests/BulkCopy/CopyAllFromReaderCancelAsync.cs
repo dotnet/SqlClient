@@ -31,14 +31,12 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
 
         private static async Task TestAsync(string srcConstr, string dstConstr, CancellationToken ctoken)
         {
-            string sourceQueryTemplate = "select top 5 EmployeeID, LastName, FirstName from {0}";
-            string srcTable = "employees";
-
-            string sourceQuery = string.Format(sourceQueryTemplate, srcTable);
-
             using (SqlConnection dstConn = new SqlConnection(dstConstr))
             {
                 dstConn.Open();
+                using Table employees = Table.CreateNorthwindEmployees(dstConn);
+                string sourceQuery = $"select top 5 EmployeeID, LastName, FirstName from {employees.Name}";
+
                 using Table dstTable = new Table(dstConn, "SqlBulkCopyTest_AsyncTest5", "(col1 int, col2 nvarchar(20), col3 nvarchar(10))");
 
                 using (SqlConnection srcConn = new SqlConnection(srcConstr))

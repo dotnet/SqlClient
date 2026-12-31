@@ -9,6 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Transactions;
 using Microsoft.Data.SqlClient.TestCommon;
+using Microsoft.Data.SqlClient.TestCommon.DatabaseObjects;
 using Xunit;
 
 namespace Microsoft.Data.SqlClient.ManualTesting.Tests
@@ -376,8 +377,6 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         public void UpdateLockedTable(string cnnString, SqlRetryLogicBaseProvider provider)
         {
             int currentRetries = 0;
-            string tableName = NameUtilities.GenerateLongName("Region");
-            string fieldName = "RegionDescription";
 
             using (var cnn1 = new SqlConnection(cnnString))
             using (var cmd1 = new SqlCommand())
@@ -390,39 +389,34 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                 cmd1.Connection = cnn1;
                 cmd2.Connection = cnn2;
 
-                // Create a separate table from Region
-                cmd1.CommandText = $"SELECT TOP (1) * INTO {tableName} FROM Region;";
-                cmd1.ExecuteNonQuery();
-
-                try
+                using Table lockedRows = new(cnn2, "RetryLockedRows", "(Id INT PRIMARY KEY, Description NCHAR(50))");
+                using (SqlCommand seed = new($"INSERT INTO {lockedRows.Name} VALUES (1, N'initial')", cnn2))
                 {
-                    CancellationTokenSource tokenSource = new CancellationTokenSource();
-
-                    provider.Retrying += (s, e) =>
-                    {
-                        currentRetries = e.RetryCount;
-                        // cancel the blocker task
-                        tokenSource.Cancel();
-                        cmd1.Cancel();
-                        cnn1.Close();
-                    };
-
-                    // Hold lock the table for 10 seconds (more that the connection timeout)
-                    cmd1.CommandText = $"BEGIN TRAN; SELECT * FROM {tableName} WITH(TABLOCKx, HOLDLOCK); WAITFOR DELAY '00:00:10'; ROLLBACK;";
-                    cmd1.ExecuteNonQueryAsync(tokenSource.Token);
-                    // Be sure the table is locked.
-                    Thread.Sleep(1000);
-
-                    // Update the locked table
-                    cmd2.RetryLogicProvider = provider;
-                    cmd2.CommandTimeout = 1;
-                    cmd2.CommandText = $"UPDATE {tableName} SET {fieldName} = 'updated';";
-                    cmd2.ExecuteNonQuery();
+                    seed.ExecuteNonQuery();
                 }
-                finally
+
+                using CancellationTokenSource tokenSource = new();
+
+                provider.Retrying += (s, e) =>
                 {
-                    DataTestUtility.DropTable(cnn2, tableName);
-                }
+                    currentRetries = e.RetryCount;
+                    // cancel the blocker task
+                    tokenSource.Cancel();
+                    cmd1.Cancel();
+                    cnn1.Close();
+                };
+
+                // Hold lock the table for 10 seconds (more that the connection timeout)
+                cmd1.CommandText = $"BEGIN TRAN; SELECT * FROM {lockedRows.Name} WITH(TABLOCKx, HOLDLOCK); WAITFOR DELAY '00:00:10'; ROLLBACK;";
+                cmd1.ExecuteNonQueryAsync(tokenSource.Token);
+                // Be sure the table is locked.
+                Thread.Sleep(1000);
+
+                // Update the locked table
+                cmd2.RetryLogicProvider = provider;
+                cmd2.CommandTimeout = 1;
+                cmd2.CommandText = $"UPDATE {lockedRows.Name} SET Description = 'updated';";
+                cmd2.ExecuteNonQuery();
 
                 Assert.True(currentRetries > 0);
             }

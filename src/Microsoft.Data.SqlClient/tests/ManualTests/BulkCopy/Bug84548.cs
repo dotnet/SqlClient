@@ -37,9 +37,14 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
             using (SqlConnection srcConn = new SqlConnection(srcConstr))
             {
                 srcConn.Open();
+                using Table orders = new(srcConn, "SourceOrders", "(OrderID INT, CustomerID NCHAR(5))");
+                using (SqlCommand seed = new($"INSERT INTO {orders.Name} VALUES (1, N'C0001')", srcConn))
+                {
+                    seed.ExecuteNonQuery();
+                }
 
                 // First copy the customer ID list across
-                using SqlCommand customerCommand = new SqlCommand("SELECT CustomerID from Customers", srcConn);
+                using SqlCommand customerCommand = new SqlCommand($"SELECT CustomerID FROM {orders.Name}", srcConn);
                 using (DbDataReader reader = customerCommand.ExecuteReader())
                 {
                     using (SqlBulkCopy bulkcopy = new SqlBulkCopy(dstConn))
@@ -49,7 +54,7 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
                     }
                 }
 
-                using SqlCommand srcCmd = new SqlCommand("select OrderID, CustomerID from Orders where OrderId = 10643", srcConn);
+                using SqlCommand srcCmd = new SqlCommand($"select OrderID, CustomerID from {orders.Name}", srcConn);
                 using (DbDataReader reader = srcCmd.ExecuteReader())
                 {
                     using (SqlBulkCopy bulkcopy = new SqlBulkCopy(dstConn))

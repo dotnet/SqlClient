@@ -123,7 +123,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup))]
         public static void TableDirectBatchNotSupported()
         {
-            Assert.Throws<ArgumentOutOfRangeException>(() => new SqlBatchCommand("Categories", CommandType.TableDirect));
+            Assert.Throws<ArgumentOutOfRangeException>(() => new SqlBatchCommand("UnusedTable", CommandType.TableDirect));
         }
 
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup))]
@@ -175,6 +175,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             using (var connection = DataTestUtility.CreateConnection())
             {
                 connection.Open();
+                using Table orders = CreateFreightTable(connection);
                 using (var transaction = new RollbackTransaction(connection))
                 {
                     {
@@ -191,7 +192,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                         SqlBatchCommand command = new SqlBatchCommand();
                         #endif
 
-                        command.CommandText = "UPDATE Orders SET Freight=@p1 WHERE OrderID=@p2";
+                        command.CommandText = $"UPDATE {orders.Name} SET Freight=@p1 WHERE OrderID=@p2";
                         command.Parameters.Add(p1);
                         command.Parameters.Add(p2);
                         batch.BatchCommands.Add(command);
@@ -208,7 +209,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                         SqlBatchCommand command = new SqlBatchCommand();
                         #endif
 
-                        command.CommandText = $"SELECT Freight FROM Orders WHERE OrderID={parameter.ParameterName}";
+                        command.CommandText = $"SELECT Freight FROM {orders.Name} WHERE OrderID={parameter.ParameterName}";
                         command.Parameters.Add(parameter);
                         batch.BatchCommands.Add(command);
                     }
@@ -409,11 +410,15 @@ END"))
         {
             int count = 0;
 
-            var batch = new SqlBatch
+            using SqlConnection connection = DataTestUtility.CreateConnection();
+            connection.Open();
+            using Table orders = CreateFreightTable(connection);
+
+            using var batch = new SqlBatch
             {
                 BatchCommands =
                 {
-                    new SqlBatchCommand("UPDATE Orders SET Freight=@p1 WHERE OrderID=@p2")
+                    new SqlBatchCommand($"UPDATE {orders.Name} SET Freight=@p1 WHERE OrderID=@p2")
                     {
                         Parameters =
                         {
@@ -421,7 +426,7 @@ END"))
                             new SqlParameter("@p2", 10248),
                         }
                     },
-                    new SqlBatchCommand($"UPDATE Orders SET Freight=@p1 WHERE OrderID=@p2")
+                    new SqlBatchCommand($"UPDATE {orders.Name} SET Freight=@p1 WHERE OrderID=@p2")
                     {
                         Parameters =
                         {
@@ -429,7 +434,7 @@ END"))
                             new SqlParameter("@p2", -10248),
                         }
                     },
-                    new SqlBatchCommand($"UPDATE Orders SET Freight=@p1 WHERE OrderID=@p2")
+                    new SqlBatchCommand($"UPDATE {orders.Name} SET Freight=@p1 WHERE OrderID=@p2")
                     {
                         Parameters =
                         {
@@ -440,17 +445,12 @@ END"))
                 }
             };
 
-            using (var connection = DataTestUtility.CreateConnection())
+            using (var transaction = new RollbackTransaction(connection))
             {
-                connection.Open();
-                using (var transaction = new RollbackTransaction(connection))
-                {
-                    batch.Connection = connection;
-                    batch.Transaction = transaction;
+                batch.Connection = connection;
+                batch.Transaction = transaction;
 
-
-                    count = batch.ExecuteNonQuery();
-                }
+                count = batch.ExecuteNonQuery();
             }
 
             Assert.Equal(3, batch.Commands.Count);
@@ -465,11 +465,15 @@ END"))
         {
             int count = 0;
 
-            var batch = new SqlBatch
+            using SqlConnection connection = DataTestUtility.CreateConnection();
+            await connection.OpenAsync();
+            using Table orders = CreateFreightTable(connection);
+
+            using var batch = new SqlBatch
             {
                 BatchCommands =
                 {
-                    new SqlBatchCommand("UPDATE Orders SET Freight=@p1 WHERE OrderID=@p2")
+                    new SqlBatchCommand($"UPDATE {orders.Name} SET Freight=@p1 WHERE OrderID=@p2")
                     {
                         Parameters =
                         {
@@ -477,7 +481,7 @@ END"))
                             new SqlParameter("@p2", 10248),
                         }
                     },
-                    new SqlBatchCommand($"UPDATE Orders SET Freight=@p1 WHERE OrderID=@p2")
+                    new SqlBatchCommand($"UPDATE {orders.Name} SET Freight=@p1 WHERE OrderID=@p2")
                     {
                         Parameters =
                         {
@@ -485,7 +489,7 @@ END"))
                             new SqlParameter("@p2", -10248),
                         }
                     },
-                    new SqlBatchCommand($"UPDATE Orders SET Freight=@p1 WHERE OrderID=@p2")
+                    new SqlBatchCommand($"UPDATE {orders.Name} SET Freight=@p1 WHERE OrderID=@p2")
                     {
                         Parameters =
                         {
@@ -495,16 +499,13 @@ END"))
                     }
                 }
             };
-            using (var connection = DataTestUtility.CreateConnection())
-            {
-                await connection.OpenAsync();
-                using (var transaction = new RollbackTransaction(connection))
-                {
-                    batch.Connection = connection;
-                    batch.Transaction = transaction;
 
-                    count = await batch.ExecuteNonQueryAsync();
-                }
+            using (var transaction = new RollbackTransaction(connection))
+            {
+                batch.Connection = connection;
+                batch.Transaction = transaction;
+
+                count = await batch.ExecuteNonQueryAsync();
             }
 
             Assert.Equal(3, batch.Commands.Count);
@@ -623,8 +624,10 @@ END"))
             using (SqlBatch batch = new SqlBatch(conn))
             {
                 conn.Open();
+                using Table categories = new(conn, "SchemaCategories",
+                    "(Id INT PRIMARY KEY, Name NVARCHAR(15), Description NVARCHAR(40), IsActive BIT)");
 
-                var cmd = new SqlBatchCommand("SELECT * FROM Categories");
+                var cmd = new SqlBatchCommand($"SELECT * FROM {categories.Name}");
                 cmd.CommandBehavior = CommandBehavior.SchemaOnly | CommandBehavior.KeyInfo;
                 batch.BatchCommands.Add(cmd);
 
@@ -648,8 +651,10 @@ END"))
             await using (SqlBatch batch = new SqlBatch(conn))
             {
                 await conn.OpenAsync();
+                using Table categories = new(conn, "SchemaCategories",
+                    "(Id INT PRIMARY KEY, Name NVARCHAR(15), Description NVARCHAR(40), IsActive BIT)");
 
-                var cmd = new SqlBatchCommand("SELECT * FROM Categories");
+                var cmd = new SqlBatchCommand($"SELECT * FROM {categories.Name}");
                 cmd.CommandBehavior = CommandBehavior.SchemaOnly | CommandBehavior.KeyInfo;
                 batch.BatchCommands.Add(cmd);
 
@@ -789,6 +794,23 @@ END"))
             }
             using SqlCommand verify = new("SELECT 1", connection);
             Assert.Equal(1, await verify.ExecuteScalarAsync());
+        }
+
+        /// <summary>Creates a single matching row for the batch update tests.</summary>
+        private static Table CreateFreightTable(SqlConnection connection)
+        {
+            Table table = new(connection, "BatchFreight", "(OrderID INT PRIMARY KEY, Freight MONEY)");
+            try
+            {
+                using SqlCommand command = new($"INSERT INTO {table.Name} VALUES (10248, 0)", connection);
+                command.ExecuteNonQuery();
+                return table;
+            }
+            catch
+            {
+                table.Dispose();
+                throw;
+            }
         }
 
         private static SqlParameter CreateParameter<T>(string name, SqlDbType type, T value, ParameterDirection direction = ParameterDirection.Input)

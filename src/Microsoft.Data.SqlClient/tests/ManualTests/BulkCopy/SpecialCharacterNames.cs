@@ -31,7 +31,10 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
             // Read the bulk-copy source from a separate connection.
             using SqlConnection srcConn = new(DataTestUtility.TCPConnectionString);
             srcConn.Open();
-            using SqlCommand srcCmd = new("select top 2 orderid, customerid from orders", srcConn);
+
+            using Table orders = Table.CreateNorthwindOrders(dstConn);
+
+            using SqlCommand srcCmd = new($"SELECT TOP 2 orderid, customerid FROM {orders.Name}", srcConn);
             using SqlDataReader reader = srcCmd.ExecuteReader();
 
             // Act

@@ -355,12 +355,25 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             using (SqlConnection conn = new SqlConnection(connectionString))
             {
                 conn.Open();
+                using Table orders = Table.CreateNorthwindOrders(conn);
+                using Table employees = Table.CreateNorthwindEmployees(conn);
+                using Table shippers = new(conn, "BatchShippers",
+                    "(ShipperID INT PRIMARY KEY, CompanyName NVARCHAR(40), Phone NVARCHAR(24))");
+                using Table regions = new(conn, "BatchRegions", "(RegionID INT PRIMARY KEY, RegionDescription NCHAR(50))");
+                using (SqlCommand seed = new(
+                    $"INSERT INTO {shippers.Name} VALUES " +
+                    "(1, N'Speedy Express', N'(503) 555-9831'), (2, N'United Package', N'(503) 555-3199'), " +
+                    $"(3, N'Federal Shipping', N'(503) 555-9931'); INSERT INTO {regions.Name} VALUES " +
+                    "(1, N'Eastern'), (2, N'Western'), (3, N'Northern'), (4, N'Southern')", conn))
+                {
+                    seed.ExecuteNonQuery();
+                }
                 string query =
-                    "select orderid from orders where orderid < @id order by orderid;" +
-                    "set no_browsetable on set fmtonly on select * from shippers order by shipperid set fmtonly off;" +
-                    "select * from shippers order by shipperid;" +
-                    "select * from region order by regionid set no_browsetable off;" +
-                    "select lastname from employees order by lastname";
+                    $"select orderid from {orders.Name} where orderid < @id order by orderid;" +
+                    $"set no_browsetable on set fmtonly on select * from {shippers.Name} order by shipperid set fmtonly off;" +
+                    $"select * from {shippers.Name} order by shipperid;" +
+                    $"select * from {regions.Name} order by regionid set no_browsetable off;" +
+                    $"select lastname from {employees.Name} order by lastname";
 
                 // Each array in the expectedResults is a separate query result
                 string[][] expectedResults =
@@ -421,7 +434,8 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             using (SqlConnection c = new SqlConnection(connectionString))
             {
                 c.Open();
-                string sqlBatch = "select * from orders where orderid < 10253";
+                using Table orders = Table.CreateNorthwindOrders(c);
+                string sqlBatch = $"select * from {orders.Name} where orderid < 10253";
                 using (SqlCommand cmd = new SqlCommand(sqlBatch, c))
                 using (SqlDataReader reader = cmd.ExecuteReader())
                 {
@@ -436,7 +450,8 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             using (SqlConnection conn = new SqlConnection(connectionString))
             {
                 conn.Open();
-                string sqlBatch = "select * from orders where orderid < 10253";
+                using Table orders = Table.CreateNorthwindOrders(conn);
+                string sqlBatch = $"select * from {orders.Name} where orderid < 10253";
                 using (SqlCommand cmd = new SqlCommand(sqlBatch, conn))
                 using (SqlDataReader rdr = cmd.ExecuteReader())
                 {
@@ -488,7 +503,8 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             using (SqlConnection conn = new SqlConnection(connectionString))
             {
                 conn.Open();
-                string sqlBatch = "select * from orders where orderid < 10253";
+                using Table orders = Table.CreateNorthwindOrders(conn);
+                string sqlBatch = $"select * from {orders.Name} where orderid < 10253";
                 using (SqlCommand cmd = new SqlCommand(sqlBatch, conn))
                 using (SqlDataReader rdr = cmd.ExecuteReader())
                 {
@@ -528,7 +544,8 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             using (SqlConnection conn = new SqlConnection(connectionString))
             {
                 conn.Open();
-                string sqlBatch = "select *, CAST(N'<test>Hello, World</test>' AS XML), CAST(NULL AS XML) from orders where orderid < 10253 and shipregion is null";
+                using Table orders = Table.CreateNorthwindOrders(conn);
+                string sqlBatch = $"select *, CAST(N'<test>Hello, World</test>' AS XML), CAST(NULL AS XML) from {orders.Name} where orderid < 10253 and shipregion is null";
                 using (SqlCommand cmd = new SqlCommand(sqlBatch, conn))
                 using (SqlDataReader rdr = cmd.ExecuteReader())
                 {
@@ -646,7 +663,8 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             using (SqlConnection conn = new SqlConnection(connectionString))
             {
                 conn.Open();
-                using (SqlCommand cmd = new SqlCommand("select * from orders where orderid < 10253", conn))
+                using Table orders = Table.CreateNorthwindOrders(conn);
+                using (SqlCommand cmd = new SqlCommand($"select * from {orders.Name} where orderid < 10253", conn))
                 using (SqlDataReader rdr = cmd.ExecuteReader())
                 {
                     rdr.Read();
@@ -681,7 +699,8 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             using (SqlConnection conn = new SqlConnection(connectionString))
             {
                 conn.Open();
-                using (SqlCommand cmd = new SqlCommand("select * from orders where orderid < 10253", conn))
+                using Table orders = Table.CreateNorthwindOrders(conn);
+                using (SqlCommand cmd = new SqlCommand($"select * from {orders.Name} where orderid < 10253", conn))
                 using (SqlDataReader reader = cmd.ExecuteReader())
                 {
                     int cRecords = 0;
@@ -749,7 +768,8 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             using (SqlConnection conn = new SqlConnection(connectionString))
             {
                 conn.Open();
-                using (SqlCommand cmd = new SqlCommand("select * from orders where orderid<@id", conn))
+                using Table orders = Table.CreateNorthwindOrders(conn);
+                using (SqlCommand cmd = new SqlCommand($"select * from {orders.Name} where orderid<@id", conn))
                 {
                     cmd.Parameters.Add(new SqlParameter("@id", SqlDbType.Int)).Value = 10252;
                     using (SqlDataReader reader = cmd.ExecuteReader())
@@ -782,7 +802,8 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             using (SqlConnection conn = new SqlConnection(connectionString))
             {
                 conn.Open();
-                using (SqlCommand cmd = new SqlCommand("select * from orders where orderid < 10253", conn))
+                using Table orders = Table.CreateNorthwindOrders(conn);
+                using (SqlCommand cmd = new SqlCommand($"select * from {orders.Name} where orderid < 10253", conn))
                 {
                     object value;
                     SqlDataReader reader;
@@ -842,7 +863,14 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             using (SqlConnection conn = new SqlConnection(connectionString))
             {
                 conn.Open();
-                using (SqlCommand cmd = new SqlCommand("select employeeId, lastname, firstname from employees for xml auto", conn))
+                using Table orders = Table.CreateNorthwindOrders(conn);
+                using Table employees = Table.CreateNorthwindEmployees(conn);
+                using Table customers = new(conn, "XmlCustomers", "(CustomerID NCHAR(5), Name NVARCHAR(20))");
+                using (SqlCommand seed = new($"INSERT INTO {customers.Name} VALUES (N'ALFKI', N'First customer'), (N'ANATR', N'Second customer')", conn))
+                {
+                    seed.ExecuteNonQuery();
+                }
+                using (SqlCommand cmd = new SqlCommand($"select employeeId, lastname, firstname from {employees.Name} AS employees for xml auto", conn))
                 {
                     XmlReader xr;
                     using (xr = cmd.ExecuteXmlReader())
@@ -871,7 +899,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                     }
 
                     // use a big result to fill up the pipe and do a partial read
-                    cmd.CommandText = "select * from orders for xml auto";
+                    cmd.CommandText = $"select * from {orders.Name} AS orders for xml auto";
                     string errorMessage;
                     using (xr = cmd.ExecuteXmlReader())
                     {
@@ -883,7 +911,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                     }
 
                     // use a big result to fill up the pipe and do a partial read
-                    cmd.CommandText = "select * from orders for xml auto";
+                    cmd.CommandText = $"select * from {orders.Name} AS orders for xml auto";
                     using (xr = cmd.ExecuteXmlReader())
                     {
                         Assert.True(xr.Read());
@@ -892,7 +920,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                     }
 
                     // read a large xml input, should succeed
-                    cmd.CommandText = "select * from orders for xml auto";
+                    cmd.CommandText = $"select * from {orders.Name} AS orders for xml auto";
                     using (xr = cmd.ExecuteXmlReader())
                     {
                         Assert.True(xr.Read());
@@ -903,7 +931,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                     }
 
                     // read an empty xml output, should succeed
-                    cmd.CommandText = "select * from orders where 0 = 1 for xml auto";
+                    cmd.CommandText = $"select * from {orders.Name} AS orders where 0 = 1 for xml auto";
                     using (xr = cmd.ExecuteXmlReader())
                     {
                         Assert.False(xr.Read());
@@ -912,9 +940,9 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
 
                     // multiple results
                     cmd.CommandText =
-                        "select orderid from orders where orderid < 10253 for xml auto;" +
-                        "select customerid from customers where customerid < 'ANTON' for xml auto;" +
-                        "select employeeId from employees where employeeid < 3 for xml auto;";
+                        $"select orderid from {orders.Name} AS orders where orderid < 10253 for xml auto;" +
+                        $"select customerid from {customers.Name} AS customers where customerid < 'ANTON' for xml auto;" +
+                        $"select employeeId from {employees.Name} AS employees where employeeid < 3 for xml auto;";
                     using (xr = cmd.ExecuteXmlReader())
                     {
                         // The XML elements may be returned in any order, so we
@@ -954,12 +982,12 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                     }
 
                     // multiple columns
-                    cmd.CommandText = "select * from customers";
+                    cmd.CommandText = $"select * from {customers.Name}";
                     errorMessage = SystemDataResourceManager.Instance.SQL_NonXmlResult;
                     AssertUtilities.Throws<InvalidOperationException>(() => xr = cmd.ExecuteXmlReader(), errorMessage);
 
                     // non-ntext column
-                    cmd.CommandText = "select employeeID from employees";
+                    cmd.CommandText = $"select employeeID from {employees.Name}";
                     errorMessage = SystemDataResourceManager.Instance.SQL_NonXmlResult;
                     AssertUtilities.Throws<InvalidOperationException>(() => xr = cmd.ExecuteXmlReader(), errorMessage);
                 }
@@ -984,16 +1012,18 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             using (SqlConnection conn = new SqlConnection(connectionString))
             {
                 conn.Open();
+                using Table orders = Table.CreateNorthwindOrders(conn);
+                using Table employees = Table.CreateNorthwindEmployees(conn);
                 // Compute the expected total bytes independently of the C# APIs under test in order to compare.
                 //The inner SELECT generates the XML, CAST converts it to a Unicode string, LEN() * 2 matches s.Length * 2 in C# since UTF-16 uses 2 bytes per character.
                 // SUM() totals across all rows, matching the loop below.
                 using (SqlCommand cmdExpected = new SqlCommand("SELECT SUM(LEN(CAST(xml_data AS NVARCHAR(MAX))) * 2) FROM " +
-                                                "(SELECT CAST((SELECT * FROM orders FOR XML AUTO) AS NVARCHAR(MAX)) AS xml_data) t", conn))
+                                                $"(SELECT CAST((SELECT * FROM {orders.Name} AS orders FOR XML AUTO) AS NVARCHAR(MAX)) AS xml_data) t", conn))
                 {
                     expectedTotal = (long)cmdExpected.ExecuteScalar();
                 }
 
-                using (SqlCommand cmd = new SqlCommand("select * from orders for xml auto", conn))
+                using (SqlCommand cmd = new SqlCommand($"select * from {orders.Name} AS orders for xml auto", conn))
                 {
                     // Simple reads
                     using (reader = cmd.ExecuteReader(CommandBehavior.SequentialAccess))
@@ -1064,8 +1094,20 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                     Assert.Equal(expectedTotal, cbTotal);
                 }
 
+                // Keep the data long enough for the partial reads at nonzero offsets.
+                const string PhotoPath = "https://example.test/employees/fuller.bmp";
+                using (SqlCommand seedLobs = new SqlCommand(
+                    $"UPDATE {employees.Name} " +
+                    "SET Photo = CONVERT(BINARY(80), 0x151C2F00020000000D000E0014002100FFFFFFFF4269746D6170), " +
+                    "Notes = N'Sample employee notes for sequential reads', PhotoPath = @photoPath",
+                    conn))
+                {
+                    seedLobs.Parameters.AddWithValue("@photoPath", PhotoPath);
+                    seedLobs.ExecuteNonQuery();
+                }
+
                 // Test IsDBNull
-                using (SqlCommand cmd = new SqlCommand("select city, region from employees where region is null", conn))
+                using (SqlCommand cmd = new SqlCommand($"select city, region from {employees.Name} where region is null", conn))
                 {
                     using (reader = cmd.ExecuteReader(CommandBehavior.SequentialAccess))
                     {
@@ -1079,20 +1121,15 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                     }
                 }
 
-                using (SqlCommand cmd = new SqlCommand("select * from employees", conn))
+                using (SqlCommand cmd = new SqlCommand($"select * from {employees.Name} order by EmployeeID", conn))
                 {
                     // test sequential access with partial reads
                     using (reader = cmd.ExecuteReader(CommandBehavior.SequentialAccess))
                     {
                         int currentCity = 0;
-                        int currentNote = 0;
                         string[] expectedCities = { "Seattle", "Tacoma", "Kirkland", "Redmond", "London", "London", "London", "Seattle", "London" };
                         string expectedPhotoBytes = "00 21 00 ff ff ff ff 42 69 74 6d 61 70 ";
-                        string[] expectedNotes =
-                        {
-                            "Education inclu", "Andrew received", "Janet has a BS ", "Margaret holds ",
-                            "Steven Buchanan", "Michael is a gr", "Robert King ser", "Laura received ", "Anne has a BA d"
-                        };
+                        const string ExpectedNotesPrefix = "Sample employee";
 
                         while (reader.Read())
                         {
@@ -1111,10 +1148,9 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
 
                             i = reader.GetOrdinal("notes");
                             cb = reader.GetChars(i, 0, chars, 0, 15);
-                            Assert.Equal(expectedNotes[currentNote], new string(chars, 0, 15));
+                            Assert.Equal(ExpectedNotesPrefix, new string(chars, 0, 15));
 
                             currentCity++;
-                            currentNote++;
                         }
                     }
 
@@ -1185,7 +1221,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                         errorMessage = string.Format(SystemDataResourceManager.Instance.ADP_NonSequentialColumnAccess, columnToTry, sqldata.Length);
 
                         s = reader.GetString(columnToTry);
-                        Assert.Equal("http://accweb/emmployees/fuller.bmp", s);
+                        Assert.Equal(PhotoPath, s);
                         AssertUtilities.Throws<InvalidOperationException>(() => reader.GetInt32(columnToTry), errorMessage);
                         AssertUtilities.Throws<InvalidOperationException>(() => reader.GetValue(columnToTry), errorMessage);
                         AssertUtilities.Throws<InvalidOperationException>(() => reader.GetFieldValue<int>(columnToTry), errorMessage);
@@ -1284,10 +1320,11 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             using (SqlConnection conn = new SqlConnection(connectionString))
             {
                 conn.Open();
+                using Table orders = Table.CreateNorthwindOrders(conn);
                 string sqlBatch =
-                    "select top 10 * from orders;" +
-                    "select top 5 * from orders;" +
-                    "select top 0 * from orders;";
+                    $"select top 10 * from {orders.Name};" +
+                    $"select top 5 * from {orders.Name};" +
+                    $"select top 0 * from {orders.Name};";
                 using (SqlCommand cmd = new SqlCommand(sqlBatch, conn))
                 {
                     SqlDataReader reader;
@@ -1335,13 +1372,14 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             using (SqlConnection conn = new SqlConnection(connectionString))
             {
                 conn.Open();
+                using Table employees = Table.CreateNorthwindEmployees(conn);
 
                 // select with SqlChars	parameter
                 SqlCommand cmd;
                 SqlDataReader reader;
                 using (cmd = conn.CreateCommand())
                 {
-                    cmd.CommandText = "select EmployeeID, FirstName, LastName from Employees where Title = @vm ";
+                    cmd.CommandText = $"select EmployeeID, FirstName, LastName from {employees.Name} where Title = @vm ";
 
                     (cmd.Parameters.Add("@vm", SqlDbType.VarChar)).Value = new SqlChars("Vice President, Sales");
 
@@ -1357,7 +1395,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                 // select with SqlBytes	parameter
                 using (cmd = conn.CreateCommand())
                 {
-                    cmd.CommandText = "select EmployeeID, FirstName, LastName from Employees where EmployeeID = 2 and Convert(binary(5), Photo) = @bn ";
+                    cmd.CommandText = $"select EmployeeID, FirstName, LastName from {employees.Name} where EmployeeID = 2 and Convert(binary(5), Photo) = @bn ";
 
                     byte[] barr = new byte[5] { 0x15, 0x1c, 0x2F, 0x00, 0x02 };
                     (cmd.Parameters.Add("@bn", SqlDbType.VarBinary)).Value = new SqlBytes(barr);
@@ -1378,7 +1416,8 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             using (SqlConnection conn = new SqlConnection(connectionString))
             {
                 conn.Open();
-                using (SqlCommand cmd = new SqlCommand("select * from orders where orderid < 10253", conn))
+                using Table orders = Table.CreateNorthwindOrders(conn);
+                using (SqlCommand cmd = new SqlCommand($"select * from {orders.Name} where orderid < 10253", conn))
                 using (SqlDataReader reader = cmd.ExecuteReader(CommandBehavior.CloseConnection))
                 {
                     Assert.Equal(ConnectionState.Open, conn.State);

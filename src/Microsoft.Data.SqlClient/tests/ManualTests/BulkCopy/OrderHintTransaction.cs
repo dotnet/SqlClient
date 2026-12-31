@@ -5,6 +5,7 @@
 using System.Data.Common;
 using Microsoft.Data.SqlClient.ManualTesting.Tests;
 using Microsoft.Data.SqlClient.TestCommon;
+using Microsoft.Data.SqlClient.TestCommon.DatabaseObjects;
 using Xunit;
 
 namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
@@ -12,7 +13,6 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
     [Trait("Set", "2")]
     public class OrderHintTransaction
     {
-        private static readonly string sourceTable = "Customers";
         private static readonly string initialQueryTemplate = "create table {0} (CustomerID nvarchar(50), CompanyName nvarchar(50), ContactName nvarchar(50))";
         private static readonly string sourceQueryTemplate = "SELECT CustomerID, CompanyName, ContactName FROM {0}";
         // Synapse: 111212;Operation cannot be performed within a transaction.
@@ -22,12 +22,13 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
             string connStr = DataTestUtility.TCPConnectionString;
             string dstTable = NameUtilities.GenerateShortName("SqlBulkCopyTest_OrderHintTransaction", escape: false);
             string initialQuery = string.Format(initialQueryTemplate, dstTable);
-            string sourceQuery = string.Format(sourceQueryTemplate, sourceTable);
 
             using (SqlConnection dstConn = new SqlConnection(connStr))
             using (SqlCommand dstCmd = dstConn.CreateCommand())
             {
                 dstConn.Open();
+                using Table source = Helpers.CreateOrderHintSource(dstConn);
+                string sourceQuery = string.Format(sourceQueryTemplate, source.Name);
                 using RollbackTransaction txn = new RollbackTransaction(dstConn);
                 dstCmd.Transaction = txn;
                 Helpers.TryExecute(dstCmd, initialQuery);

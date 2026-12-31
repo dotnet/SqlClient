@@ -24,11 +24,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
 
         // data value and server consts
         private const string MagicName = "Magic";
-        // Use a union statement so that Identity columns don't carry over
-        private const string _createTableQuery = "select * into {0} from Employees where EmployeeID < 3 union all (select * from Employees where 1 = 0)";
         private string _tempTable;
-        private string _tempKey;
-        private string _randomGuid;
 
         // data type
         private decimal _c_numeric_val;
@@ -59,19 +55,17 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             // create random name for temp tables
             _tempTable = NameUtilities.GenerateShortName("AdapterTest");
 
-            _randomGuid = Guid.NewGuid().ToString();
-            _tempKey = "employee_id_key_" + Environment.TickCount.ToString() + _randomGuid;
-            _tempKey = _tempKey.Replace('-', '_');
-
             InitDataValues();
         }
 
-        // TODO Synapse: Remove Northwind dependency by creating required tables in setup.
+        // Synapse: The Employees fixture uses IMAGE and NTEXT, which dedicated SQL pools do not support.
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup), nameof(DataTestUtility.IsNotAzureSynapse))]
         public void SimpleFillTest()
         {
             using SqlConnection conn = DataTestUtility.CreateConnection();
-            using SqlDataAdapter adapter = new("SELECT EmployeeID, LastName, FirstName, Title, Address, City, Region, PostalCode, Country FROM Employees", conn);
+            conn.Open();
+            using Table employees = Table.CreateNorthwindEmployees(conn);
+            using SqlDataAdapter adapter = new($"SELECT EmployeeID, LastName, FirstName, Title, Address, City, Region, PostalCode, Country FROM {employees.Name}", conn);
 
             DataSet employeesSet = new();
             AssertUtilities.Equals(0, employeesSet.Tables.Count, "Unexpected tables count before fill.");
@@ -110,7 +104,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             Assert.Equal(2, table2.Rows.Count);
         }
 
-        // TODO Synapse: Remove Northwind dependency by creating required tables in setup.
+        // Synapse: The test uses WAITFOR DELAY to trigger command timeouts and retries.
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup), nameof(DataTestUtility.IsNotAzureSynapse))]
         // https://github.com/dotnet/SqlClient/issues/4135
         [Trait("category", "flaky")]
@@ -161,21 +155,29 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             Assert.Equal(expectedAttempts, retryCount);
         }
 
-        // TODO Synapse: Remove Northwind dependency by creating required tables in setup.
+        // Synapse: The Orders and shipper fixtures use enforced primary keys and table value constructors.
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup), nameof(DataTestUtility.IsNotAzureSynapse))]
         public void PrepUnprepTest()
         {
             // share the connection
             using (SqlConnection connection = DataTestUtility.CreateConnection())
-            using (SqlCommand cmd = new SqlCommand("select * from shippers", connection))
+            using (SqlCommand cmd = connection.CreateCommand())
             using (SqlDataAdapter sqlAdapter = new SqlDataAdapter())
             {
                 cmd.Connection.Open();
+                using Table orders = Table.CreateNorthwindOrders(connection, rowCount: 2);
+
+                using Table shippers = new(connection, "PrepShippers",
+                    "(ShipperID INT PRIMARY KEY, CompanyName NVARCHAR(40), Phone NVARCHAR(24))");
+                using (SqlCommand seed = new($"INSERT INTO {shippers.Name} VALUES (1, N'First', N'555-0101'), (2, N'Second', N'555-0102'), (3, N'Third', N'555-0103')", connection))
+                {
+                    seed.ExecuteNonQuery();
+                }
 
                 DataSet dataSet = new DataSet();
                 sqlAdapter.TableMappings.Add("Table", "shippers");
 
-                cmd.CommandText = "Select * from shippers";
+                cmd.CommandText = $"Select * from {shippers.Name}";
                 sqlAdapter.SelectCommand = cmd;
                 sqlAdapter.Fill(dataSet);
                 AssertUtilities.Equals(3, dataSet.Tables[0].Rows.Count, "Exec1: Unexpected number of shipper rows.");
@@ -185,7 +187,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                 AssertUtilities.Equals(3, dataSet.Tables[0].Rows.Count, "Exec2: Unexpected number of shipper rows.");
 
                 dataSet.Reset();
-                cmd.CommandText = "select * from shippers where shipperId < 3";
+                cmd.CommandText = $"select * from {shippers.Name} where shipperId < 3";
                 sqlAdapter.Fill(dataSet);
                 AssertUtilities.Equals(2, dataSet.Tables[0].Rows.Count, "Exec3: Unexpected number of shipper rows.");
 
@@ -194,7 +196,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                 sqlAdapter.Fill(dataSet);
                 AssertUtilities.Equals(2, dataSet.Tables[0].Rows.Count, "Exec4: Unexpected number of shipper rows.");
 
-                cmd.CommandText = "select * from shippers";
+                cmd.CommandText = $"select * from {shippers.Name}";
                 cmd.Prepare();
 
                 int i = 0;
@@ -209,7 +211,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                 }
                 Assert.Equal(3, i);
 
-                cmd.CommandText = "select * from orders where orderid < @p1";
+                cmd.CommandText = $"select * from {orders.Name} where orderid < @p1";
                 cmd.Parameters.AddWithValue("@p1", 10250);
                 using (SqlDataReader reader = cmd.ExecuteReader())
                 {
@@ -541,8 +543,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             }
         }
 
-        // Synapse: The RETURN statement can only be used in user-defined functions.
-        // @TODO: Synapse - remove dependency on Northwind database
+        // Synapse: The procedure uses RETURN to set a return value, which dedicated SQL pools do not support.
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup), nameof(DataTestUtility.IsNotAzureSynapse))]
         public void ParameterTest_InOut()
         {
@@ -550,9 +551,14 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             using (SqlDataAdapter sqlAdapter = new SqlDataAdapter())
             {
                 conn.Open();
+                using Table shippers = new(conn, "ParameterShippers", "(ShipperID INT PRIMARY KEY)");
+                using (SqlCommand seed = new($"INSERT INTO {shippers.Name} VALUES (1), (2)", conn))
+                {
+                    seed.ExecuteNonQuery();
+                }
 
                 // - Create sproc for test
-                const string sprocDefinition =
+                string sprocDefinition =
                     "(" +
                     "  @in INT," +
                     "  @inout INT OUTPUT," +
@@ -562,7 +568,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                     "    @inout = (@in + @inout)," +
                     "    @out = 'Success!';" +
                     "  SELECT *" +
-                    "    FROM shippers" +
+                    $"    FROM {shippers.Name}" +
                     "    WHERE ShipperID = @in;" +
                     "  RETURN(42);";
                 using StoredProcedure sproc = new StoredProcedure(conn, "at_pinout", sprocDefinition);
@@ -634,185 +640,159 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             }
         }
 
-        // TODO Synapse: Remove Northwind dependency by creating required tables in setup.
+        // Synapse: The Employees fixture uses IMAGE and NTEXT, which dedicated SQL pools do not support.
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup), nameof(DataTestUtility.IsNotAzureSynapse))]
         public void UpdateTest()
         {
-            using (SqlConnection conn = DataTestUtility.CreateConnection())
-            using (SqlCommand cmd = conn.CreateCommand())
-            using (SqlDataAdapter adapter = new SqlDataAdapter())
-            using (SqlDataAdapter adapterVerify = new SqlDataAdapter())
-            {
-                conn.Open();
+            using SqlConnection conn = DataTestUtility.CreateConnection();
+            conn.Open();
+            using Table employees = Table.CreateNorthwindEmployees(conn);
+            string tableName = employees.Name;
+            using SqlDataAdapter adapter = new();
+            using SqlDataAdapter adapterVerify = new();
 
-                cmd.CommandText = string.Format(_createTableQuery, _tempTable);
-                cmd.ExecuteNonQuery();
-                cmd.CommandText = "alter table " + _tempTable + " add constraint " + _tempKey + " primary key (EmployeeID)";
-                cmd.ExecuteNonQuery();
+            PrepareUpdateCommands(adapter, conn, tableName);
 
-                try
-                {
-                    PrepareUpdateCommands(adapter, conn, _tempTable);
+            adapter.SelectCommand = new SqlCommand(string.Format("SELECT EmployeeID, LastName, FirstName, Title, Address, City, Region, PostalCode, Country from {0} where EmployeeID < 3", tableName), conn);
+            adapterVerify.SelectCommand = new SqlCommand("SELECT LastName, FirstName FROM " + tableName + " where FirstName='" + MagicName + "'", conn);
 
-                    adapter.SelectCommand = new SqlCommand(string.Format("SELECT EmployeeID, LastName, FirstName, Title, Address, City, Region, PostalCode, Country from {0} where EmployeeID < 3", _tempTable), conn);
-                    adapterVerify.SelectCommand = new SqlCommand("SELECT LastName, FirstName FROM " + _tempTable + " where FirstName='" + MagicName + "'", conn);
+            adapter.TableMappings.Add(tableName, "rowset");
+            adapterVerify.TableMappings.Add(tableName, "rowset");
 
-                    adapter.TableMappings.Add(_tempTable, "rowset");
-                    adapterVerify.TableMappings.Add(_tempTable, "rowset");
+            DataSet dataSet = new DataSet();
+            VerifyFillSchemaResult(adapter.FillSchema(dataSet, SchemaType.Mapped, tableName), new string[] { "rowset" });
 
-                    DataSet dataSet = new DataSet();
-                    VerifyFillSchemaResult(adapter.FillSchema(dataSet, SchemaType.Mapped, _tempTable), new string[] { "rowset" });
+            // FillSchema
+            dataSet.Tables["rowset"].PrimaryKey = new DataColumn[] { dataSet.Tables["rowset"].Columns["EmployeeID"] };
+            adapter.Fill(dataSet, tableName);
 
-                    // FillSchema
-                    dataSet.Tables["rowset"].PrimaryKey = new DataColumn[] { dataSet.Tables["rowset"].Columns["EmployeeID"] };
-                    adapter.Fill(dataSet, _tempTable);
+            // Fill from Database
+            Assert.True(dataSet.Tables[0].Rows.Count == 2, "FAILED:  Fill after FillSchema should populate the dataSet with two rows!");
 
-                    // Fill from Database
-                    Assert.True(dataSet.Tables[0].Rows.Count == 2, "FAILED:  Fill after FillSchema should populate the dataSet with two rows!");
+            dataSet.AcceptChanges();
 
-                    dataSet.AcceptChanges();
+            // Verify that set is empty
+            DataSet dataSetVerify = new DataSet();
+            VerifyUpdateRow(adapterVerify, dataSetVerify, 0, tableName);
 
-                    // Verify that set is empty
-                    DataSet dataSetVerify = new DataSet();
-                    VerifyUpdateRow(adapterVerify, dataSetVerify, 0, _tempTable);
+            // Insert
+            DataRow datarow = dataSet.Tables["rowset"].NewRow();
+            datarow.ItemArray = new object[] { "11", "The Original", MagicName, "Engineer", "One Microsoft Way", "Redmond", "WA", "98052", "USA" };
+            datarow.Table.Rows.Add(datarow);
 
-                    // Insert
-                    DataRow datarow = dataSet.Tables["rowset"].NewRow();
-                    datarow.ItemArray = new object[] { "11", "The Original", MagicName, "Engineer", "One Microsoft Way", "Redmond", "WA", "98052", "USA" };
-                    datarow.Table.Rows.Add(datarow);
+            adapter.Update(dataSet, tableName);
 
-                    adapter.Update(dataSet, _tempTable);
+            // Verify that set has one 'Magic' entry
+            VerifyUpdateRow(adapterVerify, dataSetVerify, 0, tableName);
 
-                    // Verify that set has one 'Magic' entry
-                    VerifyUpdateRow(adapterVerify, dataSetVerify, 0, _tempTable);
+            dataSet.AcceptChanges();
 
-                    dataSet.AcceptChanges();
+            // Update
+            datarow = dataSet.Tables["rowset"].Rows.Find("11");
+            datarow.BeginEdit();
+            datarow.ItemArray = new object[] { "11", "The New and Improved", MagicName, "reenignE", "Yaw Tfosorcim Eno", "Dnomder", "WA", "52098", "ASU" };
+            datarow.EndEdit();
 
-                    // Update
-                    datarow = dataSet.Tables["rowset"].Rows.Find("11");
-                    datarow.BeginEdit();
-                    datarow.ItemArray = new object[] { "11", "The New and Improved", MagicName, "reenignE", "Yaw Tfosorcim Eno", "Dnomder", "WA", "52098", "ASU" };
-                    datarow.EndEdit();
+            adapter.Update(dataSet, tableName);
 
-                    adapter.Update(dataSet, _tempTable);
+            // Verify that set has updated 'Magic' entry
+            VerifyUpdateRow(adapterVerify, dataSetVerify, 0, tableName);
 
-                    // Verify that set has updated 'Magic' entry
-                    VerifyUpdateRow(adapterVerify, dataSetVerify, 0, _tempTable);
+            dataSet.AcceptChanges();
 
-                    dataSet.AcceptChanges();
+            // Delete
+            dataSet.Tables["rowset"].Rows.Find("11").Delete();
+            adapter.Update(dataSet, tableName);
 
-                    // Delete
-                    dataSet.Tables["rowset"].Rows.Find("11").Delete();
-                    adapter.Update(dataSet, _tempTable);
+            // Verify that set is empty
+            VerifyUpdateRow(adapterVerify, dataSetVerify, 0, tableName);
 
-                    // Verify that set is empty
-                    VerifyUpdateRow(adapterVerify, dataSetVerify, 0, _tempTable);
-
-                    dataSet.AcceptChanges();
-                }
-                finally
-                {
-                    DataTestUtility.DropTable(conn, _tempTable);
-                }
-            }
+            dataSet.AcceptChanges();
         }
 
         // these next texts verify that 'bulk' operations work.  If each command type modifies more than three rows, then we do a Prep/Exec instead of
         // adhoc ExecuteSql.
-        // TODO Synapse: Remove Northwind dependency by creating required tables in setup.
+        // Synapse: The Employees fixture uses IMAGE and NTEXT, which dedicated SQL pools do not support.
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup), nameof(DataTestUtility.IsNotAzureSynapse))]
         public void BulkUpdateTest()
         {
-            using (SqlConnection conn = DataTestUtility.CreateConnection())
-            using (SqlCommand cmd = conn.CreateCommand())
-            using (SqlDataAdapter adapter = new SqlDataAdapter())
-            using (SqlDataAdapter adapterVerify = new SqlDataAdapter())
+            using SqlConnection conn = DataTestUtility.CreateConnection();
+            conn.Open();
+            using Table employees = Table.CreateNorthwindEmployees(conn);
+            string tableName = employees.Name;
+            using SqlDataAdapter adapter = new();
+            using SqlDataAdapter adapterVerify = new();
+
+            PrepareUpdateCommands(adapter, conn, tableName);
+
+            adapter.SelectCommand = new SqlCommand("SELECT EmployeeID, LastName, FirstName, Title, Address, City, Region, PostalCode, Country FROM " + tableName + " WHERE EmployeeID < 3", conn);
+            adapterVerify.SelectCommand = new SqlCommand("SELECT LastName, FirstName FROM " + tableName + " where FirstName='" + MagicName + "'", conn);
+
+            adapter.TableMappings.Add(tableName, "rowset");
+            adapterVerify.TableMappings.Add(tableName, "rowset");
+
+            DataSet dataSet = new DataSet();
+            adapter.FillSchema(dataSet, SchemaType.Mapped, tableName);
+
+            dataSet.Tables["rowset"].PrimaryKey = new DataColumn[] { dataSet.Tables["rowset"].Columns["EmployeeID"] };
+            adapter.Fill(dataSet, tableName);
+            dataSet.AcceptChanges();
+
+            // Verify that set is empty
+            DataSet dataSetVerify = new DataSet();
+            VerifyUpdateRow(adapterVerify, dataSetVerify, 0, tableName);
+
+            // Bulk Insert  (10 records)
+            DataRow datarow = null;
+            const int cOps = 5;
+            for (int i = 0; i < cOps * 2; i++)
             {
-                conn.Open();
-
-                cmd.CommandText = string.Format(_createTableQuery, _tempTable);
-                cmd.ExecuteNonQuery();
-                cmd.CommandText = "alter table " + _tempTable + " add constraint " + _tempKey + " primary key (EmployeeID)";
-                cmd.ExecuteNonQuery();
-
-                try
-                {
-                    PrepareUpdateCommands(adapter, conn, _tempTable);
-
-                    adapter.SelectCommand = new SqlCommand("SELECT EmployeeID, LastName, FirstName, Title, Address, City, Region, PostalCode, Country FROM " + _tempTable + " WHERE EmployeeID < 3", conn);
-                    adapterVerify.SelectCommand = new SqlCommand("SELECT LastName, FirstName FROM " + _tempTable + " where FirstName='" + MagicName + "'", conn);
-
-                    adapter.TableMappings.Add(_tempTable, "rowset");
-                    adapterVerify.TableMappings.Add(_tempTable, "rowset");
-
-                    DataSet dataSet = new DataSet();
-                    adapter.FillSchema(dataSet, SchemaType.Mapped, _tempTable);
-
-                    dataSet.Tables["rowset"].PrimaryKey = new DataColumn[] { dataSet.Tables["rowset"].Columns["EmployeeID"] };
-                    adapter.Fill(dataSet, _tempTable);
-                    dataSet.AcceptChanges();
-
-                    // Verify that set is empty
-                    DataSet dataSetVerify = new DataSet();
-                    VerifyUpdateRow(adapterVerify, dataSetVerify, 0, _tempTable);
-
-                    // Bulk Insert  (10 records)
-                    DataRow datarow = null;
-                    const int cOps = 5;
-                    for (int i = 0; i < cOps * 2; i++)
-                    {
-                        datarow = dataSet.Tables["rowset"].NewRow();
-                        string sid = "99999000" + i.ToString();
-                        datarow.ItemArray = new object[] { sid, "Bulk Insert" + i.ToString(), MagicName, "Engineer", "One Microsoft Way", "Redmond", "WA", "98052", "USA" };
-                        datarow.Table.Rows.Add(datarow);
-                    }
-                    adapter.Update(dataSet, _tempTable);
-
-                    // Verify that set has 10 'Magic' entries
-                    VerifyUpdateRow(adapterVerify, dataSetVerify, 10, _tempTable);
-                    dataSet.AcceptChanges();
-
-                    // Bulk Update (first 5)
-                    for (int i = 0; i < cOps; i++)
-                    {
-                        string sid = "99999000" + i.ToString();
-                        datarow = dataSet.Tables["rowset"].Rows.Find(sid);
-                        datarow.BeginEdit();
-                        datarow.ItemArray = new object[] { sid, "Bulk Update" + i.ToString(), MagicName, "reenignE", "Yaw Tfosorcim Eno", "Dnomder", "WA", "52098", "ASU" };
-                        datarow.EndEdit();
-                    }
-
-                    // Bulk Delete (last 5)
-                    for (int i = cOps; i < cOps * 2; i++)
-                    {
-                        string sid = "99999000" + i.ToString();
-                        dataSet.Tables["rowset"].Rows.Find(sid).Delete();
-                    }
-
-                    // now update the dataSet with the insert and delete changes
-                    adapter.Update(dataSet, _tempTable);
-
-                    // Verify that set has 5 'Magic' updated entries
-                    VerifyUpdateRow(adapterVerify, dataSetVerify, 5, _tempTable);
-                    dataSet.AcceptChanges();
-
-                    // clean up the remaining 5 rows
-                    for (int i = 0; i < cOps; i++)
-                    {
-                        string sid = "99999000" + i.ToString();
-                        dataSet.Tables["rowset"].Rows.Find(sid).Delete();
-                    }
-                    adapter.Update(dataSet, _tempTable);
-
-                    // Verify that set has no entries
-                    VerifyUpdateRow(adapterVerify, dataSetVerify, 0, _tempTable);
-                    dataSet.AcceptChanges();
-                }
-                finally
-                {
-                    DataTestUtility.DropTable(conn, _tempTable);
-                }
+                datarow = dataSet.Tables["rowset"].NewRow();
+                string sid = "99999000" + i.ToString();
+                datarow.ItemArray = new object[] { sid, "Bulk Insert" + i.ToString(), MagicName, "Engineer", "One Microsoft Way", "Redmond", "WA", "98052", "USA" };
+                datarow.Table.Rows.Add(datarow);
             }
+            adapter.Update(dataSet, tableName);
+
+            // Verify that set has 10 'Magic' entries
+            VerifyUpdateRow(adapterVerify, dataSetVerify, 10, tableName);
+            dataSet.AcceptChanges();
+
+            // Bulk Update (first 5)
+            for (int i = 0; i < cOps; i++)
+            {
+                string sid = "99999000" + i.ToString();
+                datarow = dataSet.Tables["rowset"].Rows.Find(sid);
+                datarow.BeginEdit();
+                datarow.ItemArray = new object[] { sid, "Bulk Update" + i.ToString(), MagicName, "reenignE", "Yaw Tfosorcim Eno", "Dnomder", "WA", "52098", "ASU" };
+                datarow.EndEdit();
+            }
+
+            // Bulk Delete (last 5)
+            for (int i = cOps; i < cOps * 2; i++)
+            {
+                string sid = "99999000" + i.ToString();
+                dataSet.Tables["rowset"].Rows.Find(sid).Delete();
+            }
+
+            // now update the dataSet with the insert and delete changes
+            adapter.Update(dataSet, tableName);
+
+            // Verify that set has 5 'Magic' updated entries
+            VerifyUpdateRow(adapterVerify, dataSetVerify, 5, tableName);
+            dataSet.AcceptChanges();
+
+            // clean up the remaining 5 rows
+            for (int i = 0; i < cOps; i++)
+            {
+                string sid = "99999000" + i.ToString();
+                dataSet.Tables["rowset"].Rows.Find(sid).Delete();
+            }
+            adapter.Update(dataSet, tableName);
+
+            // Verify that set has no entries
+            VerifyUpdateRow(adapterVerify, dataSetVerify, 0, tableName);
+            dataSet.AcceptChanges();
         }
 
         // Makes sure that we can refresh an identity column in the dataSet
@@ -1028,76 +1008,63 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         }
 
         // AutoGen test
-        // TODO Synapse: Remove Northwind dependency by creating required tables in setup.
+        // Synapse: The Employees fixture uses IMAGE and NTEXT, which dedicated SQL pools do not support.
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup), nameof(DataTestUtility.IsNotAzureSynapse))]
         public void AutoGenUpdateTest()
         {
-            using (SqlConnection conn = DataTestUtility.CreateConnection())
-            using (SqlCommand cmd = conn.CreateCommand())
-            using (SqlDataAdapter adapter = new SqlDataAdapter())
-            using (SqlDataAdapter adapterVerify = new SqlDataAdapter())
-            {
-                conn.Open();
+            using SqlConnection conn = DataTestUtility.CreateConnection();
+            conn.Open();
+            using Table employees = Table.CreateNorthwindEmployees(conn);
+            string tableName = employees.Name;
+            using SqlDataAdapter adapter = new();
+            using SqlDataAdapter adapterVerify = new();
 
-                cmd.CommandText = string.Format(_createTableQuery, _tempTable);
-                cmd.ExecuteNonQuery();
-                cmd.CommandText = "alter table " + _tempTable + " add constraint " + _tempKey + " primary key (EmployeeID)";
-                cmd.ExecuteNonQuery();
+            adapter.SelectCommand = new SqlCommand(string.Format("SELECT EmployeeID, LastName, FirstName, Title, Address, City, Region, PostalCode, Country from {0} where EmployeeID < 3", tableName), conn);
+            adapterVerify.SelectCommand = new SqlCommand("SELECT LastName, FirstName FROM " + tableName + " where FirstName='" + MagicName + "'", conn);
 
-                try
-                {
-                    adapter.SelectCommand = new SqlCommand(string.Format("SELECT EmployeeID, LastName, FirstName, Title, Address, City, Region, PostalCode, Country from {0} where EmployeeID < 3", _tempTable), conn);
-                    adapterVerify.SelectCommand = new SqlCommand("SELECT LastName, FirstName FROM " + _tempTable + " where FirstName='" + MagicName + "'", conn);
+            adapter.TableMappings.Add(tableName, "rowset");
+            adapterVerify.TableMappings.Add(tableName, "rowset");
 
-                    adapter.TableMappings.Add(_tempTable, "rowset");
-                    adapterVerify.TableMappings.Add(_tempTable, "rowset");
+            // FillSchema
+            DataSet dataSet = new DataSet();
+            VerifyFillSchemaResult(adapter.FillSchema(dataSet, SchemaType.Mapped, tableName), new string[] { "rowset" });
 
-                    // FillSchema
-                    DataSet dataSet = new DataSet();
-                    VerifyFillSchemaResult(adapter.FillSchema(dataSet, SchemaType.Mapped, _tempTable), new string[] { "rowset" });
+            adapter.Fill(dataSet, tableName);
 
-                    adapter.Fill(dataSet, _tempTable);
+            // Fill from Database
+            Assert.True(dataSet.Tables[0].Rows.Count == 2, "FAILED:  Fill after FillSchema should populate the dataSet with two rows!");
 
-                    // Fill from Database
-                    Assert.True(dataSet.Tables[0].Rows.Count == 2, "FAILED:  Fill after FillSchema should populate the dataSet with two rows!");
+            // Verify that set is empty
+            DataSet dataSetVerify = new DataSet();
+            VerifyUpdateRow(adapterVerify, dataSetVerify, 0, tableName);
 
-                    // Verify that set is empty
-                    DataSet dataSetVerify = new DataSet();
-                    VerifyUpdateRow(adapterVerify, dataSetVerify, 0, _tempTable);
+            SqlCommandBuilder builder = new SqlCommandBuilder(adapter);
 
-                    SqlCommandBuilder builder = new SqlCommandBuilder(adapter);
+            // Insert
+            DataRow datarow = dataSet.Tables["rowset"].NewRow();
+            datarow.ItemArray = new object[] { "11", "The Original", MagicName, "Engineer", "One Microsoft Way", "Redmond", "WA", "98052", "USA" };
+            datarow.Table.Rows.Add(datarow);
+            adapter.Update(dataSet, tableName);
 
-                    // Insert
-                    DataRow datarow = dataSet.Tables["rowset"].NewRow();
-                    datarow.ItemArray = new object[] { "11", "The Original", MagicName, "Engineer", "One Microsoft Way", "Redmond", "WA", "98052", "USA" };
-                    datarow.Table.Rows.Add(datarow);
-                    adapter.Update(dataSet, _tempTable);
+            // Verify that set has one 'Magic' entry
+            VerifyUpdateRow(adapterVerify, dataSetVerify, 0, tableName);
 
-                    // Verify that set has one 'Magic' entry
-                    VerifyUpdateRow(adapterVerify, dataSetVerify, 0, _tempTable);
+            // Update
+            datarow = dataSet.Tables["rowset"].Rows.Find("11");
+            datarow.BeginEdit();
+            datarow.ItemArray = new object[] { "11", "The New and Improved", MagicName, "reenignE", "Yaw Tfosorcim Eno", "Dnomder", "WA", "52098", "ASU" };
+            datarow.EndEdit();
+            adapter.Update(dataSet, tableName);
 
-                    // Update
-                    datarow = dataSet.Tables["rowset"].Rows.Find("11");
-                    datarow.BeginEdit();
-                    datarow.ItemArray = new object[] { "11", "The New and Improved", MagicName, "reenignE", "Yaw Tfosorcim Eno", "Dnomder", "WA", "52098", "ASU" };
-                    datarow.EndEdit();
-                    adapter.Update(dataSet, _tempTable);
+            // Verify that set has updated 'Magic' entry
+            VerifyUpdateRow(adapterVerify, dataSetVerify, 0, tableName);
 
-                    // Verify that set has updated 'Magic' entry
-                    VerifyUpdateRow(adapterVerify, dataSetVerify, 0, _tempTable);
+            // Delete
+            dataSet.Tables["rowset"].Rows.Find("11").Delete();
+            adapter.Update(dataSet, tableName);
 
-                    // Delete
-                    dataSet.Tables["rowset"].Rows.Find("11").Delete();
-                    adapter.Update(dataSet, _tempTable);
-
-                    // Verify that set is empty
-                    VerifyUpdateRow(adapterVerify, dataSetVerify, 0, _tempTable);
-                }
-                finally
-                {
-                    DataTestUtility.DropTable(conn, _tempTable);
-                }
-            }
+            // Verify that set is empty
+            VerifyUpdateRow(adapterVerify, dataSetVerify, 0, tableName);
         }
 
         // Synapse: Dynamic SQL generation is not supported against a SelectCommand that does not return any base table information.
@@ -1148,98 +1115,86 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         // These next tests verify that 'bulk' operations work.
         // If each command type modifies more than three rows, then we do a Prep/Exec instead of
         // adhoc ExecuteSql.
-        // TODO Synapse: Remove Northwind dependency nu creating required tables in setup.
+        // Synapse: The Employees fixture uses IMAGE and NTEXT, which dedicated SQL pools do not support.
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup), nameof(DataTestUtility.IsNotAzureSynapse))]
         public void AutoGenBulkUpdateTest()
         {
-            using (SqlConnection conn = DataTestUtility.CreateConnection())
-            using (SqlCommand cmd = conn.CreateCommand())
-            using (SqlDataAdapter adapter = new SqlDataAdapter())
-            using (SqlDataAdapter adapterVerify = new SqlDataAdapter())
+            using SqlConnection conn = DataTestUtility.CreateConnection();
+            conn.Open();
+            using Table employees = Table.CreateNorthwindEmployees(conn);
+            string tableName = employees.Name;
+            using SqlDataAdapter adapter = new();
+            using SqlDataAdapter adapterVerify = new();
+
+            adapter.SelectCommand = new SqlCommand("SELECT EmployeeID, LastName, FirstName, Title, Address, City, Region, PostalCode, Country FROM " + tableName + " WHERE EmployeeID < 3", conn);
+            adapterVerify.SelectCommand = new SqlCommand("SELECT LastName, FirstName FROM " + tableName + " where FirstName='" + MagicName + "'", conn);
+
+            adapter.TableMappings.Add(tableName, "rowset");
+            adapterVerify.TableMappings.Add(tableName, "rowset");
+
+            DataSet dataSet = new DataSet();
+            adapter.FillSchema(dataSet, SchemaType.Mapped, tableName);
+
+            dataSet.Tables["rowset"].PrimaryKey = new DataColumn[] { dataSet.Tables["rowset"].Columns["EmployeeID"] };
+            adapter.Fill(dataSet, tableName);
+
+            // Verify that set is empty
+            DataSet dataSetVerify = new DataSet();
+            VerifyUpdateRow(adapterVerify, dataSetVerify, 0, tableName);
+
+            SqlCommandBuilder builder = new SqlCommandBuilder(adapter);
+
+            // Bulk Insert  (10 records)
+            DataRow datarow = null;
+            const int cOps = 5;
+            for (int i = 0; i < cOps * 2; i++)
             {
-                conn.Open();
-
-                cmd.CommandText = string.Format(_createTableQuery, _tempTable);
-                cmd.ExecuteNonQuery();
-                cmd.CommandText = "alter table " + _tempTable + " add constraint " + _tempKey + " primary key (EmployeeID)";
-                cmd.ExecuteNonQuery();
-
-                try
-                {
-                    adapter.SelectCommand = new SqlCommand("SELECT EmployeeID, LastName, FirstName, Title, Address, City, Region, PostalCode, Country FROM " + _tempTable + " WHERE EmployeeID < 3", conn);
-                    adapterVerify.SelectCommand = new SqlCommand("SELECT LastName, FirstName FROM " + _tempTable + " where FirstName='" + MagicName + "'", conn);
-
-                    adapter.TableMappings.Add(_tempTable, "rowset");
-                    adapterVerify.TableMappings.Add(_tempTable, "rowset");
-
-                    DataSet dataSet = new DataSet();
-                    adapter.FillSchema(dataSet, SchemaType.Mapped, _tempTable);
-
-                    dataSet.Tables["rowset"].PrimaryKey = new DataColumn[] { dataSet.Tables["rowset"].Columns["EmployeeID"] };
-                    adapter.Fill(dataSet, _tempTable);
-
-                    // Verify that set is empty
-                    DataSet dataSetVerify = new DataSet();
-                    VerifyUpdateRow(adapterVerify, dataSetVerify, 0, _tempTable);
-
-                    SqlCommandBuilder builder = new SqlCommandBuilder(adapter);
-
-                    // Bulk Insert  (10 records)
-                    DataRow datarow = null;
-                    const int cOps = 5;
-                    for (int i = 0; i < cOps * 2; i++)
-                    {
-                        datarow = dataSet.Tables["rowset"].NewRow();
-                        string sid = "99999000" + i.ToString();
-                        datarow.ItemArray = new object[] { sid, "Bulk Insert" + i.ToString(), MagicName, "Engineer", "One Microsoft Way", "Redmond", "WA", "98052", "USA" };
-                        datarow.Table.Rows.Add(datarow);
-                    }
-                    adapter.Update(dataSet, _tempTable);
-                    // Verify that set has 10 'Magic' entries
-                    VerifyUpdateRow(adapterVerify, dataSetVerify, 10, _tempTable);
-                    dataSet.AcceptChanges();
-
-                    // Bulk Update (first 5)
-                    for (int i = 0; i < cOps; i++)
-                    {
-                        string sid = "99999000" + i.ToString();
-                        datarow = dataSet.Tables["rowset"].Rows.Find(sid);
-                        datarow.BeginEdit();
-                        datarow.ItemArray = new object[] { sid, "Bulk Update" + i.ToString(), MagicName, "reenignE", "Yaw Tfosorcim Eno", "Dnomder", "WA", "52098", "ASU" };
-                        datarow.EndEdit();
-                    }
-
-                    // Bulk Delete (last 5)
-                    for (int i = cOps; i < cOps * 2; i++)
-                    {
-                        string sid = "99999000" + i.ToString();
-                        dataSet.Tables["rowset"].Rows.Find(sid).Delete();
-                    }
-
-                    // now update the dataSet with the insert and delete changes
-                    adapter.Update(dataSet, _tempTable);
-                    // Verify that set has 5 'Magic' updated entries
-                    VerifyUpdateRow(adapterVerify, dataSetVerify, 5, _tempTable);
-
-                    // clean up the remaining 5 rows
-                    for (int i = 0; i < cOps; i++)
-                    {
-                        string sid = "99999000" + i.ToString();
-                        dataSet.Tables["rowset"].Rows.Find(sid).Delete();
-                    }
-                    adapter.Update(dataSet, _tempTable);
-                    // Verify that set has no entries
-                    VerifyUpdateRow(adapterVerify, dataSetVerify, 0, _tempTable);
-                }
-                finally
-                {
-                    DataTestUtility.DropTable(conn, _tempTable);
-                }
+                datarow = dataSet.Tables["rowset"].NewRow();
+                string sid = "99999000" + i.ToString();
+                datarow.ItemArray = new object[] { sid, "Bulk Insert" + i.ToString(), MagicName, "Engineer", "One Microsoft Way", "Redmond", "WA", "98052", "USA" };
+                datarow.Table.Rows.Add(datarow);
             }
+            adapter.Update(dataSet, tableName);
+            // Verify that set has 10 'Magic' entries
+            VerifyUpdateRow(adapterVerify, dataSetVerify, 10, tableName);
+            dataSet.AcceptChanges();
+
+            // Bulk Update (first 5)
+            for (int i = 0; i < cOps; i++)
+            {
+                string sid = "99999000" + i.ToString();
+                datarow = dataSet.Tables["rowset"].Rows.Find(sid);
+                datarow.BeginEdit();
+                datarow.ItemArray = new object[] { sid, "Bulk Update" + i.ToString(), MagicName, "reenignE", "Yaw Tfosorcim Eno", "Dnomder", "WA", "52098", "ASU" };
+                datarow.EndEdit();
+            }
+
+            // Bulk Delete (last 5)
+            for (int i = cOps; i < cOps * 2; i++)
+            {
+                string sid = "99999000" + i.ToString();
+                dataSet.Tables["rowset"].Rows.Find(sid).Delete();
+            }
+
+            // now update the dataSet with the insert and delete changes
+            adapter.Update(dataSet, tableName);
+            // Verify that set has 5 'Magic' updated entries
+            VerifyUpdateRow(adapterVerify, dataSetVerify, 5, tableName);
+
+            // clean up the remaining 5 rows
+            for (int i = 0; i < cOps; i++)
+            {
+                string sid = "99999000" + i.ToString();
+                dataSet.Tables["rowset"].Rows.Find(sid).Delete();
+            }
+            adapter.Update(dataSet, tableName);
+            // Verify that set has no entries
+            VerifyUpdateRow(adapterVerify, dataSetVerify, 0, tableName);
         }
 
-        // @TODO: Synapse: Remove dependency on northwind tables
         // @TODO: Split up these tests.
+        // Synapse: DeriveParameters calls sys.sp_procedure_params_100_managed. Support for this
+        // procedure and its @RETURN_VALUE metadata is unverified on dedicated SQL pools.
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup), nameof(DataTestUtility.IsNotAzureSynapse))]
         public void TestDeriveParameters()
         {
@@ -1247,21 +1202,9 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             {
                 connection.Open();
 
-                // - Create test sproc
                 const string sprocDefinition =
                     "(@Beginning_Date DATETIME, @Ending_Date DATETIME) " +
-                    "AS " +
-                    "SELECT" +
-                    "  Employees.Country," +
-                    "  Employees.LastName," +
-                    "  Employees.FirstName," +
-                    "  Orders.ShippedDate," +
-                    "  Orders.OrderID," +
-                    "  \"Order Subtotals\".Subtotal AS SaleAmount " +
-                    "FROM Employees" +
-                    "  INNER JOIN (Orders INNER JOIN \"Order Subtotals\" ON Orders.OrderID = \"Order Subtotals\".OrderID)" +
-                    "    ON Employees.EmployeeID = Orders.EmployeeID " +
-                    "WHERE Orders.ShippedDate BETWEEN @Beginning_Date AND @Ending_Date";
+                    "AS SELECT @Beginning_Date, @Ending_Date";
                 using StoredProcedure sproc = new StoredProcedure(connection, "at_deriveparams", sprocDefinition);
 
                 using (SqlCommand cmd = connection.CreateCommand())
@@ -1418,7 +1361,9 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             using SqlConnection connection = DataTestUtility.CreateConnection();
             connection.Open();
 
-            using SqlDataAdapter dataAdapter = new SqlDataAdapter("SELECT * FROM dbo.Customers", connection);
+            using Table customers = new(connection, "CommandBuilderCustomers",
+                "(CustomerID NCHAR(5) PRIMARY KEY, CompanyName NVARCHAR(40) NOT NULL)");
+            using SqlDataAdapter dataAdapter = new($"SELECT * FROM {customers.Name}", connection);
             using SqlCommandBuilder commandBuilder = new SqlCommandBuilder(dataAdapter);
 
             // Act
@@ -1528,7 +1473,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             }
         }
 
-        // Prepares the Insert, Update, and Delete command to test updating against Northwind.Employees
+        // Prepares the Insert, Update, and Delete command to test updating against the employee fixture
         private void PrepareUpdateCommands(SqlDataAdapter adapter, SqlConnection conn, string table)
         {
             // insert

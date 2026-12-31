@@ -33,11 +33,12 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
             using (SqlConnection dstConn = new SqlConnection(dstConstr))
             {
                 dstConn.Open();
+                using Table orders = Table.CreateNorthwindOrders(dstConn);
 
                 using Table dstTable = new Table(dstConn, "SqlBulkCopyTest_CopyWithEvent", "(orderid int, customerid nchar(5), rdate datetime, freight money, shipname nvarchar(40))");
 
                 using (SqlConnection srcConn = new SqlConnection(srcConstr))
-                using (SqlCommand srcCmd = new SqlCommand("select top 100 * from orders", srcConn))
+                using (SqlCommand srcCmd = new SqlCommand($"select top 100 * from {orders.Name}", srcConn))
                 {
                     srcConn.Open();
 

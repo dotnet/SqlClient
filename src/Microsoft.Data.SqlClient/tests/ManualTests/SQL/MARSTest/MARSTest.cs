@@ -3,7 +3,6 @@
 // See the LICENSE file in the project root for more information.
 
 using System;
-using System.Collections.Generic;
 using System.Data;
 using System.Reflection;
 using System.Threading;
@@ -18,39 +17,6 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
     public static class MARSTest
     {
         private static readonly string _connStr = (new SqlConnectionStringBuilder(DataTestUtility.TCPConnectionString) { MultipleActiveResultSets = true }).ConnectionString;
-
-        private static Dictionary<int, string> companyNames = new()
-        {
-            { 1, "Exotic Liquids" },
-            { 2, "New Orleans Cajun Delights" },
-            { 3, "Grandma Kelly's Homestead" },
-            { 4, "Tokyo Traders" },
-            { 5, "Cooperativa de Quesos 'Las Cabras'" },
-            { 6, "Mayumi's" },
-            { 7, "Pavlova, Ltd." },
-            { 8, "Specialty Biscuits, Ltd." },
-            { 9, "PB Knäckebröd AB" },
-            { 10, "Refrescos Americanas LTDA" },
-            { 11, "Heli Süßwaren GmbH & Co. KG" },
-            { 12, "Plutzer Lebensmittelgroßmärkte AG" },
-            { 13, "Nord-Ost-Fisch Handelsgesellschaft mbH" },
-            { 14, "Formaggi Fortini s.r.l." },
-            { 15, "Norske Meierier" },
-            { 16, "Bigfoot Breweries" },
-            { 17, "Svensk Sjöföda AB" },
-            { 18, "Aux joyeux ecclésiastiques" },
-            { 19, "New England Seafood Cannery" },
-            { 20, "Leka Trading" },
-            { 21, "Lyngbysild" },
-            { 22, "Zaanse Snoepfabriek" },
-            { 23, "Karkki Oy" },
-            { 24, "G'day, Mate" },
-            { 25, "Ma Maison" },
-            { 26, "Pasta Buttini s.r.l." },
-            { 27, "Escargots Nouveaux" },
-            { 28, "Gai pâturage" },
-            { 29, "Forêts d'érables" },
-        };
 
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup), nameof(DataTestUtility.IsNotAzureServer))]
         [PlatformSpecific(TestPlatforms.Windows)]
@@ -171,8 +137,9 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         {
             using SqlConnection con = new(_connStr);
             con.Open();
+            using Table orders = Table.CreateNorthwindOrders(con, rowCount: 830);
 
-            using SqlCommand com1 = new("select * from Orders", con);
+            using SqlCommand com1 = new($"select * from {orders.Name} ORDER BY OrderID", con);
             using SqlDataReader reader1 = await com1.ExecuteReaderAsync();
 
             int rows1 = 0;
@@ -186,7 +153,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             }
             Assert.Equal(415, rows1);
 
-            using SqlCommand com2 = new("select * from Orders", con);
+            using SqlCommand com2 = new($"select * from {orders.Name} ORDER BY OrderID", con);
             using SqlDataReader reader2 = await com2.ExecuteReaderAsync();
 
             int rows2 = 0;
@@ -262,12 +229,13 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         {
             using SqlConnection con = new(_connStr);
             con.Open();
+            using Table orders = Table.CreateNorthwindOrders(con, rowCount: 830);
 
-            using SqlCommand com1 = new("select * from Orders", con);
-            using SqlCommand com2 = new("select * from Orders", con);
-            using SqlCommand com3 = new("select * from Orders", con);
-            using SqlCommand com4 = new("select * from Orders", con);
-            using SqlCommand com5 = new("select * from Orders", con);
+            using SqlCommand com1 = new($"select * from {orders.Name}", con);
+            using SqlCommand com2 = new($"select * from {orders.Name}", con);
+            using SqlCommand com3 = new($"select * from {orders.Name}", con);
+            using SqlCommand com4 = new($"select * from {orders.Name}", con);
+            using SqlCommand com5 = new($"select * from {orders.Name}", con);
 
             Task result1 = com1.ExecuteNonQueryAsync();
             Task result2 = com2.ExecuteNonQueryAsync();
@@ -309,12 +277,13 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         {
             using SqlConnection con = new(_connStr);
             con.Open();
+            using Table orders = Table.CreateNorthwindOrders(con, rowCount: 830);
 
-            using SqlCommand com1 = new("select * from Orders", con);
-            using SqlCommand com2 = new("select * from Orders", con);
-            using SqlCommand com3 = new("select * from Orders", con);
-            using SqlCommand com4 = new("select * from Orders", con);
-            using SqlCommand com5 = new("select * from Orders", con);
+            using SqlCommand com1 = new($"select * from {orders.Name}", con);
+            using SqlCommand com2 = new($"select * from {orders.Name}", con);
+            using SqlCommand com3 = new($"select * from {orders.Name}", con);
+            using SqlCommand com4 = new($"select * from {orders.Name}", con);
+            using SqlCommand com5 = new($"select * from {orders.Name}", con);
 
             Task<SqlDataReader> result1 = com1.ExecuteReaderAsync();
             Task<SqlDataReader> result2 = com2.ExecuteReaderAsync();
@@ -423,12 +392,13 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         {
             using SqlConnection con = new(_connStr);
             con.Open();
+            using Table orders = Table.CreateNorthwindOrders(con, rowCount: 830);
 
-            using SqlCommand com1 = new("select * from Orders", con);
-            using SqlCommand com2 = new("select * from Orders", con);
-            using SqlCommand com3 = new("select * from Orders", con);
-            using SqlCommand com4 = new("select * from Orders", con);
-            using SqlCommand com5 = new("select * from Orders", con);
+            using SqlCommand com1 = new($"select * from {orders.Name}", con);
+            using SqlCommand com2 = new($"select * from {orders.Name}", con);
+            using SqlCommand com3 = new($"select * from {orders.Name}", con);
+            using SqlCommand com4 = new($"select * from {orders.Name}", con);
+            using SqlCommand com5 = new($"select * from {orders.Name}", con);
 
             Task<SqlDataReader> result1 = com1.ExecuteReaderAsync();
             Task<SqlDataReader> result2 = com2.ExecuteReaderAsync();
@@ -474,12 +444,13 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         {
             using SqlConnection con = new(_connStr);
             con.Open();
+            using Table orders = Table.CreateNorthwindOrders(con, rowCount: 830);
 
-            using SqlCommand com1 = new("select * from Orders", con);
-            using SqlCommand com2 = new("select * from Orders", con);
-            using SqlCommand com3 = new("select * from Orders", con);
-            using SqlCommand com4 = new("select * from Orders", con);
-            using SqlCommand com5 = new("select * from Orders", con);
+            using SqlCommand com1 = new($"select * from {orders.Name} ORDER BY OrderID", con);
+            using SqlCommand com2 = new($"select * from {orders.Name} ORDER BY OrderID", con);
+            using SqlCommand com3 = new($"select * from {orders.Name} ORDER BY OrderID", con);
+            using SqlCommand com4 = new($"select * from {orders.Name} ORDER BY OrderID", con);
+            using SqlCommand com5 = new($"select * from {orders.Name} ORDER BY OrderID", con);
 
             Task<SqlDataReader> result1 = com1.ExecuteReaderAsync();
             Task<SqlDataReader> result2 = com2.ExecuteReaderAsync();
@@ -536,10 +507,11 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         {
             using SqlConnection con = new(_connStr);
             con.Open();
+            using Table orders = Table.CreateNorthwindOrders(con, rowCount: 3);
 
-            using SqlCommand com1 = new("select * from Orders where OrderID = 10248", con);
-            using SqlCommand com2 = new("select * from Orders where OrderID = 10249", con);
-            using SqlCommand com3 = new("select * from Orders where OrderID = 10250", con);
+            using SqlCommand com1 = new($"select * from {orders.Name} where OrderID = 10248", con);
+            using SqlCommand com2 = new($"select * from {orders.Name} where OrderID = 10249", con);
+            using SqlCommand com3 = new($"select * from {orders.Name} where OrderID = 10250", con);
 
             Task<SqlDataReader> result1 = com1.ExecuteReaderAsync();
             Task<SqlDataReader> result2 = com2.ExecuteReaderAsync();
@@ -632,17 +604,29 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             using SqlConnection con = new(connectionString);
             await con.OpenAsync();
 
-            SqlCommand productsCommand = new("SELECT SupplierID FROM dbo.Products ORDER BY UnitsInStock", con);
+            using Table products = new(con, "MarsProducts", "(SupplierID INT NOT NULL, UnitsInStock INT NOT NULL)");
+            using Table suppliers = new(con, "MarsSuppliers", "(SupplierID INT PRIMARY KEY, CompanyName NVARCHAR(40))");
+            using (SqlCommand seed = new(
+                $"INSERT INTO {suppliers.Name} VALUES (1, N'Trail Supply'), (2, N'Mountain Goods'); " +
+                $"INSERT INTO {products.Name} VALUES (1, 10), (2, 20), (1, 30)", con))
+            {
+                seed.ExecuteNonQuery();
+            }
+
+            string[] expectedNames = { "Trail Supply", "Mountain Goods", "Trail Supply" };
+            int row = 0;
+            using SqlCommand productsCommand = new($"SELECT SupplierID FROM {products.Name} ORDER BY UnitsInStock", con);
             using SqlDataReader reader = await productsCommand.ExecuteReaderAsync();
 
             while (await reader.ReadAsync())
             {
                 int supplier = reader.GetInt32(0);
-                using SqlCommand getSupplierCommand = new("SELECT CompanyName FROM dbo.Suppliers WHERE SupplierID = @ID", con);
+                using SqlCommand getSupplierCommand = new($"SELECT CompanyName FROM {suppliers.Name} WHERE SupplierID = @ID", con);
                 getSupplierCommand.Parameters.Add(new SqlParameter("ID", SqlDbType.Int) { Value = supplier });
                 string name = (string)await getSupplierCommand.ExecuteScalarAsync();
-                Assert.Equal(companyNames[supplier], name);
+                Assert.Equal(expectedNames[row++], name);
             }
+            Assert.Equal(expectedNames.Length, row);
         }
 
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup), nameof(DataTestUtility.IsNotAzureSynapse))]

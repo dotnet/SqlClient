@@ -6,6 +6,7 @@ using System;
 using System.Data.Common;
 using Microsoft.Data.SqlClient.ManualTesting.Tests;
 using Microsoft.Data.SqlClient.TestCommon;
+using Microsoft.Data.SqlClient.TestCommon.DatabaseObjects;
 using Xunit;
 
 namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
@@ -22,9 +23,10 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
             using (SqlConnection dstConn = new SqlConnection(dstConstr))
             {
                 dstConn.Open();
+                using Table employees = Table.CreateNorthwindEmployees(dstConn);
 
                 using (SqlConnection srcConn = new SqlConnection(srcConstr))
-                using (SqlCommand srcCmd = new SqlCommand("select top 5 EmployeeID, LastName, FirstName from employees", srcConn))
+                using (SqlCommand srcCmd = new SqlCommand($"select top 5 EmployeeID, LastName, FirstName from {employees.Name}", srcConn))
                 {
                     srcConn.Open();
 

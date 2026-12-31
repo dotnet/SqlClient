@@ -14,7 +14,6 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
     [Trait("Set", "2")]
     public class CacheMetadata
     {
-        private static readonly string sourceTable = "employees";
         private static readonly string tableDefinition = "(col1 int, col2 nvarchar(20), col3 nvarchar(10))";
         private static readonly string sourceQueryTemplate = "select top 5 EmployeeID, LastName, FirstName from {0}";
 
@@ -24,11 +23,11 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
         {
             string srcConstr = DataTestUtility.TCPConnectionString;
             string dstConstr = DataTestUtility.TCPConnectionString;
-            string sourceQuery = string.Format(sourceQueryTemplate, sourceTable);
-
             using SqlConnection dstConn = new(dstConstr);
             using SqlCommand dstCmd = dstConn.CreateCommand();
             dstConn.Open();
+            using Table employees = Table.CreateNorthwindEmployees(dstConn);
+            string sourceQuery = string.Format(sourceQueryTemplate, employees.Name);
 
             using Table dstTable = new(dstConn, "SqlBulkCopyTest_CacheMetadata", tableDefinition);
 
@@ -70,7 +69,6 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
     [Trait("Set", "2")]
     public class CacheMetadataInvalidate
     {
-        private static readonly string sourceTable = "employees";
         private static readonly string tableDefinition = "(col1 int, col2 nvarchar(20), col3 nvarchar(10))";
         private static readonly string sourceQueryTemplate = "select top 5 EmployeeID, LastName, FirstName from {0}";
 
@@ -80,11 +78,11 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
         {
             string srcConstr = DataTestUtility.TCPConnectionString;
             string dstConstr = DataTestUtility.TCPConnectionString;
-            string sourceQuery = string.Format(sourceQueryTemplate, sourceTable);
-
             using SqlConnection dstConn = new(dstConstr);
             using SqlCommand dstCmd = dstConn.CreateCommand();
             dstConn.Open();
+            using Table employees = Table.CreateNorthwindEmployees(dstConn);
+            string sourceQuery = string.Format(sourceQueryTemplate, employees.Name);
 
             using Table dstTable = new(dstConn, "SqlBulkCopyTest_CacheMetadataInvalidate", tableDefinition);
 
@@ -118,7 +116,6 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
     [Trait("Set", "2")]
     public class CacheMetadataDestinationChange
     {
-        private static readonly string sourceTable = "employees";
         private static readonly string tableDefinition = "(col1 int, col2 nvarchar(20), col3 nvarchar(10))";
         private static readonly string sourceQueryTemplate = "select top 5 EmployeeID, LastName, FirstName from {0}";
 
@@ -128,11 +125,11 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
         {
             string srcConstr = DataTestUtility.TCPConnectionString;
             string dstConstr = DataTestUtility.TCPConnectionString;
-            string sourceQuery = string.Format(sourceQueryTemplate, sourceTable);
-
             using SqlConnection dstConn = new(dstConstr);
             using SqlCommand dstCmd = dstConn.CreateCommand();
             dstConn.Open();
+            using Table employees = Table.CreateNorthwindEmployees(dstConn);
+            string sourceQuery = string.Format(sourceQueryTemplate, employees.Name);
 
             using Table dstTable1 = new(dstConn, "SqlBulkCopyTest_CacheMetadataDstChange0", tableDefinition);
             using Table dstTable2 = new(dstConn, "SqlBulkCopyTest_CacheMetadataDstChange1", tableDefinition);
@@ -166,7 +163,6 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
     [Trait("Set", "2")]
     public class CacheMetadataWithoutFlag
     {
-        private static readonly string sourceTable = "employees";
         private static readonly string tableDefinition = "(col1 int, col2 nvarchar(20), col3 nvarchar(10))";
         private static readonly string sourceQueryTemplate = "select top 5 EmployeeID, LastName, FirstName from {0}";
 
@@ -176,11 +172,11 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
         {
             string srcConstr = DataTestUtility.TCPConnectionString;
             string dstConstr = DataTestUtility.TCPConnectionString;
-            string sourceQuery = string.Format(sourceQueryTemplate, sourceTable);
-
             using SqlConnection dstConn = new(dstConstr);
             using SqlCommand dstCmd = dstConn.CreateCommand();
             dstConn.Open();
+            using Table employees = Table.CreateNorthwindEmployees(dstConn);
+            string sourceQuery = string.Format(sourceQueryTemplate, employees.Name);
 
             using Table dstTable = new(dstConn, "SqlBulkCopyTest_CacheMetadataNoFlag", tableDefinition);
 
@@ -372,7 +368,6 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
     [Trait("Set", "2")]
     public class CacheMetadataAsync
     {
-        private static readonly string sourceTable = "employees";
         private static readonly string tableDefinition = "(col1 int, col2 nvarchar(20), col3 nvarchar(10))";
         private static readonly string sourceQueryTemplate = "select top 5 EmployeeID, LastName, FirstName from {0}";
 
@@ -389,11 +384,11 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
 
         private static async Task TestAsync(string srcConstr, string dstConstr)
         {
-            string sourceQuery = string.Format(sourceQueryTemplate, sourceTable);
-
             using SqlConnection dstConn = new(dstConstr);
             using SqlCommand dstCmd = dstConn.CreateCommand();
             dstConn.Open();
+            using Table employees = Table.CreateNorthwindEmployees(dstConn);
+            string sourceQuery = string.Format(sourceQueryTemplate, employees.Name);
 
             using Table dstTable = new(dstConn, "SqlBulkCopyTest_CacheMetadataAsync", tableDefinition);
 

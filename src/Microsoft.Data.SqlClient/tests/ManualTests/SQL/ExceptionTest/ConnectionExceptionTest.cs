@@ -18,7 +18,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         private const string badServer = "NotAServer";
         private const string sqlsvrBadConn = "A network-related or instance-specific error occurred while establishing a connection to SQL Server. The server was not found or was not accessible. Verify that the instance name is correct and that SQL Server is configured to allow remote connections.";
         private const string execReaderFailedMessage = "ExecuteReader requires an open and available Connection. The connection's current state is closed.";
-        private const string orderIdQuery = "select orderid from orders where orderid < 10250";
+        private const string probeQuery = "SELECT 1";
         private static bool IsNotKerberos() => DataTestUtility.IsKerberosTest != true;
 
         [ActiveIssue("https://github.com/dotnet/SqlClient/issues/3031")]
@@ -82,7 +82,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             {
                 using (SqlCommand command = sqlConnection.CreateCommand())
                 {
-                    command.CommandText = orderIdQuery;
+                    command.CommandText = probeQuery;
                     VerifyConnectionFailure<InvalidOperationException>(() => command.ExecuteReader(), execReaderFailedMessage);
                 }
             }
@@ -110,7 +110,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             SqlConnectionStringBuilder badBuilder = new SqlConnectionStringBuilder(builder.ConnectionString) { DataSource = badServer, ConnectTimeout = 1 };
             using (var sqlConnection = new SqlConnection(badBuilder.ConnectionString))
             {
-                using (SqlCommand command = new SqlCommand(orderIdQuery, sqlConnection))
+                using (SqlCommand command = new SqlCommand(probeQuery, sqlConnection))
                 {
                     VerifyConnectionFailure<InvalidOperationException>(() => command.ExecuteReader(), execReaderFailedMessage);
                 }
@@ -192,7 +192,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                 sqlConnection.Open();
                 using (SqlCommand command = sqlConnection.CreateCommand())
                 {
-                    command.CommandText = orderIdQuery;
+                    command.CommandText = probeQuery;
                     command.ExecuteReader();
                 }
             }

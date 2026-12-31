@@ -18,14 +18,12 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
         {
             string srcConstr = DataTestUtility.TCPConnectionString;
             string dstConstr = DataTestUtility.TCPConnectionString;
-            string sourceTable = "employees";
-            string sourceQueryTemplate = "select top 5 EmployeeID, LastName, FirstName from {0}";
-            string sourceQuery = string.Format(sourceQueryTemplate, sourceTable);
-
             using (SqlConnection dstConn = new SqlConnection(dstConstr))
             using (SqlCommand dstCmd = dstConn.CreateCommand())
             {
                 dstConn.Open();
+                using Table employees = Table.CreateNorthwindEmployees(dstConn);
+                string sourceQuery = $"select top 5 EmployeeID, LastName, FirstName from {employees.Name}";
 
                 // Dropping a table also drops the triggers defined on it, so the trigger below
                 //   needs no separate cleanup. dstTable is declared last so that it - and its

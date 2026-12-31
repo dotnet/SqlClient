@@ -4,6 +4,7 @@
 
 using System;
 using Microsoft.Data.SqlClient.TestCommon;
+using Microsoft.Data.SqlClient.TestCommon.DatabaseObjects;
 using Xunit;
 
 namespace Microsoft.Data.SqlClient.ManualTesting.Tests
@@ -12,27 +13,19 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
     public static class ParallelTransactionsTest
     {
         #region <<Basic Parallel Test>>
-        // TODO Synapse: Remove dependency from Northwind database
+        // Synapse: The Employees fixture uses IMAGE and NTEXT, which dedicated SQL pools do not support.
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup), nameof(DataTestUtility.IsNotAzureSynapse))]
         public static void BasicParallelTest_shouldThrowsUnsupported()
         {
             string connectionString = DataTestUtility.TCPConnectionString;
             string expectedErrorMessage = SystemDataResourceManager.Instance.ADP_ParallelTransactionsNotSupported(typeof(SqlConnection).Name);
-            string tempTableName = "";
-            try
-            {
-                tempTableName = CreateTempTable(connectionString);
-                AssertUtilities.Throws<InvalidOperationException>(
-                    () => { BasicParallelTest(connectionString, tempTableName); },
-                    expectedErrorMessage);
-            }
-            finally
-            {
-                if (!string.IsNullOrEmpty(tempTableName))
-                {
-                    DropTempTable(connectionString, tempTableName);
-                }
-            }
+            using SqlConnection connection = new(connectionString);
+            connection.Open();
+            using Table employees = Table.CreateNorthwindEmployees(connection);
+
+            AssertUtilities.Throws<InvalidOperationException>(
+                () => BasicParallelTest(connectionString, employees.Name),
+                expectedErrorMessage);
         }
 
         private static void BasicParallelTest(string connectionString, string tempTableName)
@@ -65,27 +58,19 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         #endregion
 
         #region <<MultipleExecutesInSameTransactionTest>>
-        // Synapse: Remove dependency from Northwind database
+        // Synapse: The Employees fixture uses IMAGE and NTEXT, which dedicated SQL pools do not support.
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup), nameof(DataTestUtility.IsNotAzureSynapse))]
         public static void MultipleExecutesInSameTransactionTest_shouldThrowsUnsupported()
         {
             string connectionString = DataTestUtility.TCPConnectionString;
             string expectedErrorMessage = SystemDataResourceManager.Instance.ADP_ParallelTransactionsNotSupported(typeof(SqlConnection).Name);
-            string tempTableName = "";
-            try
-            {
-                tempTableName = CreateTempTable(connectionString);
-                AssertUtilities.Throws<InvalidOperationException>(
-                    () => { MultipleExecutesInSameTransactionTest(connectionString, tempTableName); },
-                    expectedErrorMessage);
-            }
-            finally
-            {
-                if (!string.IsNullOrEmpty(tempTableName))
-                {
-                    DropTempTable(connectionString, tempTableName);
-                }
-            }
+            using SqlConnection connection = new(connectionString);
+            connection.Open();
+            using Table employees = Table.CreateNorthwindEmployees(connection);
+
+            AssertUtilities.Throws<InvalidOperationException>(
+                () => MultipleExecutesInSameTransactionTest(connectionString, employees.Name),
+                expectedErrorMessage);
         }
 
         private static void MultipleExecutesInSameTransactionTest(string connectionString, string tempTableName)
@@ -126,44 +111,5 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             }
         }
         #endregion
-
-        private static string CreateTempTable(string connectionString)
-        {
-            var uniqueKey = string.Format("{0}_{1}_{2}", Environment.GetEnvironmentVariable("ComputerName"), Environment.TickCount, Guid.NewGuid()).Replace("-", "_");
-            var tempTableName = "TEMP_" + uniqueKey;
-            using (var conn = new SqlConnection(connectionString))
-            {
-                conn.Open();
-                using SqlCommand cmd = new SqlCommand(string.Format("SELECT EmployeeID, LastName, FirstName, Title, Address, City, Region, PostalCode, Country into {0} from Employees", tempTableName), conn);
-                cmd.ExecuteNonQuery();
-                cmd.CommandText = string.Format("alter table {0} add constraint EmployeeID_{1} primary key (EmployeeID)", tempTableName, uniqueKey);
-                cmd.ExecuteNonQuery();
-            }
-
-            return tempTableName;
-        }
-
-        /// <remarks>
-        /// Best-effort: both callers invoke this from a <c>finally</c>, so a throw here would surface
-        /// in place of the failure that is already propagating and hide the real test result. The
-        /// table is named on failure so the leak stays attributable.
-        /// </remarks>
-        private static void DropTempTable(string connectionString, string tempTableName)
-        {
-            try
-            {
-                using (SqlConnection con1 = new SqlConnection(connectionString))
-                {
-                    con1.Open();
-                    using SqlCommand cmd = new SqlCommand(
-                        string.Format("IF (OBJECT_ID('{0}') IS NOT NULL) DROP TABLE {0}", tempTableName), con1);
-                    cmd.ExecuteNonQuery();
-                }
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"Failed to drop temp table '{tempTableName}'; it may be orphaned in the test database. {ex}");
-            }
-        }
     }
 }

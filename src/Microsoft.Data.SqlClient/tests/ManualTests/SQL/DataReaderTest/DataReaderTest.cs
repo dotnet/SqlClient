@@ -376,11 +376,11 @@ deallocate c";
 
             using (var conn = DataTestUtility.CreateConnection())
             {
-                using (var cmd = new SqlCommand("SELECT EmployeeID,LastName,FirstName,Title,TitleOfCourtesy,BirthDate,HireDate,Address,City,Region,PostalCode,Country,HomePhone,Extension,Photo,Notes,ReportsTo,PhotoPath FROM Employees WHERE ReportsTo = @p0 OR (ReportsTo IS NULL AND @p0 IS NULL)", conn))
+                conn.Open();
+                using Table employees = Table.CreateNorthwindEmployees(conn);
+                using (var cmd = new SqlCommand($"SELECT EmployeeID,LastName,FirstName,Title,TitleOfCourtesy,BirthDate,HireDate,Address,City,Region,PostalCode,Country,HomePhone,Extension,Photo,Notes,ReportsTo,PhotoPath FROM {employees.Name} WHERE ReportsTo = @p0 OR (ReportsTo IS NULL AND @p0 IS NULL)", conn))
                 {
                     cmd.Parameters.AddWithValue("@p0", 5);
-
-                    conn.Open();
 
                     using (var reader = cmd.ExecuteReader())
                     {
@@ -409,11 +409,11 @@ deallocate c";
 
             using (var conn = DataTestUtility.CreateConnection())
             {
-                using (var cmd = new SqlCommand("SELECT EmployeeID,LastName,FirstName,Title,TitleOfCourtesy,BirthDate,HireDate,Address,City,Region,PostalCode,Country,HomePhone,Extension,Photo,Notes,ReportsTo,PhotoPath FROM Employees WHERE ReportsTo = @p0 OR (ReportsTo IS NULL AND @p0 IS NULL)", conn))
+                await conn.OpenAsync();
+                using Table employees = Table.CreateNorthwindEmployees(conn);
+                using (var cmd = new SqlCommand($"SELECT EmployeeID,LastName,FirstName,Title,TitleOfCourtesy,BirthDate,HireDate,Address,City,Region,PostalCode,Country,HomePhone,Extension,Photo,Notes,ReportsTo,PhotoPath FROM {employees.Name} WHERE ReportsTo = @p0 OR (ReportsTo IS NULL AND @p0 IS NULL)", conn))
                 {
                     cmd.Parameters.AddWithValue("@p0", 5);
-
-                    await conn.OpenAsync();
 
                     using (var reader = await cmd.ExecuteReaderAsync())
                     {
@@ -442,11 +442,11 @@ deallocate c";
 
             using (var conn = DataTestUtility.CreateConnection())
             {
-                using (var cmd = new SqlCommand("SELECT EmployeeID,LastName,FirstName,Title,TitleOfCourtesy,BirthDate,HireDate,Address,City,Region,PostalCode,Country,HomePhone,Extension,convert(image,NULL) as Photo,Notes,ReportsTo,PhotoPath FROM Employees WHERE ReportsTo = @p0 OR (ReportsTo IS NULL AND @p0 IS NULL)", conn))
+                await conn.OpenAsync();
+                using Table employees = Table.CreateNorthwindEmployees(conn);
+                using (var cmd = new SqlCommand($"SELECT EmployeeID,LastName,FirstName,Title,TitleOfCourtesy,BirthDate,HireDate,Address,City,Region,PostalCode,Country,HomePhone,Extension,convert(image,NULL) as Photo,Notes,ReportsTo,PhotoPath FROM {employees.Name} WHERE ReportsTo = @p0 OR (ReportsTo IS NULL AND @p0 IS NULL)", conn))
                 {
                     cmd.Parameters.AddWithValue("@p0", 5);
-
-                    await conn.OpenAsync();
 
                     using (var reader = await cmd.ExecuteReaderAsync())
                     {

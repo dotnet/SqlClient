@@ -61,9 +61,10 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
             SqlDataAdapter adapter;
 
             using (SqlConnection srcConn = new SqlConnection(srcConstr))
-            using (SqlCommand srcCmd = new SqlCommand("select top 20 * from orders", srcConn))
             {
                 srcConn.Open();
+                using Table orders = Table.CreateNorthwindOrders(srcConn);
+                using SqlCommand srcCmd = new SqlCommand($"select top 20 * from {orders.Name}", srcConn);
 
                 dataset = new DataSet("MyDataSet");
                 adapter = new SqlDataAdapter(srcCmd);

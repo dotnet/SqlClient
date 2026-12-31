@@ -14,19 +14,19 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
     [Trait("Set", "2")]
     public class OrderHintMissingTargetColumn
     {
-        private static readonly string sourceTable = "Customers";
         private static readonly string sourceQueryTemplate = "SELECT CustomerID, CompanyName, ContactName FROM {0}";
 
-        // Synapse: Remove dependency on Northwind database.
+        // Synapse: The order-hint source fixture uses an enforced primary key and a multi-row VALUES insert.
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup), nameof(DataTestUtility.IsNotAzureSynapse))]
         public void Test()
         {
             string connStr = DataTestUtility.TCPConnectionString;
-            string sourceQuery = string.Format(sourceQueryTemplate, sourceTable);
 
             using (SqlConnection dstConn = new SqlConnection(connStr))
             {
                 dstConn.Open();
+                using Table source = Helpers.CreateOrderHintSource(dstConn);
+                string sourceQuery = string.Format(sourceQueryTemplate, source.Name);
 
                 const string dstTableColumns = $"(" +
                                                $"  CustomerID NVARCHAR(50)," +

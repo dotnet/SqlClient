@@ -55,11 +55,12 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
                 ") ON [PRIMARY]");
 
                 using (SqlConnection srcConn = new SqlConnection(srcConstr))
-                using (SqlCommand customerCmd = new SqlCommand("SELECT CustomerID from Customers", srcConn))
                 {
                     srcConn.Open();
+                    using Table orders = Table.CreateNorthwindOrders(srcConn, rowCount: 830);
 
-                    // First copy the customer ID list across
+                    // Copy the customer keys referenced by the source orders.
+                    using SqlCommand customerCmd = new($"SELECT DISTINCT CustomerID FROM {orders.Name}", srcConn);
                     using (DbDataReader reader = customerCmd.ExecuteReader())
                     {
                         using (SqlBulkCopy bulkcopy = new SqlBulkCopy(dstConn))
@@ -69,7 +70,7 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
                         }
                     }
 
-                    using SqlCommand srcCmd = new SqlCommand("select * from orders", srcConn);
+                    using SqlCommand srcCmd = new SqlCommand($"select * from {orders.Name}", srcConn);
                     using (DbDataReader reader = srcCmd.ExecuteReader())
                     {
 

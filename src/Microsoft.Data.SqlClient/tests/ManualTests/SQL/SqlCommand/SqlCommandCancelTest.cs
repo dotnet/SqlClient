@@ -8,6 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Data.SqlClient.TestCommon;
 using Microsoft.Data.SqlClient.Tests.Common;
+using Microsoft.Data.SqlClient.TestCommon.DatabaseObjects;
 using Xunit;
 
 namespace Microsoft.Data.SqlClient.ManualTesting.Tests
@@ -19,7 +20,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         private static readonly string tcp_connStr = (new SqlConnectionStringBuilder(DataTestUtility.TCPConnectionString) { PacketSize = 512 }).ConnectionString;
         private static readonly string np_connStr = (new SqlConnectionStringBuilder(DataTestUtility.NPConnectionString) { PacketSize = 512 }).ConnectionString;
 
-        // Synapse: Remove dependency on Northwind database + WAITFOR not supported + ';' not supported
+        // Synapse: Dedicated SQL pools do not support the WAITFOR DELAY used to hold the command open.
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup), nameof(DataTestUtility.IsNotAzureSynapse))]
         public static void PlainCancelTest_Tcp() =>
             PlainCancel(tcp_connStr);
@@ -29,7 +30,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         public static void PlainCancelTest_NamedPipe() =>
             PlainCancel(np_connStr);
 
-        // Synapse: Remove dependency on Northwind database + WAITFOR not supported + ';' not supported
+        // Synapse: Dedicated SQL pools do not support the WAITFOR DELAY used to hold the command open.
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup), nameof(DataTestUtility.IsNotAzureSynapse))]
         public static void PlainCancelTest_TcpMars() =>
             PlainCancel((new SqlConnectionStringBuilder(tcp_connStr) { MultipleActiveResultSets = true }).ConnectionString);
@@ -39,7 +40,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         public static void PlainCancelTest_NamedPipeMars() =>
             PlainCancel((new SqlConnectionStringBuilder(np_connStr) { MultipleActiveResultSets = true }).ConnectionString);
 
-        // Synapse: Remove dependency on Northwind database + WAITFOR not supported + ';' not supported
+        // Synapse: Dedicated SQL pools do not support the WAITFOR DELAY used to hold the command open.
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup), nameof(DataTestUtility.IsNotAzureSynapse))]
         public static void PlainCancelTestAsync_Tcp() =>
             PlainCancelAsync(tcp_connStr);
@@ -49,7 +50,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         public static void PlainCancelTestAsync_NamedPipe() =>
             PlainCancelAsync(np_connStr);
 
-        // Synapse: Remove dependency from Northwind database + WAITFOR not supported + ';' not supported.
+        // Synapse: Dedicated SQL pools do not support the WAITFOR DELAY used to hold the command open.
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup), nameof(DataTestUtility.IsNotAzureSynapse))]
         public static void PlainCancelTestAsync_TcpMars() =>
             PlainCancelAsync((new SqlConnectionStringBuilder(tcp_connStr) { MultipleActiveResultSets = true }).ConnectionString);
@@ -62,9 +63,11 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         private static void PlainCancel(string connString)
         {
             using (SqlConnection conn = new SqlConnection(connString))
-            using (SqlCommand cmd = new SqlCommand("select * from dbo.Orders; waitfor delay '00:00:10'; select * from dbo.Orders", conn))
             {
                 conn.Open();
+                using Table orders = Table.CreateNorthwindOrders(conn, rowCount: 830);
+                using SqlCommand cmd = new(
+                    $"select * from {orders.Name}; waitfor delay '00:00:10'; select * from {orders.Name}", conn);
                 using (SqlDataReader reader = cmd.ExecuteReader())
                 {
                     cmd.Cancel();
@@ -78,9 +81,11 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         private static void PlainCancelAsync(string connString)
         {
             using (SqlConnection conn = new SqlConnection(connString))
-            using (SqlCommand cmd = new SqlCommand("select * from dbo.Orders; waitfor delay '00:00:10'; select * from dbo.Orders", conn))
             {
                 conn.Open();
+                using Table orders = Table.CreateNorthwindOrders(conn, rowCount: 830);
+                using SqlCommand cmd = new(
+                    $"select * from {orders.Name}; waitfor delay '00:00:10'; select * from {orders.Name}", conn);
                 Task<SqlDataReader> readerTask = cmd.ExecuteReaderAsync();
                 AssertUtilities.Throws<SqlException>(
                     () =>
@@ -95,7 +100,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             }
         }
 
-        // Synapse: Remove dependency from Northwind database + WAITFOR not supported + ';' not supported.
+        // Synapse: Dedicated SQL pools do not support the WAITFOR DELAY used to hold the command open.
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup), nameof(DataTestUtility.IsNotAzureServer))]
         public static void MultiThreadedCancel_TcpSync() =>
             MultiThreadedCancel(tcp_connStr, false);
@@ -105,7 +110,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         public static void MultiThreadedCancel_NamedPipeSync() =>
             MultiThreadedCancel(np_connStr, false);
 
-        // Synapse: Remove dependency from Northwind database + WAITFOR not supported + ';' not supported.
+        // Synapse: Dedicated SQL pools do not support the WAITFOR DELAY used to hold the command open.
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup), nameof(DataTestUtility.IsNotAzureSynapse))]
         public static void MultiThreadedCancel_TcpAsync() =>
             MultiThreadedCancel(tcp_connStr, true);
@@ -263,9 +268,10 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             using (SqlConnection con = new SqlConnection(constr))
             {
                 con.Open();
+                using Table orders = Table.CreateNorthwindOrders(con, rowCount: 830);
                 using (var command = con.CreateCommand())
                 {
-                    command.CommandText = "select * from orders; waitfor delay '00:00:08'; select * from customers";
+                    command.CommandText = $"select * from {orders.Name}; waitfor delay '00:00:08'; select 1";
 
                     Barrier threadsReady = new Barrier(2);
                     object state = new Tuple<bool, SqlCommand, Barrier>(async, command, threadsReady);
@@ -292,7 +298,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             using SqlCommand command = new SqlCommand();
             command.CommandTimeout = 1;
             command.CommandText = @"WAITFOR DELAY '00:01:00';" +
-                                  @"SELECT * FROM customers";
+                                  @"SELECT 1";
             command.CommandType = CommandType.Text;
             command.Connection = connection;
 

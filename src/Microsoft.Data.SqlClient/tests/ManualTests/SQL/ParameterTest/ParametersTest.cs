@@ -171,20 +171,26 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             da.Update(dt);
         }
 
-        // TODO Synapse: Remove dependency on Northwind database
+        // Synapse: The customer fixture uses an enforced primary key and a multi-row VALUES insert.
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup), nameof(DataTestUtility.IsNotAzureSynapse))]
         public static void Test_SqlParameter_Constructor()
         {
             using var conn = new SqlConnection(s_connString);
+            conn.Open();
+            using Table customers = new(conn, "ParameterCustomers", "(CustomerID NCHAR(5) PRIMARY KEY, ContactTitle NVARCHAR(30))");
+            using (SqlCommand seed = new($"INSERT INTO {customers.Name} VALUES (N'C0001', N'Owner'), (N'C0002', N'Buyer')", conn))
+            {
+                seed.ExecuteNonQuery();
+            }
             using var dataTable = new DataTable();
             using var adapter = new SqlDataAdapter
             {
-                SelectCommand = new SqlCommand("SELECT CustomerID, ContactTitle FROM dbo.Customers WHERE ContactTitle = @ContactTitle", conn)
+                SelectCommand = new SqlCommand($"SELECT CustomerID, ContactTitle FROM {customers.Name} WHERE ContactTitle = @ContactTitle", conn)
             };
             var selectParam = new SqlParameter("@ContactTitle", SqlDbType.NVarChar, 30, ParameterDirection.Input, true, 0, 0, "ContactTitle", DataRowVersion.Current, "Owner");
             adapter.SelectCommand.Parameters.Add(selectParam);
 
-            adapter.UpdateCommand = new SqlCommand("UPDATE dbo.Customers SET ContactTitle = @ContactTitle WHERE CustomerID = @CustomerID", conn);
+            adapter.UpdateCommand = new SqlCommand($"UPDATE {customers.Name} SET ContactTitle = @ContactTitle WHERE CustomerID = @CustomerID", conn);
             var titleParam = new SqlParameter("@ContactTitle", SqlDbType.NVarChar, 30, ParameterDirection.Input, true, 0, 0, "ContactTitle", DataRowVersion.Current, null);
             var idParam = new SqlParameter("@CustomerID", SqlDbType.NChar, 5, ParameterDirection.Input, false, 0, 0, "CustomerID", DataRowVersion.Current, null);
             adapter.UpdateCommand.Parameters.Add(titleParam);
@@ -194,13 +200,14 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             object titleData = dataTable.Rows[0]["ContactTitle"];
             Assert.Equal("Owner", (string)titleData);
 
-            titleData = "Test Data";
-            adapter.Update(dataTable);
+            dataTable.Rows[0]["ContactTitle"] = "Test Data";
+            Assert.Equal(1, adapter.Update(dataTable));
+            dataTable.Clear();
+            selectParam.Value = "Test Data";
             adapter.Fill(dataTable);
-            Assert.Equal("Test Data", (string)titleData);
-
-            titleData = "Owner";
-            adapter.Update(dataTable);
+            Assert.Single(dataTable.Rows);
+            Assert.Equal("C0001", dataTable.Rows[0]["CustomerID"]);
+            Assert.Equal("Test Data", dataTable.Rows[0]["ContactTitle"]);
         }
 
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup))]

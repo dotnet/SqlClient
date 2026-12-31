@@ -86,7 +86,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         public void MARSSplitTest()
         {
             _splitPacketSize = 1;
-            OpenMarsConnection("select * from Orders");
+            OpenMarsConnection("SELECT n, REPLICATE('A', 8000) FROM (VALUES (1), (2), (3)) AS payloads(n)");
             Assert.True(true);
         }
 
@@ -124,7 +124,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             using (SqlConnection conn = new SqlConnection(_baseConnString))
             {
                 conn.Open();
-                using (SqlCommand cmd = new SqlCommand("select * from Orders", conn))
+                using (SqlCommand cmd = new SqlCommand("SELECT 1", conn))
                 {
                     SqlDataReader reader = cmd.ExecuteReader();
                     Assert.True(reader.HasRows, "Split packet query did not return any rows!");

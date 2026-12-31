@@ -23,12 +23,11 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
             string dstConstr = DataTestUtility.TCPConnectionString;
 #if DEBUG
             string tableDefinition = "(col1 int, col2 nvarchar(20), col3 nvarchar(10), col4 varchar(8000))";
-            string sourceQuery = "select EmployeeID, LastName, FirstName, REPLICATE('a', 8000) from employees";
-
             using (SqlConnection dstConn = new SqlConnection(dstConstr))
             {
                 dstConn.Open();
-
+                using Table employees = Table.CreateNorthwindEmployees(dstConn);
+                string sourceQuery = $"select EmployeeID, LastName, FirstName, REPLICATE('a', 8000) from {employees.Name}";
 
                 using Table dstTable = new(dstConn, "SqlBulkCopyTest_AsyncTest7", tableDefinition);
 

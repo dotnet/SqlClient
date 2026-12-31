@@ -15,9 +15,7 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
     [Trait("Set", "2")]
     public class CopyAllFromReader
     {
-        private static readonly string sourceTable = "employees";
         private const string TableDefinition = "(col1 int, col2 nvarchar(20), col3 nvarchar(10))";
-        private static readonly string sourceQueryTemplate = "select top 5 EmployeeID, LastName, FirstName from {0}";
         /// <summary>Verifies default mappings omit the unused alias query on both server types.</summary>
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup), nameof(DataTestUtility.IsNotAzureServer))]
         public void Test()
@@ -27,11 +25,12 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
             string dstConstr = DataTestUtility.TCPConnectionString;
             Debug.Assert((int)SqlBulkCopyOptions.UseInternalTransaction == 1 << 5, "Compiler screwed up the options");
 
-            string sourceQuery = string.Format(sourceQueryTemplate, sourceTable);
-
             using (SqlConnection dstConn = new SqlConnection(dstConstr))
             {
                 dstConn.Open();
+                using Table employees = Table.CreateNorthwindEmployees(dstConn);
+                string sourceQuery = $"select top 5 EmployeeID, LastName, FirstName from {employees.Name}";
+
                 using Table dstTable = new Table(dstConn, "SqlBulkCopyTest_CopyAllFromReader", TableDefinition);
 
                 using (SqlConnection srcConn = new SqlConnection(srcConstr))

@@ -6,6 +6,7 @@ using System;
 using System.Data.Common;
 using Microsoft.Data.SqlClient.ManualTesting.Tests;
 using Microsoft.Data.SqlClient.TestCommon;
+using Microsoft.Data.SqlClient.TestCommon.DatabaseObjects;
 using Xunit;
 
 namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
@@ -13,25 +14,25 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
     [Trait("Set", "2")]
     public class OrderHintDuplicateColumn
     {
-        private static readonly string sourceTable = "Customers";
         private static readonly string initialQueryTemplate = "create table {0} (CustomerID nvarchar(50), CompanyName nvarchar(50), ContactName nvarchar(50))";
         private static readonly string sourceQueryTemplate = "SELECT CustomerID, CompanyName, ContactName FROM {0}";
         private static readonly string getRowCountQueryTemplate = "SELECT COUNT(*) FROM {0}";
 
-        // Synapse: Remove dependency on Northwind database.
+        // Synapse: The order-hint source fixture uses an enforced primary key and a multi-row VALUES insert.
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup), nameof(DataTestUtility.IsNotAzureSynapse))]
         public void Test()
         {
             string connStr = DataTestUtility.TCPConnectionString;
             string dstTable = NameUtilities.GenerateShortName("SqlBulkCopyTest_OrderHintDuplicateColumn", escape: false);
             string initialQuery = string.Format(initialQueryTemplate, dstTable);
-            string sourceQuery = string.Format(sourceQueryTemplate, sourceTable);
-            string getRowCountQuery = string.Format(getRowCountQueryTemplate, sourceTable);
 
             using (SqlConnection dstConn = new SqlConnection(connStr))
             using (SqlCommand dstCmd = dstConn.CreateCommand())
             {
                 dstConn.Open();
+                using Table source = Helpers.CreateOrderHintSource(dstConn);
+                string sourceQuery = string.Format(sourceQueryTemplate, source.Name);
+                string getRowCountQuery = string.Format(getRowCountQueryTemplate, source.Name);
                 Helpers.TryExecute(dstCmd, initialQuery);
                 using (SqlConnection srcConn = new SqlConnection(connStr))
                 using (SqlCommand srcCmd = new SqlCommand(getRowCountQuery, srcConn))

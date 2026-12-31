@@ -7,6 +7,7 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Data.SqlClient.TestCommon.DatabaseObjects;
 using Xunit;
 
 namespace Microsoft.Data.SqlClient.ManualTesting.Tests
@@ -18,13 +19,13 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
     public static class DDAsyncTest
     {
         #region <<ExecuteCommand_WithNewConnection>>
-        // TODO Synapse: Remove dependency on Northwind database by creating required table in setup.
         // CI observed AggregateException with IndexOutOfRangeException from List<T>.Add.
         /// <summary>
         /// Verifies independent connections record both asynchronous command executions.
         /// </summary>
         [Trait("category", "flaky")]
         [Trait("category", "probation")]
+        // Synapse: The reader fixture uses an enforced primary key and a table value constructor.
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup), nameof(DataTestUtility.IsNotAzureSynapse))]
         public static void ExecuteCommand_WithNewConnection_ShouldPerformAsyncByDefault()
         {
@@ -32,8 +33,8 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             var executedProcessList = new List<string>();
 
             // Act
-            var task1 = ExecuteCommandWithNewConnectionAsync("A", "SELECT top 10 * FROM Orders", executedProcessList);
-            var task2 = ExecuteCommandWithNewConnectionAsync("B", "SELECT top 10 * FROM Products", executedProcessList);
+            var task1 = ExecuteCommandWithNewConnectionAsync("A",  executedProcessList);
+            var task2 = ExecuteCommandWithNewConnectionAsync("B",  executedProcessList);
             //wait all before verifying the results
             Task.WaitAll(task1, task2);
 
@@ -54,12 +55,13 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         }
 
 
-        private static async Task ExecuteCommandWithNewConnectionAsync(string processName, string cmdText, ICollection<string> executedProcessList)
+        private static async Task ExecuteCommandWithNewConnectionAsync(string processName, ICollection<string> executedProcessList)
         {
             using (var conn = DataTestUtility.CreateConnection())
             {
                 await conn.OpenAsync();
-                var cmd = new SqlCommand(cmdText, conn);
+                using Table data = CreateAsyncReaderRows(conn);
+                using var cmd = new SqlCommand($"SELECT * FROM {data.Name}", conn);
 
                 using (SqlDataReader reader = await cmd.ExecuteReaderAsync())
                 {
@@ -83,8 +85,9 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             using (var conn = DataTestUtility.CreateConnection((new SqlConnectionStringBuilder(DataTestUtility.TCPConnectionString) { MultipleActiveResultSets = true }).ConnectionString))
             {
                 conn.Open();
-                var task1 = ExecuteCommandWithSharedConnectionAsync(conn, "C", "SELECT top 10 * FROM Orders", executedProcessList);
-                var task2 = ExecuteCommandWithSharedConnectionAsync(conn, "D", "SELECT top 10 * FROM Products", executedProcessList);
+                using Table data = CreateAsyncReaderRows(conn);
+                var task1 = ExecuteCommandWithSharedConnectionAsync(conn, "C", $"SELECT * FROM {data.Name} ORDER BY Id", executedProcessList);
+                var task2 = ExecuteCommandWithSharedConnectionAsync(conn, "D", $"SELECT * FROM {data.Name} ORDER BY Id DESC", executedProcessList);
                 //wait all before verifying the results
                 Task.WaitAll(task1, task2);
             }
@@ -103,6 +106,25 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                 {
                     RecordProcess(executedProcessList, processName);
                 }
+            }
+        }
+        /// <summary>Creates a multi-packet rowset for the asynchronous reader scenarios.</summary>
+        private static Table CreateAsyncReaderRows(SqlConnection connection)
+        {
+            Table table = new(connection, "AsyncReaderRows", "(Id INT PRIMARY KEY, Payload VARCHAR(8000))");
+            try
+            {
+                using SqlCommand command = new(
+                    $"INSERT INTO {table.Name} SELECT n, REPLICATE('x', 8000) " +
+                    "FROM (VALUES (1), (2), (3), (4), (5), (6), (7), (8), (9), (10)) AS seed(n)",
+                    connection);
+                command.ExecuteNonQuery();
+                return table;
+            }
+            catch
+            {
+                table.Dispose();
+                throw;
             }
         }
         #endregion

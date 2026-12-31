@@ -13,23 +13,23 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
     [Trait("Set", "2")]
     public class OrderHintIdentityColumn
     {
-        private static readonly string sourceTable = "Customers";
         private static readonly string sourceQueryTemplate = "SELECT CustomerID, CompanyName, ContactName FROM {0}";
         private static readonly string getRowCountQueryTemplate = "SELECT COUNT(*) FROM {0}";
 
-        // Synapse: remove dependency on northwind db
+        // Synapse: The order-hint source fixture uses an enforced primary key and a multi-row VALUES insert.
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup), nameof(DataTestUtility.IsNotAzureSynapse))]
         [ActiveIssue("12219")]
         public void Test()
         {
             string connStr = DataTestUtility.TCPConnectionString;
 
-            string sourceQuery = string.Format(sourceQueryTemplate, sourceTable);
-            string getRowCountQuery = string.Format(getRowCountQueryTemplate, sourceTable);
 
             using (SqlConnection dstConn = new SqlConnection(connStr))
             {
                 dstConn.Open();
+                using Table source = Helpers.CreateOrderHintSource(dstConn);
+                string sourceQuery = string.Format(sourceQueryTemplate, source.Name);
+                string getRowCountQuery = string.Format(getRowCountQueryTemplate, source.Name);
 
                 const string dstTableColumns = $"(" +
                                                $"  CustomerID INT IDENTITY NOT NULL," +

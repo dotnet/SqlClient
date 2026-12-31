@@ -4,6 +4,7 @@
 
 using System;
 using System.Runtime.CompilerServices;
+using Microsoft.Data.SqlClient.TestCommon.DatabaseObjects;
 using Xunit;
 
 namespace Microsoft.Data.SqlClient.ManualTesting.Tests
@@ -11,8 +12,6 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
     [Trait("Set", "3")]
     public static class WeakRefTest
     {
-        private const string COMMAND_TEXT_1 = "SELECT EmployeeID, LastName, FirstName, Title, Address, City, Region, PostalCode, Country from Employees";
-        private const string COMMAND_TEXT_2 = "SELECT LastName from Employees";
         private const string COLUMN_NAME_2 = "LastName";
         private const string CHANGE_DATABASE_NAME = "master";
 
@@ -42,7 +41,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             TransactionGCConnectionClose,
         }
 
-        // TODO Synapse: Remove dependency on Northwind database
+        // Synapse: The Employees fixture uses IMAGE and NTEXT, which dedicated SQL pools do not support.
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup), nameof(DataTestUtility.IsNotAzureSynapse))]
         public static void TestReaderNonMars()
         {
@@ -53,26 +52,34 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                 }
                 ).ConnectionString;
 
-            TestReaderNonMarsCase("Case 1: ExecuteReader, Close, ExecuteReader.", connString, ReaderTestType.ReaderClose, ReaderVerificationType.ExecuteReader);
-            TestReaderNonMarsCase("Case 2: ExecuteReader, Dispose, ExecuteReader.", connString, ReaderTestType.ReaderDispose, ReaderVerificationType.ExecuteReader);
-            TestReaderNonMarsCase("Case 3: ExecuteReader, GC, ExecuteReader.", connString, ReaderTestType.ReaderGC, ReaderVerificationType.ExecuteReader);
-            TestReaderNonMarsCase("Case 4: ExecuteReader, Connection Close, ExecuteReader.", connString, ReaderTestType.ConnectionClose, ReaderVerificationType.ExecuteReader);
-            TestReaderNonMarsCase("Case 5: ExecuteReader, GC, Connection Close, ExecuteReader.", connString, ReaderTestType.ReaderGCConnectionClose, ReaderVerificationType.ExecuteReader);
+            // Keep fixture cleanup independent of the one-connection pool and database switches under test.
+            using SqlConnection setupConnection = new(new SqlConnectionStringBuilder(connString)
+            {
+                Pooling = false
+            }.ConnectionString);
+            setupConnection.Open();
+            using Table employees = Table.CreateNorthwindEmployees(setupConnection);
+
+            TestReaderNonMarsCase("Case 1: ExecuteReader, Close, ExecuteReader.", connString, employees.Name, ReaderTestType.ReaderClose, ReaderVerificationType.ExecuteReader);
+            TestReaderNonMarsCase("Case 2: ExecuteReader, Dispose, ExecuteReader.", connString, employees.Name, ReaderTestType.ReaderDispose, ReaderVerificationType.ExecuteReader);
+            TestReaderNonMarsCase("Case 3: ExecuteReader, GC, ExecuteReader.", connString, employees.Name, ReaderTestType.ReaderGC, ReaderVerificationType.ExecuteReader);
+            TestReaderNonMarsCase("Case 4: ExecuteReader, Connection Close, ExecuteReader.", connString, employees.Name, ReaderTestType.ConnectionClose, ReaderVerificationType.ExecuteReader);
+            TestReaderNonMarsCase("Case 5: ExecuteReader, GC, Connection Close, ExecuteReader.", connString, employees.Name, ReaderTestType.ReaderGCConnectionClose, ReaderVerificationType.ExecuteReader);
 
             if (DataTestUtility.IsNotAzureServer())
             {
-                TestReaderNonMarsCase("Case 6: ExecuteReader, Close, ChangeDatabase.", connString, ReaderTestType.ReaderClose, ReaderVerificationType.ChangeDatabase);
-                TestReaderNonMarsCase("Case 7: ExecuteReader, Dispose, ChangeDatabase.", connString, ReaderTestType.ReaderDispose, ReaderVerificationType.ChangeDatabase);
-                TestReaderNonMarsCase("Case 8: ExecuteReader, GC, ChangeDatabase.", connString, ReaderTestType.ReaderGC, ReaderVerificationType.ChangeDatabase);
-                TestReaderNonMarsCase("Case 9: ExecuteReader, Connection Close, ChangeDatabase.", connString, ReaderTestType.ConnectionClose, ReaderVerificationType.ChangeDatabase);
-                TestReaderNonMarsCase("Case 10: ExecuteReader, GC, Connection Close, ChangeDatabase.", connString, ReaderTestType.ReaderGCConnectionClose, ReaderVerificationType.ChangeDatabase);
+                TestReaderNonMarsCase("Case 6: ExecuteReader, Close, ChangeDatabase.", connString, employees.Name, ReaderTestType.ReaderClose, ReaderVerificationType.ChangeDatabase);
+                TestReaderNonMarsCase("Case 7: ExecuteReader, Dispose, ChangeDatabase.", connString, employees.Name, ReaderTestType.ReaderDispose, ReaderVerificationType.ChangeDatabase);
+                TestReaderNonMarsCase("Case 8: ExecuteReader, GC, ChangeDatabase.", connString, employees.Name, ReaderTestType.ReaderGC, ReaderVerificationType.ChangeDatabase);
+                TestReaderNonMarsCase("Case 9: ExecuteReader, Connection Close, ChangeDatabase.", connString, employees.Name, ReaderTestType.ConnectionClose, ReaderVerificationType.ChangeDatabase);
+                TestReaderNonMarsCase("Case 10: ExecuteReader, GC, Connection Close, ChangeDatabase.", connString, employees.Name, ReaderTestType.ReaderGCConnectionClose, ReaderVerificationType.ChangeDatabase);
             }
 
-            TestReaderNonMarsCase("Case 11: ExecuteReader, Close, BeginTransaction.", connString, ReaderTestType.ReaderClose, ReaderVerificationType.BeginTransaction);
-            TestReaderNonMarsCase("Case 12: ExecuteReader, Dispose, BeginTransaction.", connString, ReaderTestType.ReaderDispose, ReaderVerificationType.BeginTransaction);
-            TestReaderNonMarsCase("Case 13: ExecuteReader, GC, BeginTransaction.", connString, ReaderTestType.ReaderGC, ReaderVerificationType.BeginTransaction);
-            TestReaderNonMarsCase("Case 14: ExecuteReader, Connection Close, BeginTransaction.", connString, ReaderTestType.ConnectionClose, ReaderVerificationType.BeginTransaction);
-            TestReaderNonMarsCase("Case 15: ExecuteReader, GC, Connection Close, BeginTransaction.", connString, ReaderTestType.ReaderGCConnectionClose, ReaderVerificationType.BeginTransaction);
+            TestReaderNonMarsCase("Case 11: ExecuteReader, Close, BeginTransaction.", connString, employees.Name, ReaderTestType.ReaderClose, ReaderVerificationType.BeginTransaction);
+            TestReaderNonMarsCase("Case 12: ExecuteReader, Dispose, BeginTransaction.", connString, employees.Name, ReaderTestType.ReaderDispose, ReaderVerificationType.BeginTransaction);
+            TestReaderNonMarsCase("Case 13: ExecuteReader, GC, BeginTransaction.", connString, employees.Name, ReaderTestType.ReaderGC, ReaderVerificationType.BeginTransaction);
+            TestReaderNonMarsCase("Case 14: ExecuteReader, Connection Close, BeginTransaction.", connString, employees.Name, ReaderTestType.ConnectionClose, ReaderVerificationType.BeginTransaction);
+            TestReaderNonMarsCase("Case 15: ExecuteReader, GC, Connection Close, BeginTransaction.", connString, employees.Name, ReaderTestType.ReaderGCConnectionClose, ReaderVerificationType.BeginTransaction);
         }
 
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup))]
@@ -92,7 +99,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void TestReaderNonMarsCase(string caseName, string connectionString, ReaderTestType testType, ReaderVerificationType verificationType)
+        private static void TestReaderNonMarsCase(string caseName, string connectionString, string employeeTableName, ReaderTestType testType, ReaderVerificationType verificationType)
         {
             WeakReference weak = null;
 
@@ -102,7 +109,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
 
                 using (SqlCommand cmd = con.CreateCommand())
                 {
-                    cmd.CommandText = COMMAND_TEXT_1;
+                    cmd.CommandText = $"SELECT EmployeeID, LastName, FirstName, Title, Address, City, Region, PostalCode, Country from {employeeTableName}";
 
                     SqlDataReader gch = null;
                     if ((testType != ReaderTestType.ReaderGC) && (testType != ReaderTestType.ReaderGCConnectionClose))
@@ -147,7 +154,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                     switch (verificationType)
                     {
                         case ReaderVerificationType.ExecuteReader:
-                            cmd.CommandText = COMMAND_TEXT_2;
+                            cmd.CommandText = $"SELECT LastName from {employeeTableName}";
                             using (SqlDataReader rdr = cmd.ExecuteReader())
                             {
                                 rdr.Read();
