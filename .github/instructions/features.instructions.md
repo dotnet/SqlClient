@@ -399,6 +399,7 @@ AppContext switches allow runtime behavior changes without modifying connection 
 | `Switch.Microsoft.Data.SqlClient.UseManagedNetworkingOnWindows` | `false` | Forces managed SNI on Windows (instead of native SNI) |
 | `Switch.Microsoft.Data.SqlClient.UseOverallConnectTimeoutForPoolWait` | `true` | Counts pool waits against the caller's `Connect Timeout` budget for `Open` and `OpenAsync`; set to `false` to restore separate pool-wait and login budgets |
 | `Switch.Microsoft.Data.SqlClient.UseOneSecFloorInTimeoutCalculationDuringLogin` | `false` | Sets 1-second minimum in login timeout calculations |
+| `Switch.Microsoft.Data.SqlClient.UseSqlServerCodePageConversion` | `false` | Applies newer Windows best-fit mappings when writing `char`/`varchar`/`text` data. See [Code page conversion](#code-page-conversion) |
 
 ### Pool-wait timeout budget
 
@@ -411,6 +412,16 @@ also starts a fresh pool-wait timeout. `Connect Timeout=0` remains infinite.
 Set the switch before using SqlClient because its value is cached on first use.
 See [Migrating connection networking defaults](../../doc/networking-defaults.md#pool-wait-timeout-budget)
 for the compatibility opt-out example.
+
+### Code page conversion
+
+`UseSqlServerCodePageConversion` defaults to `false`. When enabled, SqlClient applies newer
+Windows best-fit mappings when encoding non-Unicode text for writes. For example, U+2012 is
+encoded as `-` instead of `?` in CP1252. Reads and UTF-8 writes are unchanged.
+
+Server-side conversion can vary by host. Older Windows hosts can emit `?` for these characters,
+so the newer mappings are opt-in rather than a guarantee of matching every server. Set the switch
+before using SqlClient because its value is cached on first use.
 
 ### Authentication configuration in app.config
 

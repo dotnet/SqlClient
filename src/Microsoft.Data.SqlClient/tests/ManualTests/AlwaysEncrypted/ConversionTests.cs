@@ -10,9 +10,12 @@ using System.Data.SqlTypes;
 using System.Diagnostics;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text;
 using Xunit;
 using Microsoft.Data.SqlClient.ManualTesting.Tests.AlwaysEncrypted.Setup;
+using Microsoft.Data.SqlClient.Tests.Common;
+using Table = Microsoft.Data.SqlClient.Tests.Common.Fixtures.DatabaseObjects.Table;
 
 namespace Microsoft.Data.SqlClient.ManualTesting.Tests.AlwaysEncrypted
 {
@@ -56,6 +59,58 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests.AlwaysEncrypted
             // per-database identifier allocator (error 3807) on long-lived shared databases.
             columnEncryptionKey = fixture.ColumnEncryptionKey;
         }
+
+        /// <summary>
+        /// Verifies encrypted bulk copy sizes the CP932 best fit in bytes, not characters.
+        /// </summary>
+        [ConditionalFact(typeof(ConversionTests), nameof(CanTestEncryptedCp932BulkCopy))]
+        public void WriteToServer_EncryptedCp932BestFits_StoresBothMappings()
+        {
+            // Arrange
+            using LocalAppContextSwitchesHelper switches = new();
+            switches.UseSqlServerCodePageConversion = true;
+            SqlConnectionStringBuilder builder = new(DataTestUtility.TCPConnectionString)
+            {
+                ColumnEncryptionSetting = SqlConnectionColumnEncryptionSetting.Enabled
+            };
+            using SqlConnection connection = DataTestUtility.CreateConnection(
+                builder.ConnectionString);
+            connection.Open();
+            string definition = "(Id int NOT NULL, Value varchar(2) COLLATE Japanese_BIN2 " +
+                $"ENCRYPTED WITH (COLUMN_ENCRYPTION_KEY = [{columnEncryptionKey.Name}], " +
+                $"ENCRYPTION_TYPE = RANDOMIZED, ALGORITHM = '{ColumnEncryptionAlgorithmName}'))";
+            using Table table = new(connection, "EncryptedCp932BestFits", definition);
+
+            // Include a mapping that would straddle the two-byte limit if split.
+            using DataTable rows = new();
+            rows.Columns.Add("Id", typeof(int));
+            rows.Columns.Add("Value", typeof(string));
+            rows.Rows.Add(1, "\u3099");
+            rows.Rows.Add(2, "\u309A");
+            rows.Rows.Add(3, "a\u3099");
+            using SqlBulkCopy copy = new(connection) { DestinationTableName = table.Name };
+
+            // Act
+            copy.WriteToServer(rows);
+
+            // Assert
+            using SqlCommand select = new($"SELECT Value FROM {table.Name} ORDER BY Id", connection);
+            using SqlDataReader reader = select.ExecuteReader();
+            Assert.True(reader.Read());
+            Assert.Equal("\u309B", reader.GetString(0));
+            Assert.True(reader.Read());
+            Assert.Equal("\u309C", reader.GetString(0));
+            Assert.True(reader.Read());
+            Assert.Equal("a", reader.GetString(0));
+            Assert.False(reader.Read());
+        }
+
+        /// <summary>Gets whether the TCP test database has Always Encrypted keys and CP932.</summary>
+        public static bool CanTestEncryptedCp932BulkCopy =>
+            RuntimeInformation.IsOSPlatform(OSPlatform.Windows) &&
+            DataTestUtility.AreConnStringSetupForAE() &&
+            DataTestUtility.AEConnStringsSetup.Contains(DataTestUtility.TCPConnectionString) &&
+            SqlServerCodePageConversionTests.IsDatabaseCodePage(932);
 
         [ConditionalTheory(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringSetupForAE))]
         [MemberData(
