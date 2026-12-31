@@ -7,6 +7,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Data.SqlClient.TestCommon;
 using Microsoft.Data.SqlClient.Tests.Common;
 using Xunit;
 
@@ -218,13 +219,13 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             connection.Close();
             ConnectionPoolWrapper[] allPools = ConnectionPoolWrapper.AllConnectionPools();
 
-            DataTestUtility.AssertEqualsWithDescription(1, allPools.Length, "Incorrect number of pools exist.");
+            Assert.Single(allPools);
             Assert.True(allPools[0].Equals(pool), "Saved pool is not in the list of all pools");
-            DataTestUtility.AssertEqualsWithDescription(1, pool.ConnectionCount, "Saved pool has incorrect number of connections");
+            Assert.Equal(1, pool.ConnectionCount);
 
             SqlConnection.ClearAllPools();
             Assert.True(0 == ConnectionPoolWrapper.AllConnectionPools().Length, "Pools exist after clearing all pools");
-            DataTestUtility.AssertEqualsWithDescription(0, pool.ConnectionCount, "Saved pool has incorrect number of connections.");
+            Assert.Equal(0, pool.ConnectionCount);
         }
 
         /// <summary>
@@ -246,8 +247,8 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             GC.WaitForPendingFinalizers();
             GC.Collect();
 
-            DataTestUtility.AssertEqualsWithDescription(1, connectionPool.ConnectionCount, "Wrong number of connections in the pool.");
-            DataTestUtility.AssertEqualsWithDescription(0, connectionPool.FreeConnectionCount, "Wrong number of free connections in the pool.");
+            Assert.Equal(0, connectionPool.FreeConnectionCount);
+            Assert.Equal(1, connectionPool.ConnectionCount);
 
             using SqlConnection connection = new(newConnectionString);
             await OpenWithAccessTokenAsync(connection);

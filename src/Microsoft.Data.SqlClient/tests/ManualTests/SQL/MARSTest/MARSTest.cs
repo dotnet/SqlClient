@@ -593,10 +593,9 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                 {
                     using (SqlDataReader reader1 = command.ExecuteReader())
                     {
-                        DataTestUtility.AssertThrows<InvalidOperationException>(() =>
-                        {
-                            SqlDataReader reader2 = command.ExecuteReader();
-                        }, openReaderExistsMessage);
+                        AssertUtilities.Throws<InvalidOperationException>(
+                            () => { SqlDataReader _ = command.ExecuteReader(); },
+                            openReaderExistsMessage);
                     }
                 }
             }
@@ -613,10 +612,9 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                 {
                     using (SqlDataReader reader1 = command1.ExecuteReader())
                     {
-                        DataTestUtility.AssertThrows<InvalidOperationException>(() =>
-                        {
-                            SqlDataReader reader2 = command2.ExecuteReader();
-                        }, openReaderExistsMessage);
+                        AssertUtilities.Throws<InvalidOperationException>(
+                            () => { SqlDataReader _ = command2.ExecuteReader(); },
+                            openReaderExistsMessage);
                     }
                 }
             }

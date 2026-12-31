@@ -6,6 +6,7 @@ using System;
 using System.Data.Common;
 using System.IO;
 using Microsoft.Data.SqlClient.ManualTesting.Tests;
+using Microsoft.Data.SqlClient.TestCommon;
 using Microsoft.Data.SqlClient.Tests.Common.Fixtures.DatabaseObjects;
 using Xunit;
 
@@ -56,7 +57,9 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
 
                                 // Check that the copying fails
                                 string message = string.Format(SystemDataResourceManager.Instance.ADP_OpenConnectionRequired, "WriteToServer", SystemDataResourceManager.Instance.ADP_ConnectionStateMsg_Closed);
-                                DataTestUtility.AssertThrowsInnerWithAlternate<AggregateException, InvalidOperationException, IOException>(() => bulkcopy.WriteToServerAsync(reader).Wait(5000), innerExceptionMessage: message);
+                                AssertUtilities.ThrowsInnerWithAlternate<AggregateException, InvalidOperationException, IOException>(
+                                        () => bulkcopy.WriteToServerAsync(reader).Wait(5000),
+                                        innerExceptionMessage: message);
                             }
                         }
                     }

@@ -26,7 +26,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             using (SqlConnection conn = new SqlConnection(connectionString))
             {
                 conn.Open();
-                DataTestUtility.AssertEqualsWithDescription(ConnectionState.Open, conn.State, "FAILED: Connection should be in open state");
+                Assert.Equal(ConnectionState.Open, conn.State);
             }
         }
     }

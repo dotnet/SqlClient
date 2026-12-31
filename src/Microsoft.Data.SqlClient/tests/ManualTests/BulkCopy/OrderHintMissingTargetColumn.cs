@@ -50,9 +50,9 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
 
                                 string expectedErrorMsg = string.Format(
                                     SystemDataResourceManager.Instance.SQL_BulkLoadOrderHintInvalidColumn, nonexistentColumn);
-                                DataTestUtility.AssertThrows<InvalidOperationException>(
+                                AssertUtilities.Throws<InvalidOperationException>(
                                     () => bulkcopy.WriteToServer(reader),
-                                    exceptionMessage: expectedErrorMsg);
+                                    expectedErrorMsg);
 
                                 // column does not exist in destination table because of user-defined mapping
                                 bulkcopy.ColumnMappings.Add(sourceColumn, destColumn);
@@ -62,9 +62,9 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
 
                                 expectedErrorMsg = string.Format(
                                     SystemDataResourceManager.Instance.SQL_BulkLoadOrderHintInvalidColumn, sourceColumn);
-                                DataTestUtility.AssertThrows<InvalidOperationException>(
+                                AssertUtilities.Throws<InvalidOperationException>(
                                     () => bulkcopy.WriteToServer(reader),
-                                    exceptionMessage: expectedErrorMsg);
+                                    expectedErrorMsg);
                             }
                             finally
                             {

@@ -6,6 +6,7 @@ using System;
 using System.Data.Common;
 using System.Threading.Tasks;
 using Microsoft.Data.SqlClient.ManualTesting.Tests;
+using Microsoft.Data.SqlClient.TestCommon;
 using Microsoft.Data.SqlClient.Tests.Common.Fixtures.DatabaseObjects;
 using Xunit;
 
@@ -20,7 +21,7 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
             string srcConstr = DataTestUtility.TCPConnectionString;
             string dstConstr = DataTestUtility.TCPConnectionString;
             Task t = TestAsync(srcConstr, dstConstr);
-            DataTestUtility.AssertThrowsInner<AggregateException, InvalidOperationException>(() => t.Wait());
+            AssertUtilities.ThrowsInner<AggregateException, InvalidOperationException>(t.Wait);
             Assert.True(t.IsCompleted, "Task did not complete! Status: " + t.Status);
         }
 

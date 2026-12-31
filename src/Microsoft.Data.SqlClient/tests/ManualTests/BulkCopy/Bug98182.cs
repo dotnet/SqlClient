@@ -49,7 +49,7 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
 
                             bulkcopy.WriteToServer(reader);
 
-                            DataTestUtility.AssertEqualsWithDescription(bulkcopy.RowsCopied, 1, "Unexpected number of rows.");
+                            Assert.Equal(1, bulkcopy.RowsCopied);
                         }
                         Helpers.VerifyResults(dstConn, dstTable, 2, 1);
                     }

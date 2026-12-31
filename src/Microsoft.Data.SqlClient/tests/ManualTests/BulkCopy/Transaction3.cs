@@ -5,6 +5,7 @@
 using System;
 using System.Data.Common;
 using Microsoft.Data.SqlClient.ManualTesting.Tests;
+using Microsoft.Data.SqlClient.TestCommon;
 using Microsoft.Data.SqlClient.Tests.Common.Fixtures.DatabaseObjects;
 using Xunit;
 
@@ -41,13 +42,17 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
                             bulkcopy.DestinationTableName = dstTable.Name;
 
                             string exceptionMsg = SystemDataResourceManager.Instance.ADP_TransactionConnectionMismatch;
-                            DataTestUtility.AssertThrows<InvalidOperationException>(() => bulkcopy.WriteToServer(reader), exceptionMessage: exceptionMsg);
+                            AssertUtilities.Throws<InvalidOperationException>(
+                                () => bulkcopy.WriteToServer(reader),
+                                exceptionMsg);
 
                             using SqlCommand myCmd = dstConn.CreateCommand();
                             myCmd.CommandText = "select * from " + dstTable.Name;
                             myCmd.Transaction = myTrans;
 
-                            DataTestUtility.AssertThrows<InvalidOperationException>(() => myCmd.ExecuteReader(), exceptionMessage: exceptionMsg);
+                            AssertUtilities.Throws<InvalidOperationException>(
+                                () => myCmd.ExecuteReader(),
+                                exceptionMsg);
                         }
                     }
                 }

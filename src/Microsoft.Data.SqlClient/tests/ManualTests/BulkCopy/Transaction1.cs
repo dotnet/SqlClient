@@ -5,6 +5,7 @@
 using System;
 using System.Data.Common;
 using Microsoft.Data.SqlClient.ManualTesting.Tests;
+using Microsoft.Data.SqlClient.TestCommon;
 using Microsoft.Data.SqlClient.Tests.Common.Fixtures.DatabaseObjects;
 using Xunit;
 
@@ -41,7 +42,7 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
 
                         try
                         {
-                            DataTestUtility.AssertThrows<InvalidOperationException>(() => bulkcopy.WriteToServer(reader));
+                            AssertUtilities.Throws<InvalidOperationException>(() => bulkcopy.WriteToServer(reader));
                         }
                         finally
                         {

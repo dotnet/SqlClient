@@ -4,6 +4,7 @@
 
 using System.Data.Common;
 using Microsoft.Data.SqlClient.ManualTesting.Tests;
+using Microsoft.Data.SqlClient.TestCommon;
 using Microsoft.Data.SqlClient.Tests.Common.Fixtures.DatabaseObjects;
 using Xunit;
 
@@ -50,7 +51,7 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
                         catch (SqlException sqlEx)
                         {
                             // Error 547 == The %ls statement conflicted with the %ls constraint "%.*ls".
-                            DataTestUtility.AssertEqualsWithDescription(547, sqlEx.Number, "Unexpected error number.");
+                            Assert.Equal(547, sqlEx.Number);
                         }
                     }
                 }

@@ -4,6 +4,7 @@
 using System;
 using System.Diagnostics;
 using System.Threading;
+using Microsoft.Data.SqlClient.TestCommon;
 using Xunit;
 
 namespace Microsoft.Data.SqlClient.ManualTesting.Tests
@@ -55,7 +56,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         public static void InvalidLocalDBTest()
         {
             using var connection = new SqlConnection(s_badConnectionString);
-            DataTestUtility.AssertThrows<SqlException>(() => connection.Open());
+            AssertUtilities.Throws<SqlException>(connection.Open);
         }
 #endregion
 

@@ -4,6 +4,7 @@
 
 using System.Data;
 using Microsoft.Data.SqlClient.ManualTesting.Tests;
+using Microsoft.Data.SqlClient.TestCommon;
 using Microsoft.Data.SqlClient.Tests.Common.Fixtures.DatabaseObjects;
 using Xunit;
 
@@ -18,7 +19,7 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
         protected static void OnRowCopied(object sender, SqlRowsCopiedEventArgs e)
         {
             Assert.True(currentRowCopyResult < ExpectedRowCopiedResults.Length, "More row copies than expected!");
-            DataTestUtility.AssertEqualsWithDescription(ExpectedRowCopiedResults[currentRowCopyResult++], e.RowsCopied, "Unexpected Rows Copied count.");
+            Assert.Equal(ExpectedRowCopiedResults[currentRowCopyResult++], e.RowsCopied);
         }
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup), nameof(DataTestUtility.IsNotAzureServer))]
         public void Test()

@@ -47,9 +47,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
 
                 using (SqlDataReader reader = cmd.ExecuteReader())
                 {
-                    DataTestUtility.AssertEqualsWithDescription(
-                        (new Point(250, 250)).ToString(), p.Value.ToString(),
-                        "Unexpected Point value.");
+                    Assert.Equal(new Point(250, 250).ToString(), p.Value.ToString());
                 }
             }
         }
@@ -77,9 +75,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                 value[7] = 0;
                 p.Value = new SqlBinary(value);
 
-                DataTestUtility.AssertThrows<SqlException>(
-                    () => cmd.ExecuteReader(),
-                    "Error converting data type varbinary to Point.");
+                AssertUtilities.Throws<SqlException>(() => cmd.ExecuteReader(), "Error converting data type varbinary to Point.");
             }
         }
 
@@ -112,7 +108,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                     p.Value = addr;
                     pName.Value = addr;
 
-                    DataTestUtility.AssertThrows<InvalidCastException>(
+                    AssertUtilities.Throws<InvalidCastException>(
                         () => cmd.ExecuteReader(),
                         "Failed to convert parameter value from a Address to a String.");
                 }
@@ -136,7 +132,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                 p.UdtTypeName = "UdtTestDb.dbo.Point";
                 p.Value = 32;
 
-                DataTestUtility.AssertThrows<ArgumentException>(
+                AssertUtilities.Throws<ArgumentException>(
                     () => cmd.ExecuteReader(),
                     "Specified type is not registered on the target server. System.Int32");
             }
@@ -176,9 +172,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                     pName.Value = "john";
                     cmd.ExecuteNonQuery();
 
-                    DataTestUtility.AssertEqualsWithDescription(
-                        Address.Null.ToString(), p.Value.ToString(),
-                        "Unexpected parameter value.");
+                    Assert.Equal(Address.Null.ToString(), p.Value.ToString());
                 }
                 finally
                 {
@@ -221,11 +215,8 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                         spInsertCustomerNoBrackets = spInsertCustomer.Substring(1, spInsertCustomer.Length - 2);
                     }
 
-                    string errorMsg = "Procedure or function '" + spInsertCustomerNoBrackets + "' expects parameter '@addr', which was not supplied.";
-
-                    DataTestUtility.AssertThrows<SqlException>(
-                        () => cmd.ExecuteNonQuery(),
-                        errorMsg);
+                    string errorMsg = $"Procedure or function '{spInsertCustomerNoBrackets}' expects parameter '@addr', which was not supplied.";
+                    AssertUtilities.Throws<SqlException>(() => cmd.ExecuteNonQuery(), errorMsg);
                 }
                 finally
                 {
@@ -271,11 +262,10 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                     pName.Value = "newcity";
 
                     cmd.ExecuteNonQuery();
-                    DataTestUtility.AssertEqualsWithDescription(
-                        "141.42135623731", ((Point)(p.Value)).Distance().ToString(),
-                        "Unexpected distance value.");
-                    DataTestUtility.AssertEqualsWithDescription(
-                        "141.42135623731", ((Point)(p.Value)).Distance().ToString(),
+                    Assert.Equal("141.42135623731", ((Point)p.Value).Distance().ToString());
+                    AssertUtilities.Equals(
+                        "141.42135623731",
+                        ((Point)p.Value).Distance().ToString(),
                         "Unexpected distance value after reading out param again.");
 
                     cmd.Parameters.Clear();
@@ -284,9 +274,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                     using (SqlDataReader reader = cmd.ExecuteReader())
                     {
                         string expectedValue = "   newcity, p.X = 100, p.Y = 100, p.Distance() = 141.42135623731" + Environment.NewLine;
-                        DataTestUtility.AssertEqualsWithDescription(
-                            expectedValue, UdtTestHelpers.DumpReaderString(reader, false),
-                            "Unexpected reader dump string.");
+                        Assert.Equal(expectedValue, UdtTestHelpers.DumpReaderString(reader, false));
                     }
                 }
                 finally
@@ -309,17 +297,13 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                 {
                     reader.Read();
 
-                    DataTestUtility.AssertEqualsWithDescription(
-                        "beaverton", reader.GetValue(0),
-                        "Unexpected reader value.");
-                    DataTestUtility.AssertEqualsWithDescription(
-                        "14.8660687473185", ((Point)reader.GetValue(1)).Distance().ToString(),
-                        "Unexpected distance value.");
+                    Assert.Equal("beaverton", reader.GetValue(0));
+                    Assert.Equal("14.8660687473185", ((Point)reader.GetValue(1)).Distance().ToString());
 
                     reader.Read();
 
                     // retrieve the UDT as a string
-                    DataTestUtility.AssertThrows<InvalidCastException>(
+                    AssertUtilities.Throws<InvalidCastException>(
                         () => reader.GetString(1),
                         "Unable to cast object of type 'System.Byte[]' to type 'System.String'.");
                 }
@@ -341,12 +325,8 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                 DataSet ds = new DataSet("newset");
 
                 adapter.Fill(ds);
-                DataTestUtility.AssertEqualsWithDescription(
-                    1, ds.Tables.Count,
-                    "Unexpected Tables count.");
-                DataTestUtility.AssertEqualsWithDescription(
-                    typeof(Point), ds.Tables[0].Columns[1].DataType,
-                    "Unexpected DataType.");
+                Assert.Single(ds.Tables);
+                Assert.Equal(typeof(Point), ds.Tables[0].Columns[1].DataType);
             }
         }
 
@@ -377,9 +357,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
 
                 using (SqlDataReader reader = cmd.ExecuteReader())
                 {
-                    DataTestUtility.AssertEqualsWithDescription(
-                        expectedReaderValues, UdtTestHelpers.DumpReaderString(reader),
-                        "Unexpected reader values.");
+                    Assert.Equal(expectedReaderValues, UdtTestHelpers.DumpReaderString(reader));
                 }
             }
         }
@@ -398,17 +376,14 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                     int x = 0, y = 0;
                     double length = 0;
 
-                    string expectedReaderValues =
-                        "ids (int);pos (UdtTestDb.dbo.Line);";
+                    string expectedReaderValues = "ids (int);pos (UdtTestDb.dbo.Line);";
 
                     StringBuilder builder = new StringBuilder();
                     for (int i = 0; i < reader.FieldCount; i++)
                     {
-                        builder.Append(reader.GetName(i) + " (" + reader.GetDataTypeName(i) + ");");
+                        builder.Append($"{reader.GetName(i)} ({reader.GetDataTypeName(i)});");
                     }
-                    DataTestUtility.AssertEqualsWithDescription(
-                        expectedReaderValues, builder.ToString(),
-                        "Unexpected reader values.");
+                    Assert.Equal(expectedReaderValues, builder.ToString());
 
                     string expectedLineValues =
                         "1, IsNull = False, Length = 2.82842712474619" + Environment.NewLine +
@@ -437,9 +412,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                         builder.Append("Length = " + length);
                         builder.AppendLine();
                     }
-                    DataTestUtility.AssertEqualsWithDescription(
-                        expectedLineValues, builder.ToString(),
-                        "Unexpected Line values.");
+                    Assert.Equal(expectedLineValues, builder.ToString());
                 }
             }
         }
@@ -470,9 +443,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                         "  new york, p.X =  20, p.Y =  20, p.Distance() = 25" + Environment.NewLine +
                         "     yukon, p.X =  20, p.Y =  20, p.Distance() = 32.0156211871642" + Environment.NewLine;
 
-                    DataTestUtility.AssertEqualsWithDescription(
-                    expectedReaderValues, UdtTestHelpers.DumpReaderString(reader),
-                    "Unexpected reader values.");
+                    Assert.Equal(expectedReaderValues, UdtTestHelpers.DumpReaderString(reader));
                 }
             }
         }
@@ -502,9 +473,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                         "         7, Center = 11,23" + Environment.NewLine +
                         "         8, Center = 444,245" + Environment.NewLine;
 
-                    DataTestUtility.AssertEqualsWithDescription(
-                        expectedReaderValues, UdtTestHelpers.DumpReaderString(reader),
-                        "Unexpected reader values.");
+                    Assert.Equal(expectedReaderValues, UdtTestHelpers.DumpReaderString(reader));
                 }
             }
         }
@@ -540,9 +509,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
 
                         builder.AppendLine();
                     }
-                    DataTestUtility.AssertEqualsWithDescription(
-                        expectedSchemaTableValues, builder.ToString(),
-                        "Unexpected DataTable values from GetSchemaTable.");
+                    Assert.Equal(expectedSchemaTableValues, builder.ToString());
 
                     string expectedReaderValues =
                         "ids1" + Environment.NewLine +
@@ -570,9 +537,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                             builder.AppendLine();
                         }
                     }
-                    DataTestUtility.AssertEqualsWithDescription(
-                        expectedReaderValues, builder.ToString(),
-                        "Unexpected Reader values.");
+                    Assert.Equal(expectedReaderValues, builder.ToString());
                 }
             }
         }
@@ -588,16 +553,14 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             SqlUserDefinedAggregateAttribute attribute3 = create(SqlUserDefinedAggregateAttribute.MaxByteSizeValue);
 
             string udtError = SystemDataResourceManager.Instance.SQLUDT_MaxByteSizeValue;
-            string errorMessage = (new ArgumentOutOfRangeException("MaxByteSize", 8001, udtError)).Message;
+            string errorMessage = new ArgumentOutOfRangeException("MaxByteSize", 8001, udtError).Message;
 
-            DataTestUtility.AssertThrows<ArgumentOutOfRangeException>(
+            AssertUtilities.Throws<ArgumentOutOfRangeException>(
                 () => create(SqlUserDefinedAggregateAttribute.MaxByteSizeValue + 1),
                 errorMessage);
 
-            errorMessage = (new ArgumentOutOfRangeException("MaxByteSize", -2, udtError)).Message;
-            DataTestUtility.AssertThrows<ArgumentOutOfRangeException>(
-                () => create(-2),
-                errorMessage);
+            errorMessage = new ArgumentOutOfRangeException("MaxByteSize", -2, udtError).Message;
+            AssertUtilities.Throws<ArgumentOutOfRangeException>(() => create(-2), errorMessage);
         }
 
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.IsUdtTestDatabasePresent), nameof(DataTestUtility.AreConnStringsSetup))]

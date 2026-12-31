@@ -5,6 +5,7 @@
 using System;
 using System.Data.Common;
 using Microsoft.Data.SqlClient.ManualTesting.Tests;
+using Microsoft.Data.SqlClient.TestCommon;
 using Microsoft.Data.SqlClient.Tests.Common.Fixtures.DatabaseObjects;
 using Xunit;
 
@@ -35,7 +36,9 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
                         // Start a local transaction on the wrong connection.
                         using SqlTransaction myTrans = conn3.BeginTransaction();
                         string errorMsg = SystemDataResourceManager.Instance.SQL_BulkLoadConflictingTransactionOption;
-                        DataTestUtility.AssertThrows<ArgumentException>(() => new SqlBulkCopy(dstConn, SqlBulkCopyOptions.UseInternalTransaction, myTrans), exceptionMessage: errorMsg);
+                        AssertUtilities.Throws<ArgumentException>(
+                            () => new SqlBulkCopy(dstConn, SqlBulkCopyOptions.UseInternalTransaction, myTrans),
+                            exceptionMessage: errorMsg);
                     }
                 }
             }

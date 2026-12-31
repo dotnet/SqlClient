@@ -52,9 +52,9 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
 
                                 string expectedErrorMsg = string.Format(
                                     SystemDataResourceManager.Instance.SQL_BulkLoadOrderHintDuplicateColumn, destColumn);
-                                DataTestUtility.AssertThrows<InvalidOperationException>(
+                                AssertUtilities.Throws<InvalidOperationException>(
                                     () => bulkcopy.ColumnOrderHints.Add(destColumn, SortOrder.Ascending),
-                                    exceptionMessage: expectedErrorMsg);
+                                    expectedErrorMsg);
 
                                 bulkcopy.ColumnOrderHints.Add(destColumn2, SortOrder.Ascending);
                                 Assert.Equal(2, bulkcopy.ColumnOrderHints.Count);

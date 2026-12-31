@@ -4,6 +4,7 @@
 
 using System;
 using System.Threading;
+using Microsoft.Data.SqlClient.TestCommon;
 using Xunit;
 
 namespace Microsoft.Data.SqlClient.ManualTesting.Tests
@@ -84,7 +85,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
 
             try
             {
-                DataTestUtility.AssertThrows<InvalidOperationException>(() => SqlDependency.Start(cb.ToString()));
+                AssertUtilities.Throws<InvalidOperationException>(() => SqlDependency.Start(cb.ToString()));
             }
             finally
             {
@@ -129,7 +130,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                     Console.WriteLine("4 Notification callback. Type={0}, Info={1}, Source={2}", args.Type, args.Info, args.Source);
                 };
 
-                DataTestUtility.AssertThrows<InvalidOperationException>(() => cmd.ExecuteReader());
+                AssertUtilities.Throws<InvalidOperationException>(() => cmd.ExecuteReader());
             }
         }
 
@@ -151,7 +152,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                     Console.WriteLine("5 Notification callback. Type={0}, Info={1}, Source={2}", args.Type, args.Info, args.Source);
                 };
 
-                DataTestUtility.AssertThrows<InvalidOperationException>(() => cmd.ExecuteReader());
+                AssertUtilities.Throws<InvalidOperationException>(() => cmd.ExecuteReader());
             }
         }
 
@@ -177,9 +178,9 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                     {
                         Assert.True(updateCompleted.Wait(CALLBACK_TIMEOUT), "Received notification, but update did not complete.");
 
-                        DataTestUtility.AssertEqualsWithDescription(SqlNotificationType.Change, arg.Type, "Unexpected Type value.");
-                        DataTestUtility.AssertEqualsWithDescription(SqlNotificationInfo.Update, arg.Info, "Unexpected Info value.");
-                        DataTestUtility.AssertEqualsWithDescription(SqlNotificationSource.Data, arg.Source, "Unexpected Source value.");
+                        Assert.Equal(SqlNotificationInfo.Update, arg.Info);
+                        Assert.Equal(SqlNotificationType.Change, arg.Type);
+                        Assert.Equal(SqlNotificationSource.Data, arg.Source);
 
                         notificationReceived.Set();
                     };
@@ -188,7 +189,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                 }
 
                 int count = RunSQL("UPDATE " + _tableName + " SET c=" + Environment.TickCount);
-                DataTestUtility.AssertEqualsWithDescription(1, count, "Unexpected count value.");
+                Assert.Equal(1, count);
 
                 updateCompleted.Set();
 
@@ -229,7 +230,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                 }
 
                 int count = RunSQL("UPDATE " + _tableName + " SET c=" + Environment.TickCount);
-                DataTestUtility.AssertEqualsWithDescription(1, count, "Unexpected count value.");
+                Assert.Equal(1, count);
 
                 updateCompleted.Set();
 
@@ -279,9 +280,9 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                             info = SqlNotificationInfo.Error;
                         }
 
-                        DataTestUtility.AssertEqualsWithDescription(SqlNotificationType.Change, arg.Type, "Unexpected Type value.");
-                        DataTestUtility.AssertEqualsWithDescription(SqlNotificationInfo.Error, arg.Info, "Unexpected Info value.");
-                        DataTestUtility.AssertEqualsWithDescription(SqlNotificationSource.Timeout, arg.Source, "Unexpected Source value.");
+                        Assert.Equal(SqlNotificationType.Change, arg.Type);
+                        Assert.Equal(SqlNotificationInfo.Error, arg.Info);
+                        Assert.Equal(SqlNotificationSource.Timeout, arg.Source);
                         notificationReceived.Set();
                     };
 

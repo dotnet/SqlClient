@@ -6,6 +6,8 @@ using System;
 using System.Data;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Data.SqlClient.TestCommon;
+using Microsoft.Data.SqlClient.Tests.Common;
 using Xunit;
 
 namespace Microsoft.Data.SqlClient.ManualTesting.Tests
@@ -66,17 +68,8 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                 using (SqlDataReader reader = cmd.ExecuteReader())
                 {
                     cmd.Cancel();
-                    DataTestUtility.AssertThrows<SqlException>(
-                        () =>
-                        {
-                            do
-                            {
-                                while (reader.Read())
-                                {
-                                }
-                            }
-                            while (reader.NextResult());
-                        },
+                    AssertUtilities.Throws<SqlException>(
+                        reader.FlushAllResults,
                         "A severe error occurred on the current command.  The results, if any, should be discarded.");
                 }
             }
@@ -89,19 +82,14 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             {
                 conn.Open();
                 Task<SqlDataReader> readerTask = cmd.ExecuteReaderAsync();
-                DataTestUtility.AssertThrows<SqlException>(
+                AssertUtilities.Throws<SqlException>(
                     () =>
                     {
                         readerTask.Wait(2000);
                         SqlDataReader reader = readerTask.Result;
                         cmd.Cancel();
-                        do
-                        {
-                            while (reader.Read())
-                            {
-                            }
-                        }
-                        while (reader.NextResult());
+
+                        reader.FlushAllResults();
                     },
                     "A severe error occurred on the current command.  The results, if any, should be discarded.");
             }
@@ -371,34 +359,36 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             Assert.True(value == "ABC", "FAILURE: upon validation execute on connection: '" + value + "'");
         }
 
+        /// <summary>
+        /// Reads results on the shared command and verifies the error raised when the other task cancels it.
+        /// </summary>
+        /// <param name="state">The task state containing the shared command and synchronization barrier.</param>
         private static void ExecuteCommandCancelExpected(object state)
         {
+            // Arrange
             var stateTuple = (Tuple<bool, SqlCommand, Barrier>)state;
-            bool async = stateTuple.Item1;
             SqlCommand command = stateTuple.Item2;
             Barrier threadsReady = stateTuple.Item3;
 
-            string errorMessage = SystemDataResourceManager.Instance.SQL_OperationCancelled;
-            string errorMessageSevereFailure = SystemDataResourceManager.Instance.SQL_SevereError;
+            string[] expectedMessages =
+            {
+                SystemDataResourceManager.Instance.SQL_OperationCancelled,
+                SystemDataResourceManager.Instance.SQL_SevereError
+            };
 
-            // This could fail with either a SqlException or an InvalidOperationException depending on timing,
-            // so we will accept either but require the message to match expected cancellation messages
-            DataTestUtility.ExpectFailure<Exception>(() =>
+            // Act
+            Action action = () =>
             {
                 threadsReady.SignalAndWait();
-                using (SqlDataReader r = command.ExecuteReader())
-                {
-                    do
-                    {
-                        while (r.Read())
-                        {
-                        }
-                    } while (r.NextResult());
-                }
-            },
-            new string[] { errorMessage, errorMessageSevereFailure },
-            customExceptionVerifier: (ex) => ex is SqlException or InvalidOperationException);
 
+                using SqlDataReader r = command.ExecuteReader();
+                r.FlushAllResults();
+            };
+
+            // Assert
+            // The exception type depends on when cancellation reaches the command.
+            Exception e = AssertUtilities.Throws<SqlException, InvalidOperationException>(action);
+            Assert.Contains(expectedMessages, message => e.Message.Contains(message));
         }
 
         private static void CancelSharedCommand(object state)

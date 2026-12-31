@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for more information.
 
 using System;
+using Microsoft.Data.SqlClient.TestCommon;
 using Xunit;
 
 namespace Microsoft.Data.SqlClient.ManualTesting.Tests
@@ -21,9 +22,9 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             try
             {
                 tempTableName = CreateTempTable(connectionString);
-                DataTestUtility.AssertThrows<InvalidOperationException>(
-                    actionThatFails: () => { BasicParallelTest(connectionString, tempTableName); },
-                    exceptionMessage: expectedErrorMessage);
+                AssertUtilities.Throws<InvalidOperationException>(
+                    () => { BasicParallelTest(connectionString, tempTableName); },
+                    expectedErrorMessage);
             }
             finally
             {
@@ -74,9 +75,9 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             try
             {
                 tempTableName = CreateTempTable(connectionString);
-                DataTestUtility.AssertThrows<InvalidOperationException>(
-                    actionThatFails: () => { MultipleExecutesInSameTransactionTest(connectionString, tempTableName); },
-                    exceptionMessage: expectedErrorMessage);
+                AssertUtilities.Throws<InvalidOperationException>(
+                    () => { MultipleExecutesInSameTransactionTest(connectionString, tempTableName); },
+                    expectedErrorMessage);
             }
             finally
             {

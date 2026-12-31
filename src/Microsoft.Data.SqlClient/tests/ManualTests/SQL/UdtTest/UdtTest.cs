@@ -47,16 +47,16 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                     {
                         while (reader.Read())
                         {
-                            DataTestUtility.AssertEqualsWithDescription(1, reader.FieldCount, "Unexpected FieldCount.");
-                            DataTestUtility.AssertEqualsWithDescription(expectedValues[currentValue], reader.GetValue(0), "Unexpected Value.");
-                            DataTestUtility.AssertEqualsWithDescription(expectedValues[currentValue], reader.GetSqlValue(0), "Unexpected SQL Value.");
+                            Assert.Equal(1, reader.FieldCount);
+                            Assert.Equal(expectedValues[currentValue], reader.GetValue(0));
+                            Assert.Equal(expectedValues[currentValue], reader.GetSqlValue(0));
 
                             currentValue++;
                         }
                     }
                     while (reader.NextResult());
 
-                    DataTestUtility.AssertEqualsWithDescription(expectedValues.Length, currentValue, "Received less values than expected.");
+                    Assert.Equal(expectedValues.Length, currentValue);
                 }
             }
         }
@@ -73,7 +73,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                     CommandText = "select * from TestTable"
                 })
                 {
-                    DataTestUtility.AssertEqualsWithDescription(new Utf8String("a"), com.ExecuteScalar(), "Unexpected value.");
+                    Assert.Equal(new Utf8String("a"), com.ExecuteScalar());
                 }
             }
         }
@@ -116,13 +116,13 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                             {
                                 while (reader.Read())
                                 {
-                                    DataTestUtility.AssertEqualsWithDescription(1, reader.FieldCount, "Unexpected FieldCount.");
-                                    DataTestUtility.AssertEqualsWithDescription(expectedValues[currentValue], reader.GetValue(0), "Unexpected Value.");
+                                    Assert.Equal(1, reader.FieldCount);
+                                    Assert.Equal(expectedValues[currentValue], reader.GetValue(0));
                                     currentValue++;
                                 }
                             }
                             while (reader.NextResult());
-                            DataTestUtility.AssertEqualsWithDescription(expectedValues.Length, currentValue, "Received less values than expected.");
+                            Assert.Equal(expectedValues.Length, currentValue);
                         }
                     }
                 }
@@ -153,12 +153,12 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                         {
                             while (reader.Read())
                             {
-                                DataTestUtility.AssertEqualsWithDescription(0, reader.FieldCount, "Should not have any reader results.");
+                                Assert.Equal(0, reader.FieldCount);
                             }
                         }
                         while (reader.NextResult());
                     }
-                    DataTestUtility.AssertEqualsWithDescription(new Utf8String("this is an outparam test"), p.Value, "Unexpected parameter value.");
+                    Assert.Equal(new Utf8String("this is an outparam test"), p.Value);
                 }
             }
         }
@@ -265,15 +265,15 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                                     {
                                         while (reader.Read())
                                         {
-                                            DataTestUtility.AssertEqualsWithDescription(1, reader.FieldCount, "Unexpected FieldCount.");
+                                            Assert.Equal(1, reader.FieldCount);
                                             if (currentValue < expectedValues.Length)
                                             {
-                                                DataTestUtility.AssertEqualsWithDescription(expectedValues[currentValue], reader.GetValue(0), "Unexpected Value.");
-                                                DataTestUtility.AssertEqualsWithDescription(expectedValues[currentValue], reader.GetSqlValue(0), "Unexpected SQL Value.");
+                                                Assert.Equal(expectedValues[currentValue], reader.GetValue(0));
+                                                Assert.Equal(expectedValues[currentValue], reader.GetSqlValue(0));
                                             }
                                             else
                                             {
-                                                DataTestUtility.AssertEqualsWithDescription(DBNull.Value, reader.GetValue(0), "Unexpected Value.");
+                                                Assert.Equal(DBNull.Value, reader.GetValue(0));
 
                                                 Utf8String sqlValue = (Utf8String)reader.GetSqlValue(0);
                                                 INullable iface = sqlValue as INullable;
@@ -282,11 +282,11 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                                             }
 
                                             currentValue++;
-                                            Assert.True(currentValue <= (expectedValues.Length + 1), "Expected to only hit one extra result.");
+                                            Assert.True(currentValue <= expectedValues.Length + 1, "Expected to only hit one extra result.");
                                         }
                                     }
                                     while (reader.NextResult());
-                                    DataTestUtility.AssertEqualsWithDescription(currentValue, (expectedValues.Length + 1), "Did not hit all expected values.");
+                                    Assert.Equal(expectedValues.Length + 1, currentValue);
                                     rerun = false;
                                 }
                             }
@@ -310,12 +310,12 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
 
         private void VerifyDataSet(DataSet ds, Utf8String[] expectedValues)
         {
-            DataTestUtility.AssertEqualsWithDescription(1, ds.Tables.Count, "Unexpected tables count.");
-            DataTestUtility.AssertEqualsWithDescription(ds.Tables[0].Rows.Count, expectedValues.Length, "Unexpected rows count.");
+            Assert.Single(ds.Tables);
+            Assert.Equal(expectedValues.Length, ds.Tables[0].Rows.Count);
             for (int i = 0; i < ds.Tables[0].Rows.Count; i++)
             {
-                DataTestUtility.AssertEqualsWithDescription(1, ds.Tables[0].Columns.Count, "Unexpected columns count.");
-                DataTestUtility.AssertEqualsWithDescription(expectedValues[i], ds.Tables[0].Rows[i][0], "Unexpected value.");
+                Assert.Single(ds.Tables[0].Columns);
+                Assert.Equal(expectedValues[i], ds.Tables[0].Rows[i][0]);
             }
         }
     }

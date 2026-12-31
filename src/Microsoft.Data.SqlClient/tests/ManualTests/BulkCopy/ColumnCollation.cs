@@ -4,6 +4,7 @@
 
 using System.Data;
 using Microsoft.Data.SqlClient.ManualTesting.Tests;
+using Microsoft.Data.SqlClient.TestCommon;
 using Microsoft.Data.SqlClient.Tests.Common.Fixtures.DatabaseObjects;
 using Xunit;
 
@@ -44,13 +45,15 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
                 {
                     while (reader.Read())
                     {
-                        DataTestUtility.AssertEqualsWithDescription(
-                            0, string.CompareOrdinal(s_jp, reader["name_jp"] as string),
-                            "Unexpected value: " + reader["name_jp"]);
+                        AssertUtilities.Equals(
+                            0,
+                            string.CompareOrdinal(s_jp, reader["name_jp"] as string),
+                            $"Unexpected value: {reader["name_jp"]}");
 
-                        DataTestUtility.AssertEqualsWithDescription(
-                            0, string.CompareOrdinal(s_ru, reader["name_ru"] as string),
-                            "Unexpected value: " + reader["name_ru"]);
+                        AssertUtilities.Equals(
+                            0,
+                            string.CompareOrdinal(s_ru, reader["name_ru"] as string),
+                            $"Unexpected value: {reader["name_ru"]}");
                     }
                 }
             }

@@ -4,6 +4,7 @@
 
 using System.Data.Common;
 using Microsoft.Data.SqlClient.ManualTesting.Tests;
+using Microsoft.Data.SqlClient.TestCommon;
 using Microsoft.Data.SqlClient.Tests.Common.Fixtures.DatabaseObjects;
 using Xunit;
 
@@ -19,7 +20,7 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
         private static void OnRowCopied(object sender, SqlRowsCopiedEventArgs e)
         {
             Assert.True(currentRowCopyResult < ExpectedRowCopiedResults.Length, "More row copies than expected!");
-            DataTestUtility.AssertEqualsWithDescription(ExpectedRowCopiedResults[currentRowCopyResult++], e.RowsCopied, "Unexpected Rows Copied count.");
+            Assert.Equal(ExpectedRowCopiedResults[currentRowCopyResult++], e.RowsCopied);
 
             if (e.RowsCopied > 50)
             {
@@ -67,7 +68,8 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
                         ColumnMappings.Add("ShipName", "shipname");
 
                         bulkcopy.NotifyAfter = 3;
-                        DataTestUtility.AssertThrows<OperationAbortedException>(() => bulkcopy.WriteToServer(reader));
+                        AssertUtilities.Throws<OperationAbortedException>(() => bulkcopy.WriteToServer(reader));
+
                         bulkcopy.SqlRowsCopied -= new SqlRowsCopiedEventHandler(OnRowCopied);
                         bulkcopy.Close();
                     }

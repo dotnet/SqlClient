@@ -9,6 +9,7 @@ using System.Data;
 using System.Data.Common;
 using System.Linq;
 using System.Threading.Tasks;
+using Microsoft.Data.SqlClient.TestCommon;
 using Microsoft.Data.SqlClient.Tests.Common;
 using Xunit;
 
@@ -165,26 +166,18 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             {
                 string identifier = "TestIdentifier";
                 string quotedIdentifier = commandBuilder.QuoteIdentifier(identifier);
-                DataTestUtility.AssertEqualsWithDescription(
-                    "[TestIdentifier]", quotedIdentifier,
-                    "Unexpected QuotedIdentifier string.");
+                Assert.Equal("[TestIdentifier]", quotedIdentifier);
 
                 string unquotedIdentifier = commandBuilder.UnquoteIdentifier(quotedIdentifier);
-                DataTestUtility.AssertEqualsWithDescription(
-                    "TestIdentifier", unquotedIdentifier,
-                    "Unexpected UnquotedIdentifier string.");
+                Assert.Equal("TestIdentifier", unquotedIdentifier);
 
                 identifier = "identifier]withclosesquarebracket";
                 quotedIdentifier = commandBuilder.QuoteIdentifier(identifier);
-                DataTestUtility.AssertEqualsWithDescription(
-                    "[identifier]]withclosesquarebracket]", quotedIdentifier,
-                    "Unexpected QuotedIdentifier string.");
+                Assert.Equal("[identifier]]withclosesquarebracket]", quotedIdentifier);
 
                 unquotedIdentifier = null;
                 unquotedIdentifier = commandBuilder.UnquoteIdentifier(quotedIdentifier);
-                DataTestUtility.AssertEqualsWithDescription(
-                    "identifier]withclosesquarebracket", unquotedIdentifier,
-                    "Unexpected UnquotedIdentifier string.");
+                Assert.Equal("identifier]withclosesquarebracket", unquotedIdentifier);
             }
         }
 
@@ -201,9 +194,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                 PropertyDescriptor descriptor = properties["InitialCatalog"];
                 DescriptorContext descriptorContext = new DescriptorContext(descriptor, builder);
 
-                DataTestUtility.AssertEqualsWithDescription(
-                    "SqlInitialCatalogConverter", descriptor.Converter.GetType().Name,
-                    "Unexpected TypeConverter type.");
+                Assert.Equal("SqlInitialCatalogConverter", descriptor.Converter.GetType().Name);
 
                 Assert.True(descriptor.Converter.GetStandardValuesSupported(descriptorContext));
                 Assert.False(descriptor.Converter.GetStandardValuesExclusive());

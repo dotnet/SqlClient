@@ -11,6 +11,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
 using System.Globalization;
+using Microsoft.Data.SqlClient.TestCommon;
 using Microsoft.Data.SqlClient.Tests.Common;
 using Microsoft.Data.SqlClient.Tests.Common.Fixtures.DatabaseObjects;
 
@@ -43,41 +44,52 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             var msg = string.Format("{0}\nExpected: {1} or {2}\nActual: {3}", "FAILED: Incorrect SyncRoot Name", expectedValue1, expectedValue2, actualValue);
             Assert.True(actualValue.Equals(expectedValue1) || actualValue.Equals(expectedValue2));
 
-            {
-                string failValue;
-                DataTestUtility.AssertThrows<IndexOutOfRangeException>(() => failValue = opc[0].ParameterName, "Invalid index 0 for this SqlParameterCollection with Count=0.");
+            AssertUtilities.Throws<IndexOutOfRangeException>(
+                () => _ = opc[0].ParameterName,
+                "Invalid index 0 for this SqlParameterCollection with Count=0.");
 
-                DataTestUtility.AssertThrows<IndexOutOfRangeException>(() => failValue = opc["@p1"].ParameterName, "A SqlParameter with ParameterName '@p1' is not contained by this SqlParameterCollection.");
+            AssertUtilities.Throws<IndexOutOfRangeException>(
+                () => _ = opc["@p1"].ParameterName,
+                "A SqlParameter with ParameterName '@p1' is not contained by this SqlParameterCollection.");
 
-                DataTestUtility.AssertThrows<IndexOutOfRangeException>(() => opc["@p1"] = null, "A SqlParameter with ParameterName '@p1' is not contained by this SqlParameterCollection.");
-            }
+            AssertUtilities.Throws<IndexOutOfRangeException>(
+                () => opc["@p1"] = null,
+                "A SqlParameter with ParameterName '@p1' is not contained by this SqlParameterCollection.");
 
-            DataTestUtility.AssertThrows<ArgumentNullException>(() => opc.Add(null), "The SqlParameterCollection only accepts non-null SqlParameter type objects.");
+            AssertUtilities.Throws<ArgumentNullException>(
+                () => opc.Add(null),
+                "The SqlParameterCollection only accepts non-null SqlParameter type objects.");
 
             opc.Add((object)new SqlParameter());
             IEnumerator enm = opc.GetEnumerator();
             Assert.True(enm.MoveNext(), "FAILED: Expected MoveNext to be true");
-            DataTestUtility.AssertEqualsWithDescription("Parameter1", ((SqlParameter)enm.Current).ParameterName, "FAILED: Incorrect ParameterName");
+            Assert.Equal("Parameter1", ((SqlParameter)enm.Current).ParameterName);
 
             opc.Add(new SqlParameter());
-            DataTestUtility.AssertEqualsWithDescription("Parameter2", opc[1].ParameterName, "FAILED: Incorrect ParameterName");
+            Assert.Equal("Parameter2", opc[1].ParameterName);
 
             opc.Add(new SqlParameter(null, null));
             opc.Add(null, SqlDbType.Int, 0, null);
-            DataTestUtility.AssertEqualsWithDescription("Parameter4", opc["Parameter4"].ParameterName, "FAILED: Incorrect ParameterName");
+            Assert.Equal("Parameter4", opc["Parameter4"].ParameterName);
 
             opc.Add(new SqlParameter("Parameter5", SqlDbType.NVarChar, 20));
             opc.Add(new SqlParameter(null, SqlDbType.NVarChar, 20, "a"));
             opc.RemoveAt(opc[3].ParameterName);
-            DataTestUtility.AssertEqualsWithDescription(-1, opc.IndexOf(null), "FAILED: Incorrect index for null value");
+            Assert.Equal(-1, opc.IndexOf(null));
 
             SqlParameter p = opc[0];
 
-            DataTestUtility.AssertThrows<ArgumentException>(() => opc.Add((object)p), "The SqlParameter is already contained by another SqlParameterCollection.");
+            AssertUtilities.Throws<ArgumentException>(
+                () => opc.Add((object)p),
+                "The SqlParameter is already contained by another SqlParameterCollection.");
 
-            DataTestUtility.AssertThrows<ArgumentException>(() => new SqlCommand().Parameters.Add(p), "The SqlParameter is already contained by another SqlParameterCollection.");
+            AssertUtilities.Throws<ArgumentException>(
+                () => new SqlCommand().Parameters.Add(p),
+                "The SqlParameter is already contained by another SqlParameterCollection.");
 
-            DataTestUtility.AssertThrows<ArgumentNullException>(() => opc.Remove(null), "The SqlParameterCollection only accepts non-null SqlParameter type objects.");
+            AssertUtilities.Throws<ArgumentNullException>(
+                () => opc.Remove(null),
+                "The SqlParameterCollection only accepts non-null SqlParameter type objects.");
 
             string pname = p.ParameterName;
             p.ParameterName = pname;
@@ -92,10 +104,10 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             opc.Clear();
             opc.AddWithValue("@p1", null);
 
-            DataTestUtility.AssertEqualsWithDescription(-1, opc.IndexOf(p.ParameterName), "FAILED: Incorrect index for parameter name");
+            Assert.Equal(-1, opc.IndexOf(p.ParameterName));
 
             opc[0] = p;
-            DataTestUtility.AssertEqualsWithDescription(0, opc.IndexOf(p.ParameterName), "FAILED: Incorrect index for parameter name");
+            Assert.Equal(0, opc.IndexOf(p.ParameterName));
 
             Assert.True(opc.Contains(p.ParameterName), "FAILED: Expected collection to contain provided parameter.");
             Assert.True(opc.Contains(opc[0]), "FAILED: Expected collection to contain provided parameter.");
@@ -109,13 +121,21 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
             new SqlCommand().Parameters.CopyTo(new object[0], 0);
             Assert.False(new SqlCommand().Parameters.GetEnumerator().MoveNext(), "FAILED: Expected MoveNext to be false");
 
-            DataTestUtility.AssertThrows<InvalidCastException>(() => new SqlCommand().Parameters.Add(0), "The SqlParameterCollection only accepts non-null Microsoft.Data.SqlClient.SqlParameter type objects, not System.Int32 objects.");
+            AssertUtilities.Throws<InvalidCastException>(
+                () => new SqlCommand().Parameters.Add(0),
+                "The SqlParameterCollection only accepts non-null Microsoft.Data.SqlClient.SqlParameter type objects, not System.Int32 objects.");
 
-            DataTestUtility.AssertThrows<InvalidCastException>(() => new SqlCommand().Parameters.Insert(0, 0), "The SqlParameterCollection only accepts non-null Microsoft.Data.SqlClient.SqlParameter type objects, not System.Int32 objects.");
+            AssertUtilities.Throws<InvalidCastException>(
+                () => new SqlCommand().Parameters.Insert(0, 0),
+                "The SqlParameterCollection only accepts non-null Microsoft.Data.SqlClient.SqlParameter type objects, not System.Int32 objects.");
 
-            DataTestUtility.AssertThrows<InvalidCastException>(() => new SqlCommand().Parameters.Remove(0), "The SqlParameterCollection only accepts non-null Microsoft.Data.SqlClient.SqlParameter type objects, not System.Int32 objects.");
+            AssertUtilities.Throws<InvalidCastException>(
+                () => new SqlCommand().Parameters.Remove(0),
+                "The SqlParameterCollection only accepts non-null Microsoft.Data.SqlClient.SqlParameter type objects, not System.Int32 objects.");
 
-            DataTestUtility.AssertThrows<ArgumentException>(() => new SqlCommand().Parameters.Remove(new SqlParameter()), "Attempted to remove an SqlParameter that is not contained by this SqlParameterCollection.");
+            AssertUtilities.Throws<ArgumentException>(
+                () => new SqlCommand().Parameters.Remove(new SqlParameter()),
+                "Attempted to remove an SqlParameter that is not contained by this SqlParameterCollection.");
         }
 
         // TODO Synapse: Parse error at line: 1, column: 12: Incorrect syntax near 'IF'.

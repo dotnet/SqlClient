@@ -7,6 +7,7 @@ using System.Data.Common;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Data.SqlClient.ManualTesting.Tests;
+using Microsoft.Data.SqlClient.TestCommon;
 using Microsoft.Data.SqlClient.Tests.Common.Fixtures.DatabaseObjects;
 using Xunit;
 
@@ -24,7 +25,7 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
             cts = new CancellationTokenSource();
             cts.Cancel();
             Task t = TestAsync(srcConstr, dstConstr, cts.Token);
-            DataTestUtility.AssertThrowsInner<AggregateException, TaskCanceledException>(() => t.Wait());
+            AssertUtilities.ThrowsInner<AggregateException, TaskCanceledException>(t.Wait);
             Assert.True(t.IsCompleted, "Task did not complete! Status: " + t.Status);
         }
 

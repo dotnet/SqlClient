@@ -63,7 +63,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                             xr = sx.CreateReader();
                             xr.Read();
 
-                            DataTestUtility.AssertEqualsWithDescription(expectedValues[currentValue++], xr.ReadOuterXml(), "FAILED: Did not receive expected data");
+                            Assert.Equal(expectedValues[currentValue++], xr.ReadOuterXml());
                         }
                     }
                 }
@@ -170,15 +170,20 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                             Assert.True(currentValue < expectedValues.Length, "ERROR: Received more values than expected");
 
                             char[] stringResult = reader.GetSqlChars(0).Value;
-                            DataTestUtility.AssertEqualsWithDescription(expectedValues[currentValue][0], new string(stringResult, 0, stringResult.Length), "FAILED: Did not receive expected data");
+                            Assert.Equal(
+                                expectedValues[currentValue][0],
+                                new string(stringResult, 0, stringResult.Length));
+
                             stringResult = reader.GetSqlChars(1).Value;
-                            DataTestUtility.AssertEqualsWithDescription(expectedValues[currentValue][1], new string(stringResult, 0, stringResult.Length), "FAILED: Did not receive expected data");
+                            Assert.Equal(
+                                expectedValues[currentValue][1],
+                                new string(stringResult, 0, stringResult.Length));
 
                             byte[] bb = reader.GetSqlBytes(2).Value;
                             char[] cc = new char[bb.Length * 2];
                             ConvertBinaryToChar(bb, cc);
 
-                            DataTestUtility.AssertEqualsWithDescription(expectedValues[currentValue][2], new string(cc, 0, cc.Length), "FAILED: Did not receive expected data");
+                            Assert.Equal(expectedValues[currentValue][2], new string(cc, 0, cc.Length));
                             currentValue++;
                         }
                     }

@@ -2,6 +2,7 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
+using Microsoft.Data.SqlClient.TestCommon;
 using Xunit;
 
 namespace Microsoft.Data.SqlClient.ManualTesting.Tests
@@ -40,7 +41,11 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                             while (reader1.Read())
                             {
                                 Assert.True(actualOrderCount <= expectedOrders.Length, "FAILED: Received more results than expected");
-                                DataTestUtility.AssertEqualsWithDescription(expectedOrders[actualOrderCount], reader1.GetValue(0), "FAILED: Received wrong value in order query at row " + actualOrderCount);
+                                AssertUtilities.Equals(
+                                    expectedOrders[actualOrderCount],
+                                    reader1.GetValue(0),
+                                    $"Received wrong value in order query at row {actualOrderCount}");
+
                                 actualOrderCount++;
                             }
                             reader1.NextResult();
@@ -51,15 +56,25 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                             while (reader2.Read())
                             {
                                 Assert.True(actualCustomerCount <= expectedCustomers.Length, "FAILED: Received more results than expected");
-                                DataTestUtility.AssertEqualsWithDescription(expectedCustomers[actualCustomerCount], reader2.GetValue(0), "FAILED: Received wrong value in customer query at row " + actualCustomerCount);
+                                AssertUtilities.Equals(
+                                    expectedCustomers[actualCustomerCount],
+                                    reader2.GetValue(0),
+                                    $"Received wrong value in customer query at row {actualCustomerCount}");
+
                                 actualCustomerCount++;
                             }
                             reader2.NextResult();
                             reader2.Read();
                             int orderCount = (int)reader2.GetValue(0);
 
-                            DataTestUtility.AssertEqualsWithDescription(expectedCustomers.Length, customerCount, "FAILED: Count query returned incorrect Customer count");
-                            DataTestUtility.AssertEqualsWithDescription(expectedOrders.Length, orderCount, "FAILED: Count query returned incorrect Order count");
+                            AssertUtilities.Equals(
+                                expectedCustomers.Length,
+                                customerCount,
+                                "Count query returned incorrect Customer count");
+                            AssertUtilities.Equals(
+                                expectedOrders.Length,
+                                orderCount,
+                                "Count query returned incorrect Order count");
                         }
                     }
 

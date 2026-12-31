@@ -142,7 +142,10 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
                 }
 
                 // compare the Expected and the Actual values
-                DataTestUtility.AssertEqualsWithDescription(expectedRows.ToString(), actualRows.ToString(), "Unexpected rows data for test case " + caseName);
+                AssertUtilities.Equals(
+                    expectedRows.ToString(),
+                    actualRows.ToString(),
+                    $"Unexpected rows data for test case {caseName}");
             }
             finally
             {

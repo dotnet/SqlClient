@@ -114,7 +114,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
 
                 using SqlCommand command = new("SELECT 5;", connection);
 
-                DataTestUtility.AssertEqualsWithDescription(5, command.ExecuteScalar(), "Incorrect scalar result.");
+                Assert.Equal(5, command.ExecuteScalar());
 
                 wrapper.KillConnection();
             }
@@ -125,7 +125,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                 Assert.False(wrapper.IsInternalConnectionOf(connection2), "New connection has internal connection that was just killed");
                 using SqlCommand command = new("SELECT 5;", connection2);
 
-                DataTestUtility.AssertEqualsWithDescription(5, command.ExecuteScalar(), "Incorrect scalar result.");
+                Assert.Equal(5, command.ExecuteScalar());
             }
         }
 

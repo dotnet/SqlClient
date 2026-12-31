@@ -4,6 +4,7 @@
 
 using System.Data.Common;
 using Microsoft.Data.SqlClient.ManualTesting.Tests;
+using Microsoft.Data.SqlClient.TestCommon;
 using Microsoft.Data.SqlClient.Tests.Common.Fixtures.DatabaseObjects;
 using Xunit;
 
@@ -96,7 +97,7 @@ namespace Microsoft.Data.SqlClient.ManualTests.BulkCopy
 
                             bulkcopy.WriteToServer(reader);
 
-                            DataTestUtility.AssertEqualsWithDescription(bulkcopy.RowsCopied, 830, "Unexpected number of rows.");
+                            Assert.Equal(830, bulkcopy.RowsCopied);
                         }
                         Helpers.VerifyResults(dstConn, dstTable.Name, 14, 830);
                     }

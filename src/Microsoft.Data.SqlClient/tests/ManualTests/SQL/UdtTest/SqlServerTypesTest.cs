@@ -50,13 +50,13 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
                 using (SqlDataReader reader = cmd.ExecuteReader(CommandBehavior.KeyInfo))
                 {
                     DataTable schemaTable = reader.GetSchemaTable();
-                    DataTestUtility.AssertEqualsWithDescription(1, schemaTable.Rows.Count, "Unexpected schema table row count.");
+                    Assert.Equal(1, schemaTable.Rows.Count);
 
-                    string columnName = (string)(string)schemaTable.Rows[0][schemaTable.Columns["ColumnName"]];
-                    DataTestUtility.AssertEqualsWithDescription("col0", columnName, "Unexpected column name.");
+                    string columnName = (string)schemaTable.Rows[0][schemaTable.Columns["ColumnName"]];
+                    Assert.Equal("col0", columnName);
 
                     string dataTypeName = (string)schemaTable.Rows[0][schemaTable.Columns["DataTypeName"]];
-                    DataTestUtility.AssertEqualsWithDescription($"{db}.sys.hierarchyid".ToUpper(), dataTypeName.ToUpper(), "Unexpected data type name.");
+                    Assert.Equal($"{db}.sys.hierarchyid".ToUpper(), dataTypeName.ToUpper());
 
                     string udtAssemblyName = (string)schemaTable.Rows[0][schemaTable.Columns["UdtAssemblyQualifiedName"]];
                     Assert.True(udtAssemblyName?.StartsWith("Microsoft.SqlServer.Types.SqlHierarchyId", StringComparison.Ordinal), "Unexpected UDT assembly name: " + udtAssemblyName);
