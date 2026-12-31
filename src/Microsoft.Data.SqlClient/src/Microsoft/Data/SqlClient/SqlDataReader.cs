@@ -2715,6 +2715,10 @@ namespace Microsoft.Data.SqlClient
             {
                 return (T)(object)data.DateTime;
             }
+            else if (typeof(T) == typeof(TimeSpan) && data.VariantInternalStorageType == SqlBuffer.StorageType.Time)
+            {
+                return (T)(object)data.Time;
+            }
 #if !NETFRAMEWORK
             else if (typeof(T) == typeof(DateOnly) && dataType == typeof(DateTime))
             {
