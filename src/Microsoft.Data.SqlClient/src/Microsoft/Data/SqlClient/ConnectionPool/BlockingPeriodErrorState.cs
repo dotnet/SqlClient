@@ -109,7 +109,8 @@ namespace Microsoft.Data.SqlClient.ConnectionPool
         }
 
         /// <summary>
-        /// Enters the blocking period, caching the supplied exception and scheduling a timer
+        /// Enters the blocking period, caching the supplied exception (a private copy for a
+        /// <see cref="SqlException"/>, so the caller may modify the original) and scheduling a timer
         /// to exit the period after the current backoff interval. Subsequent failures double
         /// the backoff up to <see cref="MaxWait"/>.
         /// </summary>
@@ -118,11 +119,17 @@ namespace Microsoft.Data.SqlClient.ConnectionPool
             TimeSpan wait;
             ITimer? oldTimer;
 
+            // Cache a private copy of a SqlException. The pool rethrows the original to the caller
+            // whose attempt failed, and that caller may modify it (for example, add Data entries)
+            // while ThrowIfActive clones the cached instance for other callers. Copying here is
+            // safe: no caller has received the original yet.
+            Exception cached = ex is SqlException sqlEx ? sqlEx.InternalClone() : ex;
+
             // If we call this, we're already in an exception path. Prefer correctness over performance.
             lock (_lock)
             {
                 _inElevatedState = true;
-                _cachedException = ex;
+                _cachedException = cached;
                 wait = _nextWait;
 
                 ITimer newTimer = ADP.UnsafeCreateTimer(
