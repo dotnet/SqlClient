@@ -91,6 +91,14 @@ See the [core release notes](release-notes/7.1/7.1.3.md) for platform and depend
   [#4973](https://github.com/dotnet/SqlClient/pull/4973),
   [#5255](https://github.com/dotnet/SqlClient/pull/5255))
 
+- Fixed `SqlDataReader.GetFieldValue<byte[]>` and `GetFieldValueAsync<byte[]>` throwing
+  `InvalidCastException` for native `json` columns. Each read returns an independent array
+  of UTF-8 bytes. Reading bytes first avoids allocating a string. String reads and the
+  default field type are unchanged.
+  See [the JSON byte-read sample](doc/samples/SqlDataReader_GetFieldValue_Json.cs).
+  ([#4758](https://github.com/dotnet/SqlClient/issues/4758),
+  [#5178](https://github.com/dotnet/SqlClient/pull/5178),
+  [#5264](https://github.com/dotnet/SqlClient/pull/5264))
 - Fixed cached Always Encrypted column encryption keys bypassing
   `SqlConnection.ColumnEncryptionTrustedMasterKeyPaths` validation. Key loads now check the
   configured trust policy before cache reuse and recheck it after waiting for another key load.
