@@ -8,6 +8,8 @@ using Xunit;
 
 namespace Microsoft.Data.SqlClient.ManualTesting.Tests
 {
+    // CI: TypeInitializationException; SqlLocalDb start output had 1 line instead of 2.
+    [Trait("category", "flaky")]
     [Trait("Set", "3")]
     public static class LocalDBTest
     {
