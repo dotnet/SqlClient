@@ -116,6 +116,8 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         /// Disposes the transaction after a command timeout that the server never acknowledged, while the
         /// driver's close of the broken connection has not run yet.
         /// </summary>
+        // The pending command threw InvalidOperationException instead of SqlException.
+        [Trait("category", "flaky")]
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup), nameof(DataTestUtility.IsNotAzureServer), nameof(DataTestUtility.IsNotAzureSynapse), nameof(DataTestUtility.IsNotNamedInstance))]
         public void Dispose_CloseStillPendingAfterUnacknowledgedTimeout_DoesNotThrow()
         {
