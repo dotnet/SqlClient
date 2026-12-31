@@ -12,6 +12,7 @@
   </Folder>
   <Folder Name="/doc/apps/">
     <Project Path="../doc/apps/AzureSqlConnector/AzureSqlConnector.csproj" />
+    <Project Path="../doc/apps/EncryptionInfoSamples/EncryptionInfoSamples.csproj" />
   </Folder>
   <Folder Name="/doc/snippets/" />
   <Folder Name="/doc/snippets/Microsoft.Data.Sql/">
@@ -69,6 +70,8 @@
     <File Path="../doc/snippets/Microsoft.Data.SqlClient/SqlConnection.xml" />
     <File Path="../doc/snippets/Microsoft.Data.SqlClient/SqlConnectionAttestationProtocol.xml" />
     <File Path="../doc/snippets/Microsoft.Data.SqlClient/SqlConnectionColumnEncryptionSetting.xml" />
+    <File Path="../doc/snippets/Microsoft.Data.SqlClient/SqlConnectionEncryptionInfo.xml" />
+    <File Path="../doc/snippets/Microsoft.Data.SqlClient/SqlConnectionEncryptionMode.xml" />
     <File Path="../doc/snippets/Microsoft.Data.SqlClient/SqlConnectionEncryptOption.xml" />
     <File Path="../doc/snippets/Microsoft.Data.SqlClient/SqlConnectionIPAddressPreference.xml" />
     <File Path="../doc/snippets/Microsoft.Data.SqlClient/SqlConnectionOverrides.xml" />
@@ -101,6 +104,7 @@
     <File Path="../doc/snippets/Microsoft.Data.SqlClient/SqlRowUpdatedEventHandler.xml" />
     <File Path="../doc/snippets/Microsoft.Data.SqlClient/SqlRowUpdatingEventArgs.xml" />
     <File Path="../doc/snippets/Microsoft.Data.SqlClient/SqlRowUpdatingEventHandler.xml" />
+    <File Path="../doc/snippets/Microsoft.Data.SqlClient/SqlServerCertificateValidationErrors.xml" />
     <File Path="../doc/snippets/Microsoft.Data.SqlClient/SqlTransaction.xml" />
     <File Path="../doc/snippets/Microsoft.Data.SqlClient/SspiAuthenticationParameters.xml" />
     <File Path="../doc/snippets/Microsoft.Data.SqlClient/SspiContextProvider.xml" />
