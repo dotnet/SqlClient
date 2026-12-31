@@ -431,8 +431,15 @@ configuration, and may register providers in code instead.
   its intended methods are unknown. Successful configuration registrations retain precedence;
   explicit application registration can recover a failed method. Fatal activation errors propagate.
   Configuration and discovery are attempted once; restart after correcting configuration to retry.
-- **Concurrency:** user callbacks run outside the lookup/publication lock. Concurrent/reentrant
-  access during bootstrap sees published state, possibly null for methods not initialized yet.
+- **Concurrency:** user callbacks run outside the lookup/publication lock. Concurrent provider
+  lookups wait for bootstrap completion up to a fixed 30-second limit, independent of any
+  connection timeout. A connection open waiting for another thread's bootstrap can therefore
+  exceed its `Connect Timeout`; the thread performing bootstrap is not subject to this wait limit.
+  A timed-out lookup throws `TimeoutException` rather than returning partial state. Same-thread
+  reentrant lookups may see published state, possibly null for methods not initialized yet.
+  Initializers and provider callbacks must not wait for work that requires the unfinished registry,
+  nor open connections themselves; same-thread opens see partial state and are unsupported.
+  `SetProvider` remains available during bootstrap without waiting.
   Replacement callbacks revalidate identity and precedence before publishing and may be retried.
   Only registrations on the configured initializer's own thread receive configuration precedence.
 - **Internal handler metadata mismatches:** assert in Debug. In Release, treat the affected

@@ -41,6 +41,234 @@ public class AuthenticationConfigurationBootstrapTest : IDisposable
         Assert.Equal(1, reads);
     }
 
+    /// <summary>Concurrent callers wait until the configuration and discovery phases complete.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void EnsureBootstrappedWaitsForConcurrentBootstrap(bool pauseConfiguration)
+    {
+        // Arrange: pause the bootstrap owner inside either configuration or Azure discovery.
+        var registry = new SqlAuthenticationProviderRegistry();
+        _switches.EnableAzureExtensionDiscovery = !pauseConfiguration;
+        using var configurationEntered = new ManualResetEventSlim();
+        using var continueConfiguration = new ManualResetEventSlim();
+        using var waiterStarted = new ManualResetEventSlim();
+        int reads = 0;
+        int loads = 0;
+        Task bootstrap = Task.Run(() => registry.EnsureBootstrapped(
+            // getSection: stub for reading the authentication configuration section.
+            _ =>
+            {
+                // Count section reads so the test can verify bootstrap runs only once.
+                Interlocked.Increment(ref reads);
+                if (pauseConfiguration)
+                {
+                    // Signal that the owner reached configuration and hold it there for the waiter.
+                    configurationEntered.Set();
+                    continueConfiguration.Wait();
+                }
+
+                // Supply an empty section so no configured providers are activated.
+                return new SqlClientAuthenticationProviderConfigurationSection();
+            },
+            // loadAzureAssembly: stub for loading the Azure extension assembly during discovery.
+            () =>
+            {
+                // Count discovery attempts so the test can distinguish one attempt from none.
+                Interlocked.Increment(ref loads);
+                if (!pauseConfiguration)
+                {
+                    // Signal that the owner reached discovery and hold it there for the waiter.
+                    configurationEntered.Set();
+                    continueConfiguration.Wait();
+                }
+
+                // Simulate an unavailable Azure extension without loading an assembly.
+                return null;
+            }));
+        Task? waiter = null;
+        try
+        {
+            Assert.True(configurationEntered.Wait(TimeSpan.FromSeconds(5)));
+
+            // Act: begin a second bootstrap request while the owner is paused.
+            waiter = Task.Run(() =>
+            {
+                waiterStarted.Set();
+                registry.EnsureBootstrapped(
+                    // getSection: the waiter should return after the owner completes bootstrap
+                    // without reading the authentication configuration again.
+                    _ =>
+                    {
+                        // Raise a diagnostic error if the waiter unexpectedly repeats the read.
+                        throw new InvalidOperationException("A waiter must not repeat bootstrap.");
+                    });
+            });
+            Assert.True(waiterStarted.Wait(TimeSpan.FromSeconds(5)));
+
+            // Assert: the waiter remains blocked until the owner publishes completion.
+            Assert.False(waiter.Wait(TimeSpan.FromMilliseconds(100)));
+            continueConfiguration.Set();
+            Assert.True(bootstrap.Wait(TimeSpan.FromSeconds(5)));
+            Assert.True(waiter.Wait(TimeSpan.FromSeconds(5)));
+            Assert.Equal(1, reads);
+            Assert.Equal(pauseConfiguration ? 0 : 1, loads);
+        }
+        finally
+        {
+            // Cleanup: always release the owner so a failed assertion cannot strand a worker.
+            continueConfiguration.Set();
+            bootstrap.GetAwaiter().GetResult();
+            waiter?.GetAwaiter().GetResult();
+        }
+    }
+
+    /// <summary>
+    /// Provider lookup propagates the bootstrap timeout rather than returning partial state.
+    /// </summary>
+    [Fact]
+    public void GetProvider_BootstrapWaitTimeout_ThrowsTimeoutException()
+    {
+        // Arrange: hold the bootstrap owner until the second caller reaches its short test limit.
+        var registry = new SqlAuthenticationProviderRegistry();
+        TimeSpan timeout = TimeSpan.FromMilliseconds(50);
+        using var configurationEntered = new ManualResetEventSlim();
+        using var continueConfiguration = new ManualResetEventSlim();
+        Task bootstrap = Task.Run(() => registry.EnsureBootstrapped(_ =>
+        {
+            configurationEntered.Set();
+            continueConfiguration.Wait();
+            return new SqlClientAuthenticationProviderConfigurationSection();
+        }));
+        try
+        {
+            Assert.True(configurationEntered.Wait(TimeSpan.FromSeconds(5)));
+
+            // Act
+            Action lookup = () =>
+                registry.GetProvider(SqlAuthenticationMethod.ActiveDirectoryDefault, timeout);
+
+            // Assert: lookup must propagate the timeout instead of treating it as recoverable.
+            TimeoutException exception = Assert.ThrowsAny<TimeoutException>(lookup);
+            Assert.Equal(AuthenticationStrings.Format(
+                "SQL_AuthenticationBootstrapTimeout", timeout.TotalSeconds), exception.Message);
+        }
+        finally
+        {
+            // Cleanup: let the owner finish even when the timeout assertion fails.
+            continueConfiguration.Set();
+            bootstrap.GetAwaiter().GetResult();
+        }
+    }
+
+    /// <summary>
+    /// Provider lookup propagates interruption instead of returning partial registry state.
+    /// </summary>
+    [Fact]
+    public void GetProvider_BootstrapWaitInterruption_ThrowsThreadInterruptedException()
+    {
+        // Arrange: pause bootstrap while a dedicated lookup thread waits for it.
+        var registry = new SqlAuthenticationProviderRegistry();
+        using var configurationEntered = new ManualResetEventSlim();
+        using var continueConfiguration = new ManualResetEventSlim();
+        using var lookupCompleted = new ManualResetEventSlim();
+        Exception? lookupException = null;
+        var bootstrap = new Thread(() => registry.EnsureBootstrapped(_ =>
+        {
+            configurationEntered.Set();
+            continueConfiguration.Wait();
+            return new SqlClientAuthenticationProviderConfigurationSection();
+        }))
+        {
+            IsBackground = true
+        };
+        Thread? lookup = null;
+        bootstrap.Start();
+        try
+        {
+            Assert.True(configurationEntered.Wait(TimeSpan.FromSeconds(5)),
+                "Bootstrap did not reach configuration.");
+            lookup = new Thread(() =>
+            {
+                try
+                {
+                    registry.GetProvider(
+                        SqlAuthenticationMethod.ActiveDirectoryDefault,
+                        TimeSpan.FromSeconds(30));
+                }
+                catch (Exception exception)
+                {
+                    lookupException = exception;
+                }
+                finally
+                {
+                    lookupCompleted.Set();
+                }
+            })
+            {
+                IsBackground = true
+            };
+
+            // Act: interrupt only after the lookup thread blocks on the bootstrap monitor.
+            lookup.Start();
+            Assert.True(SpinWait.SpinUntil(
+                () => (lookup.ThreadState & ThreadState.WaitSleepJoin) != 0,
+                TimeSpan.FromSeconds(5)), "Lookup did not wait for bootstrap.");
+            lookup.Interrupt();
+            Assert.True(lookupCompleted.Wait(TimeSpan.FromSeconds(5)),
+                "Interrupted lookup did not complete.");
+
+            // Assert: interruption escapes instead of falling through to a partial lookup.
+            Assert.IsType<ThreadInterruptedException>(lookupException);
+        }
+        finally
+        {
+            // Cleanup: release bootstrap and join both threads on every test outcome.
+            continueConfiguration.Set();
+            Assert.True(bootstrap.Join(TimeSpan.FromSeconds(5)),
+                "Bootstrap did not complete after release.");
+            if (lookup is not null)
+            {
+                Assert.True(lookup.Join(TimeSpan.FromSeconds(5)),
+                    "Lookup did not complete after interruption.");
+            }
+        }
+    }
+
+    /// <summary>A non-waiting registration path remains usable while bootstrap is in progress.</summary>
+    [Fact]
+    public void EnsureBootstrappedCanSkipWaitForRegistration()
+    {
+        // Arrange: pause the bootstrap owner before it can complete.
+        var registry = new SqlAuthenticationProviderRegistry();
+        using var configurationEntered = new ManualResetEventSlim();
+        using var continueConfiguration = new ManualResetEventSlim();
+        Task bootstrap = Task.Run(() => registry.EnsureBootstrapped(_ =>
+        {
+            configurationEntered.Set();
+            continueConfiguration.Wait();
+            return new SqlClientAuthenticationProviderConfigurationSection();
+        }));
+        // Act: use the same non-waiting mode as SetProvider on another thread.
+        Task? registrationPath = null;
+        try
+        {
+            Assert.True(configurationEntered.Wait(TimeSpan.FromSeconds(5)));
+            registrationPath = Task.Run(() =>
+                registry.EnsureBootstrapped(waitForBootstrap: false));
+
+            // Assert: the registration path returns without waiting for the owner.
+            Assert.True(registrationPath.Wait(TimeSpan.FromSeconds(5)));
+        }
+        finally
+        {
+            // Cleanup: release the bootstrap owner regardless of the assertion result.
+            continueConfiguration.Set();
+            bootstrap.GetAwaiter().GetResult();
+            registrationPath?.GetAwaiter().GetResult();
+        }
+    }
+
     /// <summary>
     /// Recoverable reading and activation failures are tolerated without retrying configuration.
     /// </summary>

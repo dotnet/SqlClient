@@ -61,7 +61,8 @@ public class DefaultAuthProviderTests
             "EnsureBootstrapped", BindingFlags.Instance | BindingFlags.NonPublic)!;
 
         // Act
-        bootstrap.Invoke(registry, new object?[] { new Func<string, object?>(_ => section), null });
+        bootstrap.Invoke(registry,
+            new object?[] { new Func<string, object?>(_ => section), null, null, true });
 
         // Assert
         var providers = Assert.IsAssignableFrom<IDictionary>(
