@@ -1514,27 +1514,53 @@ EXEC {CatalogName}..{TableCollationsStoredProc} N'{SchemaName}.{TableName}';
             }
         }
 
-        // Unified method to read a row from the current rowsource.
-        // When _isAsyncBulkCopy == true (i.e. async copy): returns Task<bool> when IDataReader is a DbDataReader, Null for others.
-        // When _isAsyncBulkCopy == false (i.e. sync copy): returns null. Uses ReadFromRowSource to get the boolean value.
-        // "more" -- should be used by the caller only when the return value is null.
+        // Unified method to read a row from the current rowsource and update _hasMoreRowToCopy.
+        // Returns null when the read completed synchronously; _hasMoreRowToCopy is then already
+        // up to date. Otherwise (async copy only) returns a Task that completes, faults or is
+        // canceled with the read, and updates _hasMoreRowToCopy once it has completed.
+        //
+        // The row source is user-supplied code. An OperationCanceledException it throws
+        // synchronously, or carries in a faulted task, is wrapped in an InvalidOperationException
+        // so that it aborts the batch like any other fault instead of being treated as a
+        // cancellation. Only a read task that is itself Canceled counts as a cancellation.
         private Task ReadFromRowSourceAsync(CancellationToken cts)
         {
+            // Do not call into the row source once the caller has canceled.
+            if (_isAsyncBulkCopy && cts.IsCancellationRequested)
+            {
+                return Task.FromCanceled(cts);
+            }
+
             if (_isAsyncBulkCopy && _dbDataReaderRowSource != null)
             {
                 // This will call ReadAsync for DbDataReader (for SqlDataReader it will be truly async read; for non-SqlDataReader it may block.)
-                return _dbDataReaderRowSource.ReadAsync(cts).ContinueWith(
-                    static (Task<bool> task, object state) =>
-                    {
-                        if (task.Status == TaskStatus.RanToCompletion)
-                        {
-                            ((SqlBulkCopy)state)._hasMoreRowToCopy = task.Result;
-                        }
-                        return task;
-                    },
-                    state: this,
-                    scheduler: TaskScheduler.Default
-                ).Unwrap();
+                Task<bool> readTask;
+                try
+                {
+                    readTask = _dbDataReaderRowSource.ReadAsync(cts);
+                }
+                catch (OperationCanceledException ex)
+                {
+                    return Task.FromException(SQL.BulkLoadRowSourceOperationCanceled(ex));
+                }
+                catch (Exception ex) when (ADP.IsCatchableExceptionType(ex))
+                {
+                    return Task.FromException(ex);
+                }
+
+                // Fast path: the read completed synchronously and successfully.
+                // Update state inline and report "ran synchronously" by returning
+                // null, so the caller does not pay for a continuation.
+                if (readTask.Status == TaskStatus.RanToCompletion)
+                {
+                    _hasMoreRowToCopy = readTask.Result;
+                    return null;
+                }
+
+                // The read pended (or faulted/cancelled): await it via a small async
+                // helper instead of ReadAsync(...).ContinueWith(...).Unwrap(), which
+                // allocated an extra continuation + wrapper Task per row.
+                return AwaitReadFromDbDataReaderAsync(readTask);
             }
             else
             { // This will call Read for DataRows, DataTable and IDataReader (this includes all IDataReader except DbDataReader)
@@ -1560,13 +1586,40 @@ EXEC {CatalogName}..{TableCollationsStoredProc} N'{SchemaName}.{TableName}';
             }
         }
 
+        // Awaits a pended DbDataReader.ReadAsync and records whether more rows
+        // remain. Only reached when the read did not complete synchronously.
+        private async Task AwaitReadFromDbDataReaderAsync(Task<bool> readTask)
+        {
+            try
+            {
+                _hasMoreRowToCopy = await readTask.ConfigureAwait(false);
+            }
+            catch (OperationCanceledException ex) when (readTask.IsFaulted)
+            {
+                // The reader faulted with an OperationCanceledException. Rethrowing it
+                // from this async method would make the returned task Canceled, so
+                // wrap it to keep the read faulted. A read task that is itself
+                // Canceled does not match the filter and stays a cancellation.
+                throw SQL.BulkLoadRowSourceOperationCanceled(ex);
+            }
+        }
+
         private bool ReadFromRowSource()
         {
             switch (_rowSourceType)
             {
                 case ValueSourceType.DbDataReader:
                 case ValueSourceType.IDataReader:
-                    return ((IDataReader)_rowSource).Read();
+                    try
+                    {
+                        return ((IDataReader)_rowSource).Read();
+                    }
+                    catch (OperationCanceledException ex)
+                    {
+                        // Read is user-supplied code, and a synchronous call cannot
+                        // report a cancellation: treat the exception as a fault.
+                        throw SQL.BulkLoadRowSourceOperationCanceled(ex);
+                    }
 
                 // Treatment for RowArray case is same as for DataTable, prevent code duplicate
                 case ValueSourceType.RowArray:
@@ -2807,7 +2860,19 @@ EXEC {CatalogName}..{TableCollationsStoredProc} N'{SchemaName}.{TableName}';
             bool isSqlType;
             bool isDataFeed;
             bool isNull;
-            object value = GetValueFromSourceRow(col, out isSqlType, out isDataFeed, out isNull); //this will return Task/null in future: as rTask
+            object value;
+            try
+            {
+                value = GetValueFromSourceRow(col, out isSqlType, out isDataFeed, out isNull);
+            }
+            catch (OperationCanceledException ex)
+            {
+                // GetValue, IsDBNull and friends are user-supplied for non-SqlDataReader
+                // sources. Wrap the exception so that it aborts the batch even when this
+                // runs inside an async method, where a bare OperationCanceledException
+                // would turn the copy into a cancellation that commits the partial batch.
+                throw SQL.BulkLoadRowSourceOperationCanceled(ex);
+            }
 
             TdsColumnMetadata metadata = _sortedColumnMappings[col]._metadata;
             if (!isDataFeed)
@@ -2865,70 +2930,43 @@ EXEC {CatalogName}..{TableCollationsStoredProc} N'{SchemaName}.{TableName}';
         }
 
         // Runs a loop to copy all columns of a single row.
-        // Maintains a state by remembering #columns copied so far (int col).
-        // Returned Task could be null in two cases: (1) _isAsyncBulkCopy == false, (2) _isAsyncBulkCopy == true but all async writes finished synchronously.
-        private Task CopyColumnsAsync(int col, TaskCompletionSource<object> source = null)
+        // Returns null when every column write completed synchronously (either
+        // sync bulk copy, or async writes that did not pend); otherwise returns a
+        // Task that completes when the rest of the row has been written.
+        private Task CopyColumnsAsync(int col)
         {
-            Task resultTask = null, task = null;
-            int i;
-            try
+            for (int i = col; i < _sortedColumnMappings.Count; i++)
             {
-                for (i = col; i < _sortedColumnMappings.Count; i++)
-                {
-                    task = ReadWriteColumnValueAsync(i); //First reads and then writes one cell value. Task 'task' is completed when reading task and writing task both are complete.
-                    if (task != null)
-                    {
-                        break; //task != null means we have a pending read/write Task.
-                    }
-                }
+                // First reads and then writes one cell value. A non-null Task means
+                // the write pended on I/O.
+                Task task = ReadWriteColumnValueAsync(i);
                 if (task != null)
                 {
-                    if (source == null)
-                    {
-                        source = new TaskCompletionSource<object>();
-                        resultTask = source.Task;
-                    }
-                    CopyColumnsAsyncSetupContinuation(source, task, i);
-                    return resultTask; //associated task will be completed when all columns (i.e. the entire row) is written
-                }
-                if (source != null)
-                {
-                    source.SetResult(null);
+                    // A write pended. Finish the remaining columns via an awaiting
+                    // continuation. The fully-synchronous path never reaches here and
+                    // so never allocates a Task.
+                    return CopyColumnsAsyncContinued(task, i);
                 }
             }
-            catch (Exception ex) when (ADP.IsCatchableExceptionType(ex))
-            {
-                if (source != null)
-                {
-                    source.TrySetException(ex);
-                }
-                else
-                {
-                    throw;
-                }
-            }
-            return resultTask;
+            return null;
         }
 
-        // This is in its own method to avoid always allocating the lambda in CopyColumnsAsync
-        private void CopyColumnsAsyncSetupContinuation(TaskCompletionSource<object> source, Task task, int i)
+        // Awaits the pending write for column i, then copies the remaining columns
+        // of the row. Any subsequent per-column write that pends is awaited inline;
+        // writes that complete synchronously (WriteBulkCopyValue returns null) are
+        // not awaited, preserving the synchronous fast path within the loop.
+        private async Task CopyColumnsAsyncContinued(Task pendingWrite, int i)
         {
-            AsyncHelper.ContinueTaskWithState(
-                task,
-                source,
-                state: this,
-                onSuccess: (object state) =>
+            await pendingWrite.ConfigureAwait(false);
+
+            for (int col = i + 1; col < _sortedColumnMappings.Count; col++)
+            {
+                Task task = ReadWriteColumnValueAsync(col);
+                if (task != null)
                 {
-                    SqlBulkCopy sqlBulkCopy = (SqlBulkCopy)state;
-                    if (i + 1 < sqlBulkCopy._sortedColumnMappings.Count)
-                    {
-                        sqlBulkCopy.CopyColumnsAsync(i + 1, source); //continue from the next column
-                    }
-                    else
-                    {
-                        source.SetResult(null);
-                    }
-                });
+                    await task.ConfigureAwait(false);
+                }
+            }
         }
 
         // The notification logic.
@@ -3005,118 +3043,103 @@ EXEC {CatalogName}..{TableCollationsStoredProc} N'{SchemaName}.{TableName}';
             }
         }
 
-        // Checks for cancellation. If cancel requested, cancels the task and returns the cancelled task
-        private Task CheckForCancellation(CancellationToken cts, TaskCompletionSource<object> tcs)
-        {
-            if (cts.IsCancellationRequested)
-            {
-                if (tcs == null)
-                {
-                    tcs = new TaskCompletionSource<object>();
-                }
-                tcs.SetCanceled();
-                return tcs.Task;
-            }
-            else
-            {
-                return null;
-            }
-        }
-
         // Copies all the rows in a batch.
-        // Maintains state machine with state variable: rowSoFar.
-        // Returned Task could be null in two cases: (1) _isAsyncBulkCopy == false, or (2) _isAsyncBulkCopy == true but all async writes finished synchronously.
-        private Task CopyRowsAsync(int rowsSoFar, int totalRows, CancellationToken cts, TaskCompletionSource<object> source = null)
+        // Returns null when the whole batch was copied synchronously (sync bulk
+        // copy, or async writes/reads that never pended); otherwise returns a Task
+        // that completes when the batch has been copied (or faults/cancels).
+        private Task CopyRowsAsync(int rowsSoFar, int totalRows, CancellationToken cts)
         {
-            Task resultTask = null;
-            Task task = null;
-            int i;
             try
             {
                 // totalRows is batchsize which is 0 by default. In that case, we keep copying till the end (until _hasMoreRowToCopy == false).
-                for (i = rowsSoFar; (totalRows <= 0 || i < totalRows) && _hasMoreRowToCopy == true; i++)
+                for (int i = rowsSoFar; (totalRows <= 0 || i < totalRows) && _hasMoreRowToCopy == true; i++)
                 {
-                    if (_isAsyncBulkCopy == true)
+                    if (_isAsyncBulkCopy && cts.IsCancellationRequested)
                     {
-                        resultTask = CheckForCancellation(cts, source);
-                        if (resultTask != null)
-                        {
-                            return resultTask; // Task got cancelled!
-                        }
+                        return Task.FromCanceled(cts);
                     }
 
                     _stateObj.WriteByte(TdsEnums.SQLROW);
 
-                    task = CopyColumnsAsync(0); // Copy 1 row
-
-                    if (task == null)
-                    {   // Task is done.
-                        CheckAndRaiseNotification(); // Check notification logic after copying the row
-
-                        // Now we will read the next row.
-                        Task readTask = ReadFromRowSourceAsync(cts); // Read the next row. Caution: more is only valid if the task returns null. Otherwise, we wait for Task.Result
-                        if (readTask != null)
-                        {
-                            if (source == null)
-                            {
-                                source = new TaskCompletionSource<object>();
-                            }
-                            resultTask = source.Task;
-
-                            AsyncHelper.ContinueTaskWithState(
-                                readTask,
-                                source,
-                                state: this,
-                                onSuccess: (object state) => ((SqlBulkCopy)state).CopyRowsAsync(i + 1, totalRows, cts, source));
-                            return resultTask; // Associated task will be completed when all rows are copied to server/exception/cancelled.
-                        }
+                    Task writeTask = CopyColumnsAsync(0); // Copy 1 row
+                    if (writeTask != null)
+                    {
+                        // The row write pended: finish this row and the rest of the
+                        // batch on the async path.
+                        return CopyRowsAsyncContinued(writeTask, i, totalRows, cts);
                     }
-                    else
-                    {   // task != null, so add continuation for it.
-                        source = source ?? new TaskCompletionSource<object>();
-                        resultTask = source.Task;
 
-                        AsyncHelper.ContinueTaskWithState(task, source, this,
-                            onSuccess: (object state) =>
-                            {
-                                SqlBulkCopy sqlBulkCopy = (SqlBulkCopy)state;
-                                sqlBulkCopy.CheckAndRaiseNotification(); // Check for notification now as the current row copy is done at this moment.
+                    CheckAndRaiseNotification(); // Check notification logic after copying the row
 
-                                Task readTask = sqlBulkCopy.ReadFromRowSourceAsync(cts);
-                                if (readTask == null)
-                                {
-                                    sqlBulkCopy.CopyRowsAsync(i + 1, totalRows, cts, source);
-                                }
-                                else
-                                {
-                                    AsyncHelper.ContinueTaskWithState(
-                                        readTask,
-                                        source,
-                                        state: sqlBulkCopy,
-                                        onSuccess: (object state2) => ((SqlBulkCopy)state2).CopyRowsAsync(i + 1, totalRows, cts, source));
-                                }
-                            });
-                        return resultTask;
+                    Task readTask = ReadFromRowSourceAsync(cts); // Read the next row. more is only valid when the task returns null.
+                    if (readTask != null)
+                    {
+                        // The read pended: continue the batch from the next row on the
+                        // async path once the read completes.
+                        return AwaitReadThenCopyRowsAsync(readTask, i + 1, totalRows, cts);
                     }
-                }
-
-                if (source != null)
-                {
-                    source.TrySetResult(null); // This is set only on the last call of async copy. But may not be set if everything runs synchronously.
                 }
             }
             catch (Exception ex) when (ADP.IsCatchableExceptionType(ex))
             {
-                if (source != null)
+                if (_isAsyncBulkCopy)
                 {
-                    source.TrySetException(ex);
+                    return Task.FromException(ex);
                 }
-                else
+                throw;
+            }
+            return null;
+        }
+
+        // Async continuation of CopyRowsAsync entered after a per-row write pended.
+        // Awaits the pending write, then continues the batch loop, awaiting only the
+        // writes/reads that actually pend so synchronous steps stay allocation-free.
+        private async Task CopyRowsAsyncContinued(Task pendingWrite, int i, int totalRows, CancellationToken cts)
+        {
+            await pendingWrite.ConfigureAwait(false);
+            CheckAndRaiseNotification(); // current row copy is done at this moment
+
+            Task readTask = ReadFromRowSourceAsync(cts);
+            if (readTask != null)
+            {
+                await readTask.ConfigureAwait(false);
+            }
+
+            await CopyRowsLoopAsync(i + 1, totalRows, cts).ConfigureAwait(false);
+        }
+
+        // Async continuation of CopyRowsAsync entered after a next-row read pended.
+        private async Task AwaitReadThenCopyRowsAsync(Task pendingRead, int nextRow, int totalRows, CancellationToken cts)
+        {
+            await pendingRead.ConfigureAwait(false);
+            await CopyRowsLoopAsync(nextRow, totalRows, cts).ConfigureAwait(false);
+        }
+
+        // The batch copy loop expressed with async/await. Used once the batch has
+        // pended at least once; from here writes and reads are awaited inline when
+        // they pend and skipped (null) when they complete synchronously.
+        private async Task CopyRowsLoopAsync(int rowsSoFar, int totalRows, CancellationToken cts)
+        {
+            for (int i = rowsSoFar; (totalRows <= 0 || i < totalRows) && _hasMoreRowToCopy == true; i++)
+            {
+                cts.ThrowIfCancellationRequested();
+
+                _stateObj.WriteByte(TdsEnums.SQLROW);
+
+                Task writeTask = CopyColumnsAsync(0); // Copy 1 row
+                if (writeTask != null)
                 {
-                    throw;
+                    await writeTask.ConfigureAwait(false);
+                }
+
+                CheckAndRaiseNotification(); // Check notification logic after copying the row
+
+                Task readTask = ReadFromRowSourceAsync(cts); // Read the next row.
+                if (readTask != null)
+                {
+                    await readTask.ConfigureAwait(false);
                 }
             }
-            return resultTask;
         }
 
         // Copies all the batches in a loop. One iteration for one batch.

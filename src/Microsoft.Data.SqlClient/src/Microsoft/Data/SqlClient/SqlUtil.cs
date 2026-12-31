@@ -786,6 +786,10 @@ namespace Microsoft.Data.SqlClient
         {
             return ADP.InvalidOperation(StringsHelper.GetString(Strings.SQL_BulkLoadInvalidVariantValue));
         }
+        internal static Exception BulkLoadRowSourceOperationCanceled(OperationCanceledException e)
+        {
+            return ADP.InvalidOperation(StringsHelper.GetString(Strings.SQL_BulkLoadRowSourceOperationCanceled), e);
+        }
         internal static Exception BulkLoadInvalidTimeout(int timeout)
         {
             return ADP.Argument(StringsHelper.GetString(Strings.SQL_BulkLoadInvalidTimeout, timeout.ToString(CultureInfo.InvariantCulture)));
