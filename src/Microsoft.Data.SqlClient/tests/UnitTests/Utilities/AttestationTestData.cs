@@ -82,6 +82,9 @@ namespace Microsoft.Data.SqlClient.UnitTests
         /// <param name="action">The parser invocation to measure on the current thread.</param>
         internal static void AssertRejectedWithoutLargeAllocation<TException>(Action action) where TException : Exception
         {
+            // Exclude one-time initialization from the allocation measurement.
+            Assert.IsAssignableFrom<TException>(Record.Exception(action));
+
             long before = GC.GetAllocatedBytesForCurrentThread();
             Exception exception = Record.Exception(action);
             long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
