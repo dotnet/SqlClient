@@ -159,7 +159,7 @@ namespace Microsoft.Data.SqlClient.UnitTests.ConnectionPool
                 Assert.Same(pending, await Task.WhenAny(
                     pending, Task.Delay(TimeSpan.FromSeconds(5))));
                 var error = await Assert.ThrowsAsync<InvalidOperationException>(() => pending);
-                Assert.Equal(StringsHelper.GetString(Strings.SQL_ConnectionPoolShutDown),
+                Assert.Equal(Strings.SQL_ConnectionPoolShutDown,
                     error.Message);
                 Assert.False(pool.IsRunning);
                 Assert.Equal(0, pool.Reclaimer.ParkedWaiters);
@@ -217,7 +217,7 @@ namespace Microsoft.Data.SqlClient.UnitTests.ConnectionPool
                 Assert.Same(pending, await Task.WhenAny(
                     pending, Task.Delay(TimeSpan.FromSeconds(5))));
                 var error = await Assert.ThrowsAsync<InvalidOperationException>(() => pending);
-                Assert.Equal(StringsHelper.GetString(Strings.SQL_ConnectionPoolShutDown),
+                Assert.Equal(Strings.SQL_ConnectionPoolShutDown,
                     error.Message);
                 Assert.False(pool.IsRunning);
                 Assert.Equal(0, pool.Reclaimer.ParkedWaiters);

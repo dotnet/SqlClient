@@ -4,7 +4,7 @@
 
 // Namespace-level stubs for StringsHelper and Strings.
 // These are needed because Packet.cs is compiled directly into the test project
-// and references StringsHelper (in Microsoft.Data) and Strings (in System).
+// and references StringsHelper (in Microsoft.Data) and Strings (in Microsoft.Data.SqlClient).
 // The stubs inside TdsParserStateObject are nested and not visible to Packet.
 
 namespace Microsoft.Data
@@ -15,7 +15,7 @@ namespace Microsoft.Data
     }
 }
 
-namespace System
+namespace Microsoft.Data.SqlClient
 {
     internal class Strings
     {

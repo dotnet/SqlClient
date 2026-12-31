@@ -357,21 +357,21 @@ namespace Microsoft.Data.Common
 
         internal static ArgumentException InvalidMultipartName(string property, string value)
         {
-            ArgumentException e = new(StringsHelper.GetString(Strings.ADP_InvalidMultipartName, StringsHelper.GetString(property), value));
+            ArgumentException e = new(StringsHelper.Format(Strings.ADP_InvalidMultipartName, StringsHelper.GetResourceString(property), value));
             TraceExceptionAsReturnValue(e);
             return e;
         }
 
         internal static ArgumentException InvalidMultipartNameIncorrectUsageOfQuotes(string property, string value)
         {
-            ArgumentException e = new(StringsHelper.GetString(Strings.ADP_InvalidMultipartNameQuoteUsage, StringsHelper.GetString(property), value));
+            ArgumentException e = new(StringsHelper.Format(Strings.ADP_InvalidMultipartNameQuoteUsage, StringsHelper.GetResourceString(property), value));
             TraceExceptionAsReturnValue(e);
             return e;
         }
 
         internal static ArgumentException InvalidMultipartNameToManyParts(string property, string value, int limit)
         {
-            ArgumentException e = new(StringsHelper.GetString(Strings.ADP_InvalidMultipartNameToManyParts, StringsHelper.GetString(property), value, limit));
+            ArgumentException e = new(StringsHelper.Format(Strings.ADP_InvalidMultipartNameToManyParts, StringsHelper.GetResourceString(property), value, limit));
             TraceExceptionAsReturnValue(e);
             return e;
         }
@@ -385,7 +385,7 @@ namespace Microsoft.Data.Common
 
         internal static InvalidOperationException MethodCalledTwice(string method)
         {
-            InvalidOperationException e = new(StringsHelper.GetString(Strings.ADP_CalledTwice, method));
+            InvalidOperationException e = new(StringsHelper.Format(Strings.ADP_CalledTwice, method));
             TraceExceptionAsReturnValue(e);
             return e;
         }
@@ -400,10 +400,10 @@ namespace Microsoft.Data.Common
 
         #region Helper Functions
         internal static ArgumentOutOfRangeException NotSupportedEnumerationValue(Type type, string value, string method)
-            => ArgumentOutOfRange(StringsHelper.GetString(Strings.ADP_NotSupportedEnumerationValue, type.Name, value, method), type.Name);
+            => ArgumentOutOfRange(StringsHelper.Format(Strings.ADP_NotSupportedEnumerationValue, type.Name, value, method), type.Name);
 
         internal static ArgumentOutOfRangeException InvalidArraySize(string parameterName) =>
-            ArgumentOutOfRange(StringsHelper.GetString(Strings.SqlMisc_InvalidArraySizeMessage), parameterName);
+            ArgumentOutOfRange(Strings.SqlMisc_InvalidArraySizeMessage, parameterName);
 
         internal static void CheckArgumentNull(object value, string parameterName)
         {
@@ -450,7 +450,7 @@ namespace Microsoft.Data.Common
 
         // Invalid Enumeration
         internal static ArgumentOutOfRangeException InvalidEnumerationValue(Type type, int value)
-            => ArgumentOutOfRange(StringsHelper.GetString(Strings.ADP_InvalidEnumerationValue, type.Name, value.ToString(CultureInfo.InvariantCulture)), type.Name);
+            => ArgumentOutOfRange(StringsHelper.Format(Strings.ADP_InvalidEnumerationValue, type.Name, value.ToString(CultureInfo.InvariantCulture)), type.Name);
 
         internal static ArgumentOutOfRangeException InvalidCommandBehavior(CommandBehavior value)
         {
@@ -529,9 +529,9 @@ namespace Microsoft.Data.Common
         }
 
         internal static ArgumentException InvalidArgumentLength(string argumentName, int limit)
-            => Argument(StringsHelper.GetString(Strings.ADP_InvalidArgumentLength, argumentName, limit));
+            => Argument(StringsHelper.Format(Strings.ADP_InvalidArgumentLength, argumentName, limit));
 
-        internal static ArgumentException MustBeReadOnly(string argumentName) => Argument(StringsHelper.GetString(Strings.ADP_MustBeReadOnly, argumentName));
+        internal static ArgumentException MustBeReadOnly(string argumentName) => Argument(StringsHelper.Format(Strings.ADP_MustBeReadOnly, argumentName));
 
         internal static Exception CreateSqlException(
             SqlAuthenticationProviderException authException,
@@ -544,11 +544,11 @@ namespace Microsoft.Data.Common
 
             sqlErs.Add(new SqlError(0, (byte)0x00, (byte)TdsEnums.MIN_ERROR_CLASS,
                                     connectionOptions.DataSource,
-                                    StringsHelper.GetString(Strings.SQL_MSALFailure, username, connectionOptions.Authentication.ToString("G")),
+                                    StringsHelper.Format(Strings.SQL_MSALFailure, username, connectionOptions.Authentication.ToString("G")),
                                     authException.Method.ToString(), 0));
 
             // Error[1]
-            string errorMessage1 = StringsHelper.GetString(Strings.SQL_MSALInnerException, authException.FailureCode);
+            string errorMessage1 = StringsHelper.Format(Strings.SQL_MSALInnerException, authException.FailureCode);
             sqlErs.Add(new SqlError(0, (byte)0x00, (byte)TdsEnums.MIN_ERROR_CLASS,
                                     connectionOptions.DataSource, errorMessage1,
                                     authException.Method.ToString(), 0));
@@ -1040,64 +1040,64 @@ namespace Microsoft.Data.Common
 
         internal static ArgumentException SingleValuedProperty(string propertyName, string value)
         {
-            ArgumentException e = new(StringsHelper.GetString(Strings.ADP_SingleValuedProperty, propertyName, value));
+            ArgumentException e = new(StringsHelper.Format(Strings.ADP_SingleValuedProperty, propertyName, value));
             TraceExceptionAsReturnValue(e);
             return e;
         }
 
         internal static ArgumentException DoubleValuedProperty(string propertyName, string value1, string value2)
         {
-            ArgumentException e = new(StringsHelper.GetString(Strings.ADP_DoubleValuedProperty, propertyName, value1, value2));
+            ArgumentException e = new(StringsHelper.Format(Strings.ADP_DoubleValuedProperty, propertyName, value1, value2));
             TraceExceptionAsReturnValue(e);
             return e;
         }
 
         internal static ArgumentException InvalidPrefixSuffix()
         {
-            ArgumentException e = new(StringsHelper.GetString(Strings.ADP_InvalidPrefixSuffix));
+            ArgumentException e = new(Strings.ADP_InvalidPrefixSuffix);
             TraceExceptionAsReturnValue(e);
             return e;
         }
 #endregion
 
 #region DbConnectionOptions, DataAccess
-        internal static ArgumentException ConnectionStringSyntax(int index) => Argument(StringsHelper.GetString(Strings.ADP_ConnectionStringSyntax, index));
+        internal static ArgumentException ConnectionStringSyntax(int index) => Argument(StringsHelper.Format(Strings.ADP_ConnectionStringSyntax, index));
 
-        internal static ArgumentException KeywordNotSupported(string keyword) => Argument(StringsHelper.GetString(Strings.ADP_KeywordNotSupported, keyword));
+        internal static ArgumentException KeywordNotSupported(string keyword) => Argument(StringsHelper.Format(Strings.ADP_KeywordNotSupported, keyword));
 
         internal static Exception InvalidConnectionOptionValue(string key) => InvalidConnectionOptionValue(key, null);
 
         internal static Exception InvalidConnectionOptionValue(string key, Exception inner)
-            => Argument(StringsHelper.GetString(Strings.ADP_InvalidConnectionOptionValue, key), inner);
+            => Argument(StringsHelper.Format(Strings.ADP_InvalidConnectionOptionValue, key), inner);
 
         internal static Exception InvalidConnectionOptionValueLength(string key, int limit)
-            => Argument(StringsHelper.GetString(Strings.ADP_InvalidConnectionOptionValueLength, key, limit));
+            => Argument(StringsHelper.Format(Strings.ADP_InvalidConnectionOptionValueLength, key, limit));
 
         internal static Exception MissingConnectionOptionValue(string key, string requiredAdditionalKey)
-            => Argument(StringsHelper.GetString(Strings.ADP_MissingConnectionOptionValue, key, requiredAdditionalKey));
+            => Argument(StringsHelper.Format(Strings.ADP_MissingConnectionOptionValue, key, requiredAdditionalKey));
 
-        internal static InvalidOperationException InvalidDataDirectory() => InvalidOperation(StringsHelper.GetString(Strings.ADP_InvalidDataDirectory));
+        internal static InvalidOperationException InvalidDataDirectory() => InvalidOperation(Strings.ADP_InvalidDataDirectory);
 
         internal static ArgumentException CollectionRemoveInvalidObject(Type itemType, ICollection collection)
-            => Argument(StringsHelper.GetString(Strings.ADP_CollectionRemoveInvalidObject, itemType.Name, collection.GetType().Name)); // MDAC 68201
+            => Argument(StringsHelper.Format(Strings.ADP_CollectionRemoveInvalidObject, itemType.Name, collection.GetType().Name)); // MDAC 68201
 
         internal static ArgumentNullException CollectionNullValue(string parameter, Type collection, Type itemType)
-            => ArgumentNull(parameter, StringsHelper.GetString(Strings.ADP_CollectionNullValue, collection.Name, itemType.Name));
+            => ArgumentNull(parameter, StringsHelper.Format(Strings.ADP_CollectionNullValue, collection.Name, itemType.Name));
 
         internal static IndexOutOfRangeException CollectionIndexInt32(int index, Type collection, int count)
-            => IndexOutOfRange(StringsHelper.GetString(Strings.ADP_CollectionIndexInt32, index.ToString(CultureInfo.InvariantCulture), collection.Name, count.ToString(CultureInfo.InvariantCulture)));
+            => IndexOutOfRange(StringsHelper.Format(Strings.ADP_CollectionIndexInt32, index.ToString(CultureInfo.InvariantCulture), collection.Name, count.ToString(CultureInfo.InvariantCulture)));
 
         internal static IndexOutOfRangeException CollectionIndexString(Type itemType, string propertyName, string propertyValue, Type collection)
-            => IndexOutOfRange(StringsHelper.GetString(Strings.ADP_CollectionIndexString, itemType.Name, propertyName, propertyValue, collection.Name));
+            => IndexOutOfRange(StringsHelper.Format(Strings.ADP_CollectionIndexString, itemType.Name, propertyName, propertyValue, collection.Name));
 
         internal static InvalidCastException CollectionInvalidType(Type collection, Type itemType, object invalidValue)
-            => InvalidCast(StringsHelper.GetString(Strings.ADP_CollectionInvalidType, collection.Name, itemType.FullName, invalidValue.GetType().FullName));
+            => InvalidCast(StringsHelper.Format(Strings.ADP_CollectionInvalidType, collection.Name, itemType.FullName, invalidValue.GetType().FullName));
 
         internal static ArgumentException ConvertFailed(Type fromType, Type toType, Exception innerException)
-            => ADP.Argument(StringsHelper.GetString(Strings.SqlConvert_ConvertFailed, fromType.FullName, toType.FullName), innerException);
+            => ADP.Argument(StringsHelper.Format(Strings.SqlConvert_ConvertFailed, fromType.FullName, toType.FullName), innerException);
 
         internal static ArgumentException InvalidMinMaxPoolSizeValues()
-            => ADP.Argument(StringsHelper.GetString(Strings.ADP_InvalidMinMaxPoolSizeValues));
+            => ADP.Argument(Strings.ADP_InvalidMinMaxPoolSizeValues);
 #endregion
 
 #region DbConnection
@@ -1105,13 +1105,13 @@ namespace Microsoft.Data.Common
         { // MDAC 82165, if the ConnectionState enum to msg the localization looks weird
             return state switch
             {
-                (ConnectionState.Closed) => StringsHelper.GetString(Strings.ADP_ConnectionStateMsg_Closed),
-                (ConnectionState.Connecting | ConnectionState.Broken) => StringsHelper.GetString(Strings.ADP_ConnectionStateMsg_Closed),
-                (ConnectionState.Connecting) => StringsHelper.GetString(Strings.ADP_ConnectionStateMsg_Connecting),
-                (ConnectionState.Open) => StringsHelper.GetString(Strings.ADP_ConnectionStateMsg_Open),
-                (ConnectionState.Open | ConnectionState.Executing) => StringsHelper.GetString(Strings.ADP_ConnectionStateMsg_OpenExecuting),
-                (ConnectionState.Open | ConnectionState.Fetching) => StringsHelper.GetString(Strings.ADP_ConnectionStateMsg_OpenFetching),
-                _ => StringsHelper.GetString(Strings.ADP_ConnectionStateMsg, state.ToString()),
+                (ConnectionState.Closed) => Strings.ADP_ConnectionStateMsg_Closed,
+                (ConnectionState.Connecting | ConnectionState.Broken) => Strings.ADP_ConnectionStateMsg_Closed,
+                (ConnectionState.Connecting) => Strings.ADP_ConnectionStateMsg_Connecting,
+                (ConnectionState.Open) => Strings.ADP_ConnectionStateMsg_Open,
+                (ConnectionState.Open | ConnectionState.Executing) => Strings.ADP_ConnectionStateMsg_OpenExecuting,
+                (ConnectionState.Open | ConnectionState.Fetching) => Strings.ADP_ConnectionStateMsg_OpenFetching,
+                _ => StringsHelper.Format(Strings.ADP_ConnectionStateMsg, state.ToString()),
             };
         }
 
@@ -1137,7 +1137,7 @@ namespace Microsoft.Data.Common
         }
 
         internal static InvalidOperationException NoConnectionString()
-            => InvalidOperation(StringsHelper.GetString(Strings.ADP_NoConnectionString));
+            => InvalidOperation(Strings.ADP_NoConnectionString);
 
         internal static NotImplementedException MethodNotImplemented([CallerMemberName] string methodName = "")
         {
@@ -1148,19 +1148,19 @@ namespace Microsoft.Data.Common
 #endregion
 
 #region Stream
-        internal static Exception StreamClosed([CallerMemberName] string method = "") => InvalidOperation(StringsHelper.GetString(Strings.ADP_StreamClosed, method));
+        internal static Exception StreamClosed([CallerMemberName] string method = "") => InvalidOperation(StringsHelper.Format(Strings.ADP_StreamClosed, method));
 
-        internal static Exception InvalidSeekOrigin(string parameterName) => ArgumentOutOfRange(StringsHelper.GetString(Strings.ADP_InvalidSeekOrigin), parameterName);
+        internal static Exception InvalidSeekOrigin(string parameterName) => ArgumentOutOfRange(Strings.ADP_InvalidSeekOrigin, parameterName);
 
-        internal static IOException ErrorReadingFromStream(Exception internalException) => IO(StringsHelper.GetString(Strings.SqlMisc_StreamErrorMessage), internalException);
+        internal static IOException ErrorReadingFromStream(Exception internalException) => IO(Strings.SqlMisc_StreamErrorMessage, internalException);
 #endregion
 
 #region Generic Data Provider Collection
         internal static ArgumentException ParametersIsNotParent(Type parameterType, ICollection collection)
-            => Argument(StringsHelper.GetString(Strings.ADP_CollectionIsNotParent, parameterType.Name, collection.GetType().Name));
+            => Argument(StringsHelper.Format(Strings.ADP_CollectionIsNotParent, parameterType.Name, collection.GetType().Name));
 
         internal static ArgumentException ParametersIsParent(Type parameterType, ICollection collection)
-            => Argument(StringsHelper.GetString(Strings.ADP_CollectionIsNotParent, parameterType.Name, collection.GetType().Name));
+            => Argument(StringsHelper.Format(Strings.ADP_CollectionIsNotParent, parameterType.Name, collection.GetType().Name));
 #endregion
 
 #region ConnectionUtil
@@ -1205,20 +1205,20 @@ namespace Microsoft.Data.Common
         }
 
         internal static Exception InternalError(InternalErrorCode internalError)
-            => InvalidOperation(StringsHelper.GetString(Strings.ADP_InternalProviderError, (int)internalError));
+            => InvalidOperation(StringsHelper.Format(Strings.ADP_InternalProviderError, (int)internalError));
 
-        internal static Exception ClosedConnectionError() => InvalidOperation(StringsHelper.GetString(Strings.ADP_ClosedConnectionError));
+        internal static Exception ClosedConnectionError() => InvalidOperation(Strings.ADP_ClosedConnectionError);
         internal static Exception ConnectionAlreadyOpen(ConnectionState state)
-            => InvalidOperation(StringsHelper.GetString(Strings.ADP_ConnectionAlreadyOpen, ADP.ConnectionStateMsg(state)));
+            => InvalidOperation(StringsHelper.Format(Strings.ADP_ConnectionAlreadyOpen, ADP.ConnectionStateMsg(state)));
 
-        internal static Exception TransactionPresent() => InvalidOperation(StringsHelper.GetString(Strings.ADP_TransactionPresent));
+        internal static Exception TransactionPresent() => InvalidOperation(Strings.ADP_TransactionPresent);
 
-        internal static Exception LocalTransactionPresent() => InvalidOperation(StringsHelper.GetString(Strings.ADP_LocalTransactionPresent));
+        internal static Exception LocalTransactionPresent() => InvalidOperation(Strings.ADP_LocalTransactionPresent);
 
         internal static Exception OpenConnectionPropertySet(string property, ConnectionState state)
-            => InvalidOperation(StringsHelper.GetString(Strings.ADP_OpenConnectionPropertySet, property, ADP.ConnectionStateMsg(state)));
+            => InvalidOperation(StringsHelper.Format(Strings.ADP_OpenConnectionPropertySet, property, ADP.ConnectionStateMsg(state)));
 
-        internal static Exception EmptyDatabaseName() => Argument(StringsHelper.GetString(Strings.ADP_EmptyDatabaseName));
+        internal static Exception EmptyDatabaseName() => Argument(Strings.ADP_EmptyDatabaseName);
 
         internal enum ConnectionError
         {
@@ -1233,46 +1233,46 @@ namespace Microsoft.Data.Common
         }
 
         internal static Exception InternalConnectionError(ConnectionError internalError)
-            => InvalidOperation(StringsHelper.GetString(Strings.ADP_InternalConnectionError, (int)internalError));
+            => InvalidOperation(StringsHelper.Format(Strings.ADP_InternalConnectionError, (int)internalError));
 
-        internal static Exception InvalidConnectRetryCountValue() => Argument(StringsHelper.GetString(Strings.SQLCR_InvalidConnectRetryCountValue));
+        internal static Exception InvalidConnectRetryCountValue() => Argument(Strings.SQLCR_InvalidConnectRetryCountValue);
 
-        internal static Exception InvalidConnectRetryIntervalValue() => Argument(StringsHelper.GetString(Strings.SQLCR_InvalidConnectRetryIntervalValue));
+        internal static Exception InvalidConnectRetryIntervalValue() => Argument(Strings.SQLCR_InvalidConnectRetryIntervalValue);
 #endregion
 
 #region DbDataReader
         internal static Exception DataReaderClosed([CallerMemberName] string method = "")
-            => InvalidOperation(StringsHelper.GetString(Strings.ADP_DataReaderClosed, method));
+            => InvalidOperation(StringsHelper.Format(Strings.ADP_DataReaderClosed, method));
 
         internal static ArgumentOutOfRangeException InvalidSourceBufferIndex(int maxLen, long srcOffset, string parameterName)
-            => ArgumentOutOfRange(StringsHelper.GetString(Strings.ADP_InvalidSourceBufferIndex,
+            => ArgumentOutOfRange(StringsHelper.Format(Strings.ADP_InvalidSourceBufferIndex,
                                                           maxLen.ToString(CultureInfo.InvariantCulture),
                                                           srcOffset.ToString(CultureInfo.InvariantCulture)), parameterName);
 
         internal static ArgumentOutOfRangeException InvalidDestinationBufferIndex(int maxLen, int dstOffset, string parameterName)
-            => ArgumentOutOfRange(StringsHelper.GetString(Strings.ADP_InvalidDestinationBufferIndex,
+            => ArgumentOutOfRange(StringsHelper.Format(Strings.ADP_InvalidDestinationBufferIndex,
                                                           maxLen.ToString(CultureInfo.InvariantCulture),
                                                           dstOffset.ToString(CultureInfo.InvariantCulture)), parameterName);
 
         internal static IndexOutOfRangeException InvalidBufferSizeOrIndex(int numBytes, int bufferIndex)
-            => IndexOutOfRange(StringsHelper.GetString(Strings.SQL_InvalidBufferSizeOrIndex,
+            => IndexOutOfRange(StringsHelper.Format(Strings.SQL_InvalidBufferSizeOrIndex,
                                                        numBytes.ToString(CultureInfo.InvariantCulture),
                                                        bufferIndex.ToString(CultureInfo.InvariantCulture)));
 
         internal static Exception InvalidDataLength(long length)
-            => IndexOutOfRange(StringsHelper.GetString(Strings.SQL_InvalidDataLength, length.ToString(CultureInfo.InvariantCulture)));
+            => IndexOutOfRange(StringsHelper.Format(Strings.SQL_InvalidDataLength, length.ToString(CultureInfo.InvariantCulture)));
 
         internal static void SetCurrentTransaction(Transaction transaction) => Transaction.Current = transaction;
 
         internal static Exception NonSeqByteAccess(long badIndex, long currIndex, string method)
-            => InvalidOperation(StringsHelper.GetString(Strings.ADP_NonSeqByteAccess,
+            => InvalidOperation(StringsHelper.Format(Strings.ADP_NonSeqByteAccess,
                                                         badIndex.ToString(CultureInfo.InvariantCulture),
                                                         currIndex.ToString(CultureInfo.InvariantCulture),
                                                         method));
 
-        internal static Exception NegativeParameter(string parameterName) => InvalidOperation(StringsHelper.GetString(Strings.ADP_NegativeParameter, parameterName));
+        internal static Exception NegativeParameter(string parameterName) => InvalidOperation(StringsHelper.Format(Strings.ADP_NegativeParameter, parameterName));
 
-        internal static InvalidOperationException AsyncOperationPending() => InvalidOperation(StringsHelper.GetString(Strings.ADP_PendingAsyncOperation));
+        internal static InvalidOperationException AsyncOperationPending() => InvalidOperation(Strings.ADP_PendingAsyncOperation);
 #endregion
 
 #region IDbCommand
@@ -1293,25 +1293,25 @@ namespace Microsoft.Data.Common
         }
 
         internal static Exception TooManyRestrictions(string collectionName)
-            => Argument(StringsHelper.GetString(Strings.MDF_TooManyRestrictions, collectionName));
+            => Argument(StringsHelper.Format(Strings.MDF_TooManyRestrictions, collectionName));
 
         internal static Exception CommandTextRequired(string method)
-            => InvalidOperation(StringsHelper.GetString(Strings.ADP_CommandTextRequired, method));
+            => InvalidOperation(StringsHelper.Format(Strings.ADP_CommandTextRequired, method));
 
         internal static Exception UninitializedParameterSize(int index, Type dataType)
-            => InvalidOperation(StringsHelper.GetString(Strings.ADP_UninitializedParameterSize, index.ToString(CultureInfo.InvariantCulture), dataType.Name));
+            => InvalidOperation(StringsHelper.Format(Strings.ADP_UninitializedParameterSize, index.ToString(CultureInfo.InvariantCulture), dataType.Name));
 
         internal static Exception PrepareParameterType(DbCommand cmd)
-            => InvalidOperation(StringsHelper.GetString(Strings.ADP_PrepareParameterType, cmd.GetType().Name));
+            => InvalidOperation(StringsHelper.Format(Strings.ADP_PrepareParameterType, cmd.GetType().Name));
 
         internal static Exception PrepareParameterSize(DbCommand cmd)
-            => InvalidOperation(StringsHelper.GetString(Strings.ADP_PrepareParameterSize, cmd.GetType().Name));
+            => InvalidOperation(StringsHelper.Format(Strings.ADP_PrepareParameterSize, cmd.GetType().Name));
 
         internal static Exception PrepareParameterScale(DbCommand cmd, string type)
-            => InvalidOperation(StringsHelper.GetString(Strings.ADP_PrepareParameterScale, cmd.GetType().Name, type));
+            => InvalidOperation(StringsHelper.Format(Strings.ADP_PrepareParameterScale, cmd.GetType().Name, type));
 
         internal static Exception MismatchedAsyncResult(string expectedMethod, string gotMethod)
-            => InvalidOperation(StringsHelper.GetString(Strings.ADP_MismatchedAsyncResult, expectedMethod, gotMethod));
+            => InvalidOperation(StringsHelper.Format(Strings.ADP_MismatchedAsyncResult, expectedMethod, gotMethod));
 
         // IDataParameter.SourceVersion
         internal static ArgumentOutOfRangeException InvalidDataRowVersion(DataRowVersion value)
@@ -1335,32 +1335,32 @@ namespace Microsoft.Data.Common
 
         internal static ArgumentException BadParameterName(string parameterName)
         {
-            ArgumentException e = new(StringsHelper.GetString(Strings.ADP_BadParameterName, parameterName));
+            ArgumentException e = new(StringsHelper.Format(Strings.ADP_BadParameterName, parameterName));
             TraceExceptionAsReturnValue(e);
             return e;
         }
 
         internal static Exception NullOutputParameterValueForVector(string paramName)
-            => InvalidOperation(StringsHelper.GetString(Strings.ADP_NullOutputParameterValueForVector, paramName));
+            => InvalidOperation(StringsHelper.Format(Strings.ADP_NullOutputParameterValueForVector, paramName));
 
         internal static ArgumentException InvalidVectorHeader()
-            => Argument(StringsHelper.GetString(Strings.ADP_InvalidVectorHeader));
+            => Argument(Strings.ADP_InvalidVectorHeader);
 
         internal static Exception InvalidJsonStringForVector(string value, Exception inner)
-            => InvalidOperation(StringsHelper.GetString(Strings.ADP_InvalidJsonStringForVector, value), inner);
+            => InvalidOperation(StringsHelper.Format(Strings.ADP_InvalidJsonStringForVector, value), inner);
 
         internal static Exception DeriveParametersNotSupported(IDbCommand value)
-            => DataAdapter(StringsHelper.GetString(Strings.ADP_DeriveParametersNotSupported, value.GetType().Name, value.CommandType.ToString()));
+            => DataAdapter(StringsHelper.Format(Strings.ADP_DeriveParametersNotSupported, value.GetType().Name, value.CommandType.ToString()));
 
-        internal static Exception NoStoredProcedureExists(string sproc) => InvalidOperation(StringsHelper.GetString(Strings.ADP_NoStoredProcedureExists, sproc));
+        internal static Exception NoStoredProcedureExists(string sproc) => InvalidOperation(StringsHelper.Format(Strings.ADP_NoStoredProcedureExists, sproc));
 
         internal static Exception InvalidCommandTimeout(int value, [CallerMemberName] string property = "")
-            => Argument(StringsHelper.GetString(Strings.ADP_InvalidCommandTimeout, value.ToString(CultureInfo.InvariantCulture)), property);
+            => Argument(StringsHelper.Format(Strings.ADP_InvalidCommandTimeout, value.ToString(CultureInfo.InvariantCulture)), property);
 #endregion
 
 #region SqlMetaDataFactory
         internal static Exception DataTableDoesNotExist(string collectionName)
-            => Argument(StringsHelper.GetString(Strings.MDF_DataTableDoesNotExist, collectionName));
+            => Argument(StringsHelper.Format(Strings.MDF_DataTableDoesNotExist, collectionName));
 
         // IDbCommand.UpdateRowSource
         internal static ArgumentOutOfRangeException InvalidUpdateRowSource(UpdateRowSource value)
@@ -1380,43 +1380,43 @@ namespace Microsoft.Data.Common
         }
 
         internal static Exception QueryFailed(string collectionName, Exception e)
-            => InvalidOperation(StringsHelper.GetString(Strings.MDF_QueryFailed, collectionName), e);
+            => InvalidOperation(StringsHelper.Format(Strings.MDF_QueryFailed, collectionName), e);
 
-        internal static Exception NoColumns() => Argument(StringsHelper.GetString(Strings.MDF_NoColumns));
+        internal static Exception NoColumns() => Argument(Strings.MDF_NoColumns);
 
         internal static InvalidOperationException ConnectionRequired(string method)
-            => InvalidOperation(StringsHelper.GetString(Strings.ADP_ConnectionRequired, method));
+            => InvalidOperation(StringsHelper.Format(Strings.ADP_ConnectionRequired, method));
 
         internal static InvalidOperationException OpenConnectionRequired(string method, ConnectionState state)
-            => InvalidOperation(StringsHelper.GetString(Strings.ADP_OpenConnectionRequired, method, ADP.ConnectionStateMsg(state)));
+            => InvalidOperation(StringsHelper.Format(Strings.ADP_OpenConnectionRequired, method, ADP.ConnectionStateMsg(state)));
 
         internal static Exception OpenReaderExists(bool marsOn) => OpenReaderExists(null, marsOn);
 
         internal static Exception OpenReaderExists(Exception e, bool marsOn)
-            => InvalidOperation(StringsHelper.GetString(Strings.ADP_OpenReaderExists, marsOn ? ADP.Command : ADP.Connection), e);
+            => InvalidOperation(StringsHelper.Format(Strings.ADP_OpenReaderExists, marsOn ? ADP.Command : ADP.Connection), e);
 
         internal static Exception InvalidXmlInvalidValue(string collectionName, string columnName)
-            => Argument(StringsHelper.GetString(Strings.MDF_InvalidXmlInvalidValue, collectionName, columnName));
+            => Argument(StringsHelper.Format(Strings.MDF_InvalidXmlInvalidValue, collectionName, columnName));
 
         internal static Exception CollectionNameIsNotUnique(string collectionName)
-            => Argument(StringsHelper.GetString(Strings.MDF_CollectionNameISNotUnique, collectionName));
+            => Argument(StringsHelper.Format(Strings.MDF_CollectionNameISNotUnique, collectionName));
 
         internal static Exception UnableToBuildCollection(string collectionName)
-            => Argument(StringsHelper.GetString(Strings.MDF_UnableToBuildCollection, collectionName));
+            => Argument(StringsHelper.Format(Strings.MDF_UnableToBuildCollection, collectionName));
 
         internal static Exception UndefinedCollection(string collectionName)
-            => Argument(StringsHelper.GetString(Strings.MDF_UndefinedCollection, collectionName));
+            => Argument(StringsHelper.Format(Strings.MDF_UndefinedCollection, collectionName));
 
-        internal static Exception UnsupportedVersion(string collectionName) => Argument(StringsHelper.GetString(Strings.MDF_UnsupportedVersion, collectionName));
+        internal static Exception UnsupportedVersion(string collectionName) => Argument(StringsHelper.Format(Strings.MDF_UnsupportedVersion, collectionName));
 
         internal static Exception AmbiguousCollectionName(string collectionName)
-            => Argument(StringsHelper.GetString(Strings.MDF_AmbiguousCollectionName, collectionName));
+            => Argument(StringsHelper.Format(Strings.MDF_AmbiguousCollectionName, collectionName));
 
-        internal static Exception MissingRestrictionRow() => Argument(StringsHelper.GetString(Strings.MDF_MissingRestrictionRow));
+        internal static Exception MissingRestrictionRow() => Argument(Strings.MDF_MissingRestrictionRow);
 
         internal static Exception UndefinedPopulationMechanism(string populationMechanism)
 #if NETFRAMEWORK
-            => Argument(StringsHelper.GetString(Strings.MDF_UndefinedPopulationMechanism, populationMechanism));
+            => Argument(StringsHelper.Format(Strings.MDF_UndefinedPopulationMechanism, populationMechanism));
 #else
             => throw new NotImplementedException();
 #endif
@@ -1424,48 +1424,48 @@ namespace Microsoft.Data.Common
 
 #region DbConnectionPool and related
         internal static Exception PooledOpenTimeout()
-            => ADP.InvalidOperation(StringsHelper.GetString(Strings.ADP_PooledOpenTimeout));
+            => ADP.InvalidOperation(Strings.ADP_PooledOpenTimeout);
 
         internal static Exception IsolationLevelResetTimeout()
-            => ADP.InvalidOperation(StringsHelper.GetString(Strings.ADP_IsolationLevelResetTimeout));
+            => ADP.InvalidOperation(Strings.ADP_IsolationLevelResetTimeout);
 
         internal static Exception NonPooledOpenTimeout()
-            => ADP.TimeoutException(StringsHelper.GetString(Strings.ADP_NonPooledOpenTimeout));
+            => ADP.TimeoutException(Strings.ADP_NonPooledOpenTimeout);
 #endregion
 
 #region DbProviderException
         internal static InvalidOperationException TransactionConnectionMismatch()
-            => Provider(StringsHelper.GetString(Strings.ADP_TransactionConnectionMismatch));
+            => Provider(Strings.ADP_TransactionConnectionMismatch);
 
         internal static InvalidOperationException TransactionRequired(string method)
-            => Provider(StringsHelper.GetString(Strings.ADP_TransactionRequired, method));
+            => Provider(StringsHelper.Format(Strings.ADP_TransactionRequired, method));
 
-        internal static InvalidOperationException TransactionCompletedButNotDisposed() => Provider(StringsHelper.GetString(Strings.ADP_TransactionCompletedButNotDisposed));
+        internal static InvalidOperationException TransactionCompletedButNotDisposed() => Provider(Strings.ADP_TransactionCompletedButNotDisposed);
 
 #endregion
 
 #region SqlMetaData, SqlTypes
-        internal static Exception InvalidMetaDataValue() => ADP.Argument(StringsHelper.GetString(Strings.ADP_InvalidMetaDataValue));
+        internal static Exception InvalidMetaDataValue() => ADP.Argument(Strings.ADP_InvalidMetaDataValue);
 
         internal static InvalidOperationException NonSequentialColumnAccess(int badCol, int currCol)
-            => InvalidOperation(StringsHelper.GetString(Strings.ADP_NonSequentialColumnAccess,
+            => InvalidOperation(StringsHelper.Format(Strings.ADP_NonSequentialColumnAccess,
                                                         badCol.ToString(CultureInfo.InvariantCulture),
                                                         currCol.ToString(CultureInfo.InvariantCulture)));
 #endregion
 
 #region IDataParameter
-        internal static ArgumentException InvalidDataType(TypeCode typecode) => Argument(StringsHelper.GetString(Strings.ADP_InvalidDataType, typecode.ToString()));
+        internal static ArgumentException InvalidDataType(TypeCode typecode) => Argument(StringsHelper.Format(Strings.ADP_InvalidDataType, typecode.ToString()));
 
-        internal static ArgumentException UnknownDataType(Type dataType) => Argument(StringsHelper.GetString(Strings.ADP_UnknownDataType, dataType.FullName));
+        internal static ArgumentException UnknownDataType(Type dataType) => Argument(StringsHelper.Format(Strings.ADP_UnknownDataType, dataType.FullName));
 
         internal static ArgumentException DbTypeNotSupported(DbType type, Type enumtype)
-            => Argument(StringsHelper.GetString(Strings.ADP_DbTypeNotSupported, type.ToString(), enumtype.Name));
+            => Argument(StringsHelper.Format(Strings.ADP_DbTypeNotSupported, type.ToString(), enumtype.Name));
 
         internal static ArgumentException UnknownDataTypeCode(Type dataType, TypeCode typeCode)
-            => Argument(StringsHelper.GetString(Strings.ADP_UnknownDataTypeCode, ((int)typeCode).ToString(CultureInfo.InvariantCulture), dataType.FullName));
+            => Argument(StringsHelper.Format(Strings.ADP_UnknownDataTypeCode, ((int)typeCode).ToString(CultureInfo.InvariantCulture), dataType.FullName));
 
         internal static ArgumentException InvalidOffsetValue(int value)
-            => Argument(StringsHelper.GetString(Strings.ADP_InvalidOffsetValue, value.ToString(CultureInfo.InvariantCulture)));
+            => Argument(StringsHelper.Format(Strings.ADP_InvalidOffsetValue, value.ToString(CultureInfo.InvariantCulture)));
 
         internal static ArgumentOutOfRangeException InvalidParameterDirection(ParameterDirection value)
         {
@@ -1486,13 +1486,13 @@ namespace Microsoft.Data.Common
         }
 
         internal static ArgumentException InvalidSizeValue(int value)
-            => Argument(StringsHelper.GetString(Strings.ADP_InvalidSizeValue, value.ToString(CultureInfo.InvariantCulture)));
+            => Argument(StringsHelper.Format(Strings.ADP_InvalidSizeValue, value.ToString(CultureInfo.InvariantCulture)));
 
-        internal static ArgumentException ParameterValueOutOfRange(SqlDecimal value) => ADP.Argument(StringsHelper.GetString(Strings.ADP_ParameterValueOutOfRange, value.ToString()));
+        internal static ArgumentException ParameterValueOutOfRange(SqlDecimal value) => ADP.Argument(StringsHelper.Format(Strings.ADP_ParameterValueOutOfRange, value.ToString()));
 
-        internal static ArgumentException ParameterValueOutOfRange(string value) => ADP.Argument(StringsHelper.GetString(Strings.ADP_ParameterValueOutOfRange, value));
+        internal static ArgumentException ParameterValueOutOfRange(string value) => ADP.Argument(StringsHelper.Format(Strings.ADP_ParameterValueOutOfRange, value));
 
-        internal static ArgumentException VersionDoesNotSupportDataType(string typeName) => Argument(StringsHelper.GetString(Strings.ADP_VersionDoesNotSupportDataType, typeName));
+        internal static ArgumentException VersionDoesNotSupportDataType(string typeName) => Argument(StringsHelper.Format(Strings.ADP_VersionDoesNotSupportDataType, typeName));
 
         internal static Exception ParameterConversionFailed(object value, Type destType, Exception inner)
         {
@@ -1500,7 +1500,7 @@ namespace Microsoft.Data.Common
             Debug.Assert(inner != null, "null inner on conversion failure");
 
             Exception e;
-            string message = StringsHelper.GetString(Strings.ADP_ParameterConversionFailed, value.GetType().Name, destType.Name);
+            string message = StringsHelper.Format(Strings.ADP_ParameterConversionFailed, value.GetType().Name, destType.Name);
             if (inner is ArgumentException)
             {
                 e = new ArgumentException(message, inner);
@@ -1541,47 +1541,47 @@ namespace Microsoft.Data.Common
 
 #region IDbTransaction
         internal static Exception ParallelTransactionsNotSupported(DbConnection obj)
-            => InvalidOperation(StringsHelper.GetString(Strings.ADP_ParallelTransactionsNotSupported, obj.GetType().Name));
+            => InvalidOperation(StringsHelper.Format(Strings.ADP_ParallelTransactionsNotSupported, obj.GetType().Name));
 
-        internal static Exception TransactionZombied(DbTransaction obj) => InvalidOperation(StringsHelper.GetString(Strings.ADP_TransactionZombied, obj.GetType().Name));
+        internal static Exception TransactionZombied(DbTransaction obj) => InvalidOperation(StringsHelper.Format(Strings.ADP_TransactionZombied, obj.GetType().Name));
 #endregion
 
 #region DbProviderConfigurationHandler
         internal static InvalidOperationException InvalidMixedUsageOfSecureAndClearCredential()
-            => InvalidOperation(StringsHelper.GetString(Strings.ADP_InvalidMixedUsageOfSecureAndClearCredential));
+            => InvalidOperation(Strings.ADP_InvalidMixedUsageOfSecureAndClearCredential);
 
         internal static ArgumentException InvalidMixedArgumentOfSecureAndClearCredential()
-            => Argument(StringsHelper.GetString(Strings.ADP_InvalidMixedUsageOfSecureAndClearCredential));
+            => Argument(Strings.ADP_InvalidMixedUsageOfSecureAndClearCredential);
 
         internal static InvalidOperationException InvalidMixedUsageOfSecureCredentialAndIntegratedSecurity()
-            => InvalidOperation(StringsHelper.GetString(Strings.ADP_InvalidMixedUsageOfSecureCredentialAndIntegratedSecurity));
+            => InvalidOperation(Strings.ADP_InvalidMixedUsageOfSecureCredentialAndIntegratedSecurity);
 
         internal static ArgumentException InvalidMixedArgumentOfSecureCredentialAndIntegratedSecurity()
-            => Argument(StringsHelper.GetString(Strings.ADP_InvalidMixedUsageOfSecureCredentialAndIntegratedSecurity));
+            => Argument(Strings.ADP_InvalidMixedUsageOfSecureCredentialAndIntegratedSecurity);
 
         internal static InvalidOperationException InvalidMixedUsageOfAccessTokenAndIntegratedSecurity()
-            => InvalidOperation(StringsHelper.GetString(Strings.ADP_InvalidMixedUsageOfAccessTokenAndIntegratedSecurity));
+            => InvalidOperation(Strings.ADP_InvalidMixedUsageOfAccessTokenAndIntegratedSecurity);
 
         internal static InvalidOperationException InvalidMixedUsageOfAccessTokenAndUserIDPassword()
-            => InvalidOperation(StringsHelper.GetString(Strings.ADP_InvalidMixedUsageOfAccessTokenAndUserIDPassword));
+            => InvalidOperation(Strings.ADP_InvalidMixedUsageOfAccessTokenAndUserIDPassword);
 
         internal static InvalidOperationException InvalidMixedUsageOfAccessTokenAndAuthentication()
-            => InvalidOperation(StringsHelper.GetString(Strings.ADP_InvalidMixedUsageOfAccessTokenAndAuthentication));
+            => InvalidOperation(Strings.ADP_InvalidMixedUsageOfAccessTokenAndAuthentication);
 
         internal static Exception InvalidMixedUsageOfCredentialAndAccessToken()
-            => InvalidOperation(StringsHelper.GetString(Strings.ADP_InvalidMixedUsageOfCredentialAndAccessToken));
+            => InvalidOperation(Strings.ADP_InvalidMixedUsageOfCredentialAndAccessToken);
 
         internal static Exception InvalidMixedUsageOfAccessTokenAndTokenCallback()
-            => InvalidOperation(StringsHelper.GetString(Strings.ADP_InvalidMixedUsageOfAccessTokenAndTokenCallback));
+            => InvalidOperation(Strings.ADP_InvalidMixedUsageOfAccessTokenAndTokenCallback);
 
         internal static Exception InvalidMixedUsageOfAccessTokenCallbackAndAuthentication()
-            => InvalidOperation(StringsHelper.GetString(Strings.ADP_InvalidMixedUsageOfAuthenticationAndTokenCallback));
+            => InvalidOperation(Strings.ADP_InvalidMixedUsageOfAuthenticationAndTokenCallback);
 
         internal static Exception InvalidMixedUsageOfAccessTokenCallbackAndIntegratedSecurity()
-            => InvalidOperation(StringsHelper.GetString(Strings.ADP_InvalidMixedUsageOfAccessTokenCallbackAndIntegratedSecurity));
+            => InvalidOperation(Strings.ADP_InvalidMixedUsageOfAccessTokenCallbackAndIntegratedSecurity);
 
         internal static Exception InvalidMixedUsageOfAccessTokenProperties()
-            => InvalidOperation(StringsHelper.GetString(Strings.ADP_InvalidMixedUsageOfAccessTokenProperties));
+            => InvalidOperation(Strings.ADP_InvalidMixedUsageOfAccessTokenProperties);
         #endregion
 
         internal static readonly IntPtr s_ptrZero = IntPtr.Zero;

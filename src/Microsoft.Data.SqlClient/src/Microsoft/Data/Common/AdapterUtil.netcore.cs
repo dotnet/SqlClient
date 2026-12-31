@@ -7,6 +7,7 @@
 using System;
 using System.Data;
 using System.Diagnostics;
+using Microsoft.Data.SqlClient;
 using IsolationLevel = System.Data.IsolationLevel;
 
 namespace Microsoft.Data.Common
@@ -15,7 +16,7 @@ namespace Microsoft.Data.Common
     {
         // ConnectionUtil
         internal static Exception IncorrectPhysicalConnectionType() =>
-            new ArgumentException(StringsHelper.GetString(Strings.SNI_IncorrectPhysicalConnectionType));
+            new ArgumentException(Strings.SNI_IncorrectPhysicalConnectionType);
     }
 }
 

@@ -58,7 +58,7 @@ namespace Microsoft.Data.SqlClient.Tests
 
         private bool TryGetResourceValue(string resourceName, object[] args, out object result)
         {
-            var type = _resourceAssembly.GetType("System.Strings");
+            var type = _resourceAssembly.GetType("Microsoft.Data.SqlClient.Strings");
             var info = type.GetProperty(resourceName, BindingFlags.NonPublic | BindingFlags.Static);
 
             result = null;

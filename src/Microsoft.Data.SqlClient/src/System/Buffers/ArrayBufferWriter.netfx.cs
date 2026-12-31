@@ -6,6 +6,7 @@
 
 using System.Diagnostics;
 using System.Globalization;
+using Microsoft.Data.SqlClient;
 
 namespace System.Buffers
 {

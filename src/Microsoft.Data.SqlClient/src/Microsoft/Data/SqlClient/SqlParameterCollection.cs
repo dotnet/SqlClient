@@ -261,7 +261,7 @@ namespace Microsoft.Data.SqlClient
             if ((index < 0) || (Count <= index))
             {
                 throw ADP.ArgumentOutOfRange(
-                    StringsHelper.GetString(Strings.ADP_CollectionIndexInt32, index.ToString(CultureInfo.InvariantCulture), GetType().Name, Count.ToString(CultureInfo.InvariantCulture)),
+                    StringsHelper.Format(Strings.ADP_CollectionIndexInt32, index.ToString(CultureInfo.InvariantCulture), GetType().Name, Count.ToString(CultureInfo.InvariantCulture)),
                     nameof(index));
             }
 

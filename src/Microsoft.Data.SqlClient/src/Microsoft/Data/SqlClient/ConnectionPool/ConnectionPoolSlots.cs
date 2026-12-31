@@ -146,7 +146,7 @@ namespace Microsoft.Data.SqlClient.ConnectionPool
                     }
                 }
 
-                throw new InvalidOperationException(StringsHelper.GetString(Strings.SQL_ConnectionPoolNoEmptySlot));
+                throw new InvalidOperationException(Strings.SQL_ConnectionPoolNoEmptySlot);
             }
             catch
             {

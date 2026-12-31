@@ -51,7 +51,7 @@ namespace Microsoft.Data
 
         internal static Exception InvalidOffsetLength()
         {
-            return _Argument(StringsHelper.GetString(Strings.Data_InvalidOffsetLength));
+            return _Argument(Strings.Data_InvalidOffsetLength);
         }
     }
 }

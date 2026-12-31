@@ -516,7 +516,7 @@ namespace Microsoft.Data.SqlClient.ConnectionPool
                     {
                         // Should never happen (oldConnection is checked out, so its slot is stable),
                         // but guard against vending a connection the pool isn't tracking.
-                        throw new InvalidOperationException(StringsHelper.GetString(Strings.SQL_ConnectionPoolReplaceConnectionFailed));
+                        throw new InvalidOperationException(Strings.SQL_ConnectionPoolReplaceConnectionFailed);
                     }
                 }
                 catch
@@ -671,7 +671,7 @@ namespace Microsoft.Data.SqlClient.ConnectionPool
                         + "Pool is shutting down; abandoning wait.",
                     Id);
                 throw new InvalidOperationException(
-                    StringsHelper.GetString(Strings.SQL_ConnectionPoolShutDown));
+                    Strings.SQL_ConnectionPoolShutDown);
             }
         }
 
@@ -1791,7 +1791,7 @@ namespace Microsoft.Data.SqlClient.ConnectionPool
                 {
                     SqlClientEventSource.Log.TryPoolerTraceEvent(
                         "ChannelDbConnectionPool.GetInternalConnection | INFO | {0}, Pool is shutting down; abandoning wait.", Id);
-                    throw new InvalidOperationException(StringsHelper.GetString(Strings.SQL_ConnectionPoolShutDown));
+                    throw new InvalidOperationException(Strings.SQL_ConnectionPoolShutDown);
                 }
 
                 if (connection is not null && !IsLiveConnection(connection))

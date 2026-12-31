@@ -47,7 +47,7 @@ namespace Microsoft.Data.SqlClient.ManagedSni
         {
             if (negotiated != s_tdsProtocols[0])
             {
-                throw new AuthenticationException(StringsHelper.Format(
+                throw new AuthenticationException(string.Format(
                     Strings.SNI_TDS8_ApplicationProtocolNotNegotiated,
                     Convert.ToHexString(s_tdsProtocols[0].Protocol.Span),
                     Convert.ToHexString(negotiated.Protocol.Span)));

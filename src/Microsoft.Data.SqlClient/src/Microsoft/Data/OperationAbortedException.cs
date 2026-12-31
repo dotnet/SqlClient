@@ -5,6 +5,7 @@
 using System;
 using System.Runtime.Serialization;
 using Microsoft.Data.Common;
+using Microsoft.Data.SqlClient;
 
 namespace Microsoft.Data
 {

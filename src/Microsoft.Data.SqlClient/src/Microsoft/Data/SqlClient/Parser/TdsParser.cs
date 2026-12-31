@@ -6502,7 +6502,7 @@ namespace Microsoft.Data.SqlClient.Parser
                     buffer[map[i]] = data.SqlValue;
                     if (stateObj._longlen != 0)
                     {
-                        throw new SqlTruncateException(StringsHelper.GetString(Strings.SqlMisc_TruncationMaxDataMessage));
+                        throw new SqlTruncateException(Strings.SqlMisc_TruncationMaxDataMessage);
                     }
                 }
                 data.Clear();

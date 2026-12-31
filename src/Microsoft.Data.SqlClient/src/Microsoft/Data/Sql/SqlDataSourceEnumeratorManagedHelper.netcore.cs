@@ -23,7 +23,7 @@ namespace Microsoft.Data.SqlClient.Server
         internal static DataTable GetDataSources()
         {
             // TODO: Implement multicast request besides the implemented broadcast request.
-            throw new System.NotImplementedException(StringsHelper.net_MethodNotImplementedException);
+            throw new System.NotImplementedException(Strings.net_MethodNotImplementedException);
         }
 
         private static DataTable ParseServerEnumString(string serverInstances)

@@ -200,7 +200,7 @@ namespace Microsoft.Data.SqlClient.Server
             }
             if (n == null)
             {
-                throw new Exception(StringsHelper.GetString(Strings.SQL_CannotCreateNormalizer, t.FullName));
+                throw new Exception(StringsHelper.Format(Strings.SQL_CannotCreateNormalizer, t.FullName));
             }
             return n;
         }

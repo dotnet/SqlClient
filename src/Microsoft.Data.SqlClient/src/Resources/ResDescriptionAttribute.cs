@@ -36,7 +36,7 @@ namespace Microsoft.Data
                 if (!replaced)
                 {
                     replaced = true;
-                    DescriptionValue = StringsHelper.GetString(base.Description);
+                    DescriptionValue = StringsHelper.GetResourceString(base.Description);
                 }
                 return base.Description;
             }

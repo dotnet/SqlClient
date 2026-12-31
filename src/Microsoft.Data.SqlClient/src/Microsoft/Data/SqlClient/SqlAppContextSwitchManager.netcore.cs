@@ -50,7 +50,7 @@ namespace Microsoft.Data.SqlClient
                 }
                 catch (Exception e)
                 {
-                    throw new ArgumentException(StringsHelper.GetString(Strings.SqlAppContextSwitchManager_InvalidValue, switches[i], switches[i + 1]), e);
+                    throw new ArgumentException(StringsHelper.Format(Strings.SqlAppContextSwitchManager_InvalidValue, switches[i], switches[i + 1]), e);
                 }
             }
             SqlClientEventSource.Log.TryTraceEvent("<sc.{0}.{1}|INFO> Exit point.", TypeName, methodName);

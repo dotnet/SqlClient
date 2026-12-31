@@ -2,126 +2,76 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
-using System;
 using System.Globalization;
-using System.Resources;
-using System.Runtime.CompilerServices;
-using System.Threading;
+using Microsoft.Data.SqlClient;
+
+#nullable enable
 
 namespace Microsoft.Data
 {
-    internal sealed class StringsHelper : Strings
+    /// <summary>
+    /// Looks up driver resource strings by key and formats resolved resource text.
+    /// </summary>
+    /// <remarks>
+    /// Read message text directly from <see cref="Strings"/> properties when the resource is known at
+    /// compile time. Use <see cref="GetResourceString"/> only when the resource key is supplied at run
+    /// time, and pass resolved text to <see cref="Format"/> to substitute arguments.
+    /// </remarks>
+    internal static class StringsHelper
     {
-        private static StringsHelper s_loader = null;
-        private readonly ResourceManager _resources;
+        /// <summary>
+        /// The maximum length of a string argument substituted by <see cref="Format"/>.
+        /// </summary>
+        private const int MaxArgumentLength = 1024;
 
-        internal StringsHelper()
-        {
-            _resources = new ResourceManager("Microsoft.Data.SqlClient.Resources.Strings", GetType().Assembly);
-        }
+        /// <summary>
+        /// Gets the resource string for a key supplied at run time.
+        /// </summary>
+        /// <param name="key">The resource key to look up, such as a localized attribute key.</param>
+        /// <returns>
+        /// The resource string for <see cref="Strings.Culture"/>, falling back through the resource
+        /// manager's culture chain, or <paramref name="key"/> when no resource exists for the key.
+        /// </returns>
+        public static string GetResourceString(string key) =>
+            Strings.ResourceManager.GetString(key, Strings.Culture) ?? key;
 
-        private static StringsHelper GetLoader()
+        /// <summary>
+        /// Substitutes arguments into resolved resource text using the current culture.
+        /// </summary>
+        /// <param name="format">
+        /// The resolved composite format string, usually read from a <see cref="Strings"/> property.
+        /// This is not a resource key.
+        /// </param>
+        /// <param name="args">The arguments to substitute; elements may be <see langword="null"/>.</param>
+        /// <returns>
+        /// <paramref name="format"/> unchanged when <paramref name="args"/> is <see langword="null"/>
+        /// or empty; otherwise, the formatted string.
+        /// </returns>
+        /// <remarks>
+        /// String arguments longer than 1,024 characters are truncated to their first 1,021 characters
+        /// followed by <c>...</c>, which bounds diagnostic message size. Truncated values replace the
+        /// corresponding elements of <paramref name="args"/>.
+        /// </remarks>
+        /// <exception cref="System.FormatException">
+        /// <paramref name="format"/> is not a valid composite format string, or it references an
+        /// argument index outside <paramref name="args"/>.
+        /// </exception>
+        public static string Format(string format, params object?[]? args)
         {
-            if (s_loader is null)
+            if (args is null || args.Length == 0)
             {
-                StringsHelper sr = new();
-                Interlocked.CompareExchange(ref s_loader, sr, null);
+                return format;
             }
-            return s_loader;
-        }
 
-        public static string GetResourceString(string res)
-        {
-            StringsHelper sys = GetLoader();
-            if (sys is null)
+            for (int i = 0; i < args.Length; i++)
             {
-                return null;
-            }
-
-            // If "res" is a resource id, temp will not be null, "res" will contain the retrieved resource string.
-            // If "res" is not a resource id, temp will be null.
-            string temp = sys._resources.GetString(res, StringsHelper.Culture);
-            return temp ?? res;
-        }
-
-        public static string GetString(string res, params object[] args)
-        {
-            res = GetResourceString(res);
-            if (args?.Length > 0)
-            {
-                for (int i = 0; i < args.Length; i++)
+                if (args[i] is string value && value.Length > MaxArgumentLength)
                 {
-                    string value = args[i] as string;
-                    if (value?.Length > 1024)
-                    {
-                        args[i] = value.Substring(0, 1024 - 3) + "...";
-                    }
+                    args[i] = value.Substring(0, MaxArgumentLength - 3) + "...";
                 }
-                return string.Format(CultureInfo.CurrentCulture, res, args);
-            }
-            else
-            {
-                return res;
-            }
-        }
-
-#if NET
-        // This method is used to decide if we need to append the exception message parameters to the message when calling Strings.Format. 
-        // by default it returns false.
-        // Native code generators can replace the value this returns based on user input at the time of native code generation.
-        // Marked as NoInlining because if this is used in an AoT compiled app that is not compiled into a single file, the user
-        // could compile each module with a different setting for this. We want to make sure there's a consistent behavior
-        // that doesn't depend on which native module this method got inlined into.
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static bool UsingResourceKeys()
-        {
-            return false;
-        }
-
-        public static string Format(string resourceFormat, params object[] args)
-        {
-            if (args is not null)
-            {
-                if (UsingResourceKeys())
-                {
-                    return resourceFormat + string.Join(", ", args);
-                }
-
-                return string.Format(resourceFormat, args);
             }
 
-            return resourceFormat;
+            return string.Format(CultureInfo.CurrentCulture, format, args);
         }
-
-        public static string Format(string resourceFormat, object p1)
-        {
-            if (UsingResourceKeys())
-            {
-                return string.Join(", ", resourceFormat, p1);
-            }
-
-            return string.Format(resourceFormat, p1);
-        }
-
-        public static string Format(string resourceFormat, object p1, object p2)
-        {
-            if (UsingResourceKeys())
-            {
-                return string.Join(", ", resourceFormat, p1, p2);
-            }
-
-            return string.Format(resourceFormat, p1, p2);
-        }
-
-        public static string Format(string resourceFormat, object p1, object p2, object p3)
-        {
-            if (UsingResourceKeys())
-            {
-                return string.Join(", ", resourceFormat, p1, p2, p3);
-            }
-
-            return string.Format(resourceFormat, p1, p2, p3);
-        }
-#endif
     }
 }

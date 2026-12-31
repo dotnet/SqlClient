@@ -211,7 +211,7 @@ namespace Microsoft.Data.SqlClient.Server
 
         private void DontDoIt()
         {
-            throw new Exception(StringsHelper.GetString(Strings.Sql_InternalError));
+            throw new Exception(Strings.Sql_InternalError);
         }
 
         public override bool CanRead => false;
