@@ -140,6 +140,7 @@ See the [core release notes](release-notes/8.0/8.0.1.md) for platform and depend
   (net10.0, managed SNI only)
   ([#5356](https://github.com/dotnet/SqlClient/pull/5356),
   [#5357](https://github.com/dotnet/SqlClient/pull/5357))
+
 - Fixed cached Always Encrypted column encryption keys bypassing
   `SqlConnection.ColumnEncryptionTrustedMasterKeyPaths` validation. Key loads now check the
   configured trust policy before cache reuse and recheck it after waiting for another key load.
