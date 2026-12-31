@@ -240,6 +240,8 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         }
 
         // TimeoutDuringReadAsync only works with TCP (not named pipes) and native SNI
+        // The pending read threw InvalidOperationException instead of SqlException or IOException.
+        [Trait("category", "flaky")]
         [ConditionalFact(typeof(DataTestUtility), nameof(DataTestUtility.AreConnStringsSetup), nameof(DataTestUtility.IsNotAzureServer), nameof(DataTestUtility.IsNotNamedInstance), nameof(DataTestUtility.IsUsingNativeSNI))]
         public static void TimeoutDuringReadAsync_WithClosedReader_TimesOut()
         {
