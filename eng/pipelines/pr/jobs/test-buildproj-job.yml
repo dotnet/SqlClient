@@ -102,6 +102,9 @@ jobs:
       # Restore dotnet tools
       - template: /eng/pipelines/common/steps/restore-dotnet-tools.yml@self
 
+      - pwsh: Write-Host "##vso[task.setvariable variable=testSetupSucceeded]true"
+        displayName: Mark test setup complete
+
       # Execute the test target
       - task: DotNetCoreCLI@2
         displayName: 'Test: ${{ parameters.packageShortName }}${{ parameters.testProject }}'
@@ -116,6 +119,24 @@ jobs:
             -p:BuildSuffix="${{ parameters.buildSuffix }}"
             -p:TestFramework=${{ parameters.platformDotnet }}
             -p:TestResultsFolderPath="${{ variables.testResultsPath }}"
+
+      - task: DotNetCoreCLI@2
+        displayName: 'Flaky: ${{ parameters.packageShortName }}${{ parameters.testProject }}'
+        condition: and(succeededOrFailed(), eq(variables['testSetupSucceeded'], 'true'))
+        continueOnError: true
+        inputs:
+          command: build
+          projects: build.proj
+          verbosity: ${{ parameters.dotnetVerbosity }}
+          arguments: >-
+            -t:Test${{ parameters.packageShortName }}${{ parameters.testProject }}
+            -p:Configuration=${{ parameters.buildConfiguration }}
+            -p:BuildNumber="$(Build.BuildNumber)"
+            -p:BuildSuffix="${{ parameters.buildSuffix }}"
+            -p:TestFramework=${{ parameters.platformDotnet }}
+            -p:TestResultsFolderPath="${{ variables.testResultsPath }}/flaky"
+            -p:TestFilters="category=flaky&category!=failing"
+            -p:TestCodeCoverage=false
 
       # Publish test results
       - template: /eng/pipelines/pr/steps/publish-test-results-step.yml@self

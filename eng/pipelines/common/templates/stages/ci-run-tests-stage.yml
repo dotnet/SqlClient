@@ -53,6 +53,12 @@ parameters:
     type: jobList
     default: []
 
+  - name: resultGatePoolName
+    type: string
+
+  - name: resultGateDependsOn
+    type: object
+
   # Steps to run before the build starts, if any.
   - name: prebuildSteps
     type: stepList
@@ -176,3 +182,16 @@ stages:
         - ${{ each image in config.value.images }}:
           - ${{ image.key }}
     jobs: ${{ parameters.postTestJobs }}
+
+- template: /eng/pipelines/common/templates/stages/test-failure-gate-stage.yml@self
+  parameters:
+    poolName: ${{ parameters.resultGatePoolName }}
+    poolImage: ADO-UB24
+    dependsOn:
+      - ${{ each config in parameters.testConfigurations }}:
+        - ${{ each image in config.value.images }}:
+          - ${{ image.key }}
+      - ${{ each stage in parameters.resultGateDependsOn }}:
+        - ${{ stage }}
+      - ${{ if ne(length(parameters.postTestJobs), 0) }}:
+        - Post_Test

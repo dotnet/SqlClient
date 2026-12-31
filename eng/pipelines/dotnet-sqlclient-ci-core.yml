@@ -288,6 +288,9 @@ stages:
   # Run the MDS and AKV tests.
   - template: /eng/pipelines/common/templates/stages/ci-run-tests-stage.yml@self
     parameters:
+      resultGatePoolName: ${{ parameters.defaultPoolName }}
+      resultGateDependsOn:
+        - verify_nuget_packages_stage
       debug: ${{ parameters.debug }}
       buildConfiguration: ${{ parameters.buildConfiguration }}
       referenceType: ${{ parameters.referenceType }}

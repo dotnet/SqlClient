@@ -119,7 +119,7 @@ steps:
           -p:PackageVersionSqlClient=${{ parameters.packageVersion }}
           -p:PackageVersionSqlServer=${{ parameters.sqlServerPackageVersion }}
           -p:TestFilters="category=flaky&category!=failing"
-          -p:TestResultsFolderPath=TestResults
+          -p:TestResultsFolderPath=TestResults/flaky/${{ parameters.msbuildArchitecture }}/Unit
           -p:TestCodeCoverage=false
       ${{ else }}: # x86
         arguments: >-
@@ -131,7 +131,7 @@ steps:
           -p:PackageVersionSqlServer=${{ parameters.sqlServerPackageVersion }}
           -p:DotnetPath=${{ parameters.dotnetx86RootPath }}
           -p:TestFilters="category=flaky&category!=failing"
-          -p:TestResultsFolderPath=TestResults
+          -p:TestResultsFolderPath=TestResults/flaky/${{ parameters.msbuildArchitecture }}/Unit
           -p:TestCodeCoverage=false
     continueOnError: true
 
@@ -176,7 +176,7 @@ steps:
           -p:PackageVersionSqlClient=${{ parameters.packageVersion }}
           -p:PackageVersionSqlServer=${{ parameters.sqlServerPackageVersion }}
           -p:TestFilters="category=flaky&category!=failing"
-          -p:TestResultsFolderPath=TestResults
+          -p:TestResultsFolderPath=TestResults/flaky/${{ parameters.msbuildArchitecture }}/Functional
           -p:TestCodeCoverage=false
       ${{ else }}: # x86
         arguments: >-
@@ -188,7 +188,7 @@ steps:
           -p:PackageVersionSqlServer=${{ parameters.sqlServerPackageVersion }}
           -p:DotnetPath=${{ parameters.dotnetx86RootPath }}
           -p:TestFilters="category=flaky&category!=failing"
-          -p:TestResultsFolderPath=TestResults
+          -p:TestResultsFolderPath=TestResults/flaky/${{ parameters.msbuildArchitecture }}/Functional
           -p:TestCodeCoverage=false
     continueOnError: true
 
@@ -246,7 +246,7 @@ steps:
           -p:PackageVersionSqlClient=${{ parameters.packageVersion }}
           -p:PackageVersionSqlServer=${{ parameters.sqlServerPackageVersion }}
           -p:TestFilters="category=flaky&category!=failing"
-          -p:TestResultsFolderPath=TestResults
+          -p:TestResultsFolderPath=TestResults/flaky/${{ parameters.msbuildArchitecture }}/Manual
           -p:TestCodeCoverage=false
       ${{ else }}: # x86
         arguments: >-
@@ -259,7 +259,7 @@ steps:
           -p:PackageVersionSqlServer=${{ parameters.sqlServerPackageVersion }}
           -p:DotnetPath=${{ parameters.dotnetx86RootPath }}
           -p:TestFilters="category=flaky&category!=failing"
-          -p:TestResultsFolderPath=TestResults
+          -p:TestResultsFolderPath=TestResults/flaky/${{ parameters.msbuildArchitecture }}/Manual
           -p:TestCodeCoverage=false
     continueOnError: true
 
@@ -293,7 +293,7 @@ steps:
         -p:PackageVersionSqlClient=${{ parameters.packageVersion }}
         -p:PackageVersionSqlServer=${{ parameters.sqlServerPackageVersion }}
         -p:TestFilters="category=flaky&category!=failing"
-        -p:TestResultsFolderPath=TestResults
+        -p:TestResultsFolderPath=TestResults/flaky/${{ parameters.msbuildArchitecture }}/Unit
         -p:TestCodeCoverage=false
     continueOnError: true
 
@@ -326,7 +326,7 @@ steps:
         -p:PackageVersionSqlClient=${{ parameters.packageVersion }}
         -p:PackageVersionSqlServer=${{ parameters.sqlServerPackageVersion }}
         -p:TestFilters="category=flaky&category!=failing"
-        -p:TestResultsFolderPath=TestResults
+        -p:TestResultsFolderPath=TestResults/flaky/${{ parameters.msbuildArchitecture }}/Functional
         -p:TestCodeCoverage=false
     continueOnError: true
   - task: DotNetCoreCLI@2
@@ -361,6 +361,6 @@ steps:
         -p:PackageVersionSqlClient=${{ parameters.packageVersion }}
         -p:PackageVersionSqlServer=${{ parameters.sqlServerPackageVersion }}
         -p:TestFilters="category=flaky&category!=failing"
-        -p:TestResultsFolderPath=TestResults
+        -p:TestResultsFolderPath=TestResults/flaky/${{ parameters.msbuildArchitecture }}/Manual
         -p:TestCodeCoverage=false
     continueOnError: true

@@ -46,11 +46,34 @@ steps:
     inputs:
       buildConfiguration: ${{ parameters.buildConfiguration }}
       failTaskOnMissingResultsFile: true
+      failTaskOnFailureToPublishResults: true
       mergeTestResults: true
       testResultsFiles: ${{ parameters.testResultsPath }}/*.trx
       testResultsFormat: VSTest
       testRunTitle: "${{ parameters.platformDisplayName }}_${{ parameters.testDisplayName }}"
     condition: succeededOrFailed()
+
+  # Empty successful TRX files prove quarantine ran, but the publisher rejects them.
+  - task: PowerShell@2
+    displayName: 'Check Quarantine Test Results'
+    inputs:
+      targetType: filePath
+      filePath: $(Build.SourcesDirectory)/eng/pipelines/scripts/Test-QuarantineResults.ps1
+      arguments: -ResultsPath "${{ parameters.testResultsPath }}/flaky"
+      pwsh: true
+    condition: and(succeededOrFailed(), eq(variables['testSetupSucceeded'], 'true'))
+
+  - task: PublishTestResults@2
+    displayName: 'Publish Flaky Test Results'
+    inputs:
+      buildConfiguration: ${{ parameters.buildConfiguration }}
+      failTaskOnMissingResultsFile: true
+      failTaskOnFailureToPublishResults: true
+      mergeTestResults: true
+      testResultsFiles: ${{ parameters.testResultsPath }}/flaky/*.trx
+      testResultsFormat: VSTest
+      testRunTitle: "${{ parameters.platformDisplayName }}_${{ parameters.testDisplayName }}_flaky"
+    condition: and(succeededOrFailed(), eq(variables['testSetupSucceeded'], 'true'), eq(variables['quarantineHasResults'], 'true'))
 
   # Publish the test results as artifacts for the pipeline.
   #

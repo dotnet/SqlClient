@@ -401,3 +401,8 @@ jobs:
       targetFramework: ${{ parameters.targetFramework }}
       operatingSystem: ${{ parameters.operatingSystem }}
       buildConfiguration: ${{ parameters.buildConfiguration }}
+      quarantineArchitectures:
+        - ${{ if eq(parameters.enableX64Test, true) }}:
+          - x64
+        - ${{ if and(eq(parameters.enableX86Test, true), eq(parameters.operatingSystem, 'Windows')) }}:
+          - x86
