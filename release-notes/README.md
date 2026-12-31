@@ -4,6 +4,7 @@ The latest stable release is [Microsoft.Data.SqlClient 7.1](7.1).
 
 ## Release Information
 
+- [Microsoft.Data.SqlClient 7.1.3](7.1/7.1.3.md)
 - [Microsoft.Data.SqlClient 7.0.5](7.0/7.0.5.md)
 - [Microsoft.Data.SqlClient 8.0.0](8.0/8.0.0.md)
 - [Microsoft.Data.SqlClient 7.1.2](7.1/7.1.2.md)
@@ -32,6 +33,7 @@ The latest stable release is
 
 ## Release Information
 
+- [Microsoft.Data.SqlClient.AlwaysEncrypted.AzureKeyVaultProvider 7.1.3](add-ons/AzureKeyVaultProvider/7.1/7.1.3.md)
 - [Microsoft.Data.SqlClient.AlwaysEncrypted.AzureKeyVaultProvider 7.0.5](add-ons/AzureKeyVaultProvider/7.0/7.0.5.md)
 - [Microsoft.Data.SqlClient.AlwaysEncrypted.AzureKeyVaultProvider 8.0.0](add-ons/AzureKeyVaultProvider/8.0/8.0.0.md)
 - [Microsoft.Data.SqlClient.AlwaysEncrypted.AzureKeyVaultProvider 7.1.2](add-ons/AzureKeyVaultProvider/7.1/7.1.2.md)
@@ -55,6 +57,7 @@ The latest stable release is
 
 ## Release Information
 
+- [Microsoft.Data.SqlClient.Extensions.Abstractions 7.1.3](Extensions/Abstractions/7.1/7.1.3.md)
 - [Microsoft.Data.SqlClient.Extensions.Abstractions 7.0.5](Extensions/Abstractions/7.0/7.0.5.md)
 - [Microsoft.Data.SqlClient.Extensions.Abstractions 8.0.0](Extensions/Abstractions/8.0/8.0.0.md)
 - [Microsoft.Data.SqlClient.Extensions.Abstractions 7.1.2](Extensions/Abstractions/7.1/7.1.2.md)
@@ -71,6 +74,7 @@ The latest stable release is
 
 ## Release Information
 
+- [Microsoft.Data.SqlClient.Extensions.Azure 7.1.3](Extensions/Azure/7.1/7.1.3.md)
 - [Microsoft.Data.SqlClient.Extensions.Azure 7.0.5](Extensions/Azure/7.0/7.0.5.md)
 - [Microsoft.Data.SqlClient.Extensions.Azure 8.0.0](Extensions/Azure/8.0/8.0.0.md)
 - [Microsoft.Data.SqlClient.Extensions.Azure 7.1.2](Extensions/Azure/7.1/7.1.2.md)
@@ -88,6 +92,7 @@ The latest stable release is
 
 ## Release Information
 
+- [Microsoft.Data.SqlClient.Internal.Logging 7.1.3](Internal/Logging/7.1/7.1.3.md)
 - [Microsoft.Data.SqlClient.Internal.Logging 7.0.5](Internal/Logging/7.0/7.0.5.md)
 - [Microsoft.Data.SqlClient.Internal.Logging 8.0.0](Internal/Logging/8.0/8.0.0.md)
 - [Microsoft.Data.SqlClient.Internal.Logging 7.1.2](Internal/Logging/7.1/7.1.2.md)
