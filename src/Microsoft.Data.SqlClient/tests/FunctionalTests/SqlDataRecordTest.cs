@@ -7,14 +7,90 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Data;
 using System.Data.SqlTypes;
+using System.Text;
 using Microsoft.Data.SqlClient.Server;
 using Microsoft.SqlServer.Types;
 using Xunit;
 
 namespace Microsoft.Data.SqlClient.Tests
 {
+    /// <summary>Verifies how a record stores and exposes its column values.</summary>
     public class SqlDataRecordTest
     {
+#nullable enable
+        /// <summary>
+        /// A new binary value must not include bytes from the previous row. Positioned writes
+        /// can still patch or extend a value assembled in chunks.
+        /// </summary>
+        [Theory]
+        [InlineData(0, 2, "xy")]
+        [InlineData(0, 0, "")]
+        [InlineData(1, 2, "AxyD")]
+        [InlineData(4, 2, "ABCDxy")]
+        [InlineData(2, 0, "ABCD")]
+        public void SetBytes_ReusedRecord_ReadsCurrentValue(int offset, int count, string expected)
+        {
+            // Arrange
+            SqlMetaData column = new("Data", SqlDbType.VarBinary, SqlMetaData.Max);
+            SqlDataRecord record = new(column);
+            byte[] buffer = Encoding.ASCII.GetBytes("ABCDxy");
+            record.SetBytes(0, 0, buffer, 0, 4);
+
+            // Act
+            record.SetBytes(0, offset, buffer, 4, count);
+
+            // Assert
+            Assert.Equal(expected.Length, record.GetBytes(0, 0, null, 0, 0));
+            Assert.Equal(Encoding.ASCII.GetBytes(expected), (byte[])record.GetValue(0));
+        }
+
+        /// <summary>
+        /// A character write follows the same replacement and editing rules when the previous
+        /// value was stored as a string.
+        /// </summary>
+        [Theory]
+        [InlineData(0, 2, "xy")]
+        [InlineData(0, 0, "")]
+        [InlineData(1, 2, "AxyD")]
+        [InlineData(4, 2, "ABCDxy")]
+        [InlineData(2, 0, "ABCD")]
+        public void SetChars_AfterString_ReadsCurrentValue(int offset, int count, string expected)
+        {
+            // Arrange
+            SqlMetaData column = new("Data", SqlDbType.NVarChar, SqlMetaData.Max);
+            SqlDataRecord record = new(column);
+            record.SetString(0, "ABCD");
+            char[] buffer = "ABCDxy".ToCharArray();
+
+            // Act
+            record.SetChars(0, offset, buffer, 4, count);
+
+            // Assert
+            Assert.Equal(expected.Length, record.GetChars(0, 0, null, 0, 0));
+            Assert.Equal(expected, record.GetString(0));
+        }
+
+        /// <summary>
+        /// Reading XML as text must stop at the current byte count even when the backing
+        /// array has room for a second element.
+        /// </summary>
+        [Fact]
+        public void SetBytes_ShorterXml_GetStringReturnsOnlyCurrentElement()
+        {
+            // Arrange
+            const string current = "<a />";
+            SqlDataRecord record = new(new SqlMetaData("Data", SqlDbType.Xml));
+            byte[] buffer = Encoding.UTF8.GetBytes(current + "<b />");
+            record.SetBytes(0, 0, buffer, 0, buffer.Length);
+
+            // Act
+            record.SetBytes(0, 0, buffer, 0, Encoding.UTF8.GetByteCount(current));
+
+            // Assert
+            Assert.Equal(current, record.GetString(0));
+            Assert.Equal(current, record.GetValue(0));
+        }
+#nullable disable
 
         [Fact]
         public void SqlRecordFillTest()
