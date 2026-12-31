@@ -174,6 +174,30 @@ user must also have database access.
 See the [custom application ID sample](https://github.com/dotnet/SqlClient/blob/main/doc/samples/ApplicationClientIdAzureAuthenticationProvider.cs)
 and the [MSAL parent window requirements](https://learn.microsoft.com/entra/msal/dotnet/acquiring-tokens/desktop-mobile/wam#parent-window-handles).
 
+Broker authentication is enabled only on Windows and macOS. On Linux, interactive authentication
+continues to use the system browser, even when `UseWamBroker` is set to `true`.
+
+### Broker redirect URIs on macOS
+
+SqlClient discovers the host application's bundle identifier through Core Foundation and selects
+`msauth.{bundleIdentifier}://auth` automatically. Bundled applications must supply their own
+`ApplicationClientId`, enable `UseWamBroker`, and register that exact URI under **Mobile and
+desktop applications** in Entra. The built-in SqlClient application ID cannot be used for
+brokered sign-in from a bundled host; device-code authentication remains available.
+
+Unsigned, non-bundled executables and scripts use
+`msauth.com.msauth.unsignedapp://auth`. Signed, non-bundled executables are not supported by
+the macOS broker. Errors loading Core Foundation or reading the bundle identity propagate rather
+than selecting an unsigned-app identity.
+
+For a console host, keep `MacMainThreadScheduler.Instance().StartMessageLoop()` running on
+the process main thread and open connections on a worker, using either `Open` or `OpenAsync`.
+SqlClient dispatches the interactive MSAL request to the running scheduler. Do not run a
+synchronous connection open on that scheduler: it would block the loop needed by authentication.
+Stop the loop when the worker finishes, including on failure. Without a running loop, MSAL
+reports `wam_ui_thread` when interactive sign-in is needed. See the
+[MSAL macOS broker documentation](https://learn.microsoft.com/entra/msal/dotnet/acquiring-tokens/desktop-mobile/macos-broker-dotnet-sdk).
+
 ## Authentication Logging
 
 The built-in Entra ID provider writes non-PII MSAL, Azure.Identity, and SqlClient token acquisition

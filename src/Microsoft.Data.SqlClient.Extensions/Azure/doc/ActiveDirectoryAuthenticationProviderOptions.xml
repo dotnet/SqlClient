@@ -7,7 +7,7 @@
             <remarks>
                 Prefer this options-bag constructor over the positional-argument overloads in new code. Additional options can be added here in future versions without introducing new constructor overloads.
                 <para>
-                    <see cref="P:Microsoft.Data.SqlClient.ActiveDirectoryAuthenticationProviderOptions.UseWamBroker" /> is a Windows-only setting: it has no effect on non-Windows platforms, where interactive Entra ID flows always use the system browser.
+                    <see cref="P:Microsoft.Data.SqlClient.ActiveDirectoryAuthenticationProviderOptions.UseWamBroker" /> enables the native authentication broker on Windows and macOS. Each platform expects a different redirect URI and requires an operating system component that may not be installed. The broker remains disabled on Linux.
                 </para>
             </remarks>
         </ActiveDirectoryAuthenticationProviderOptions>
@@ -20,22 +20,62 @@
         </DeviceCodeFlowCallback>
         <ApplicationClientId>
             <summary>
-                Optional Entra ID application (client) id. When <see langword="null"/>, the SqlClient first-party application id is used and WAM broker mode is forced on (regardless of <see cref="UseWamBroker"/>) when running on Windows.
+                Optional Entra ID application (client) id. When <see langword="null"/>, the SqlClient first-party application id is used and broker mode is forced on where supported (regardless of <see cref="UseWamBroker"/>).
             </summary>
         </ApplicationClientId>
         <UseWamBroker>
             <summary>
-                Windows-only setting to control whether the provider uses the WAM broker for interactive authentication. 
+                Controls whether the provider uses the native authentication broker for interactive authentication: the Windows Account Manager (WAM) on Windows, and the msalruntime broker on macOS.
                 Defaults to <see langword="false"/> when you provide a custom <see cref="ApplicationClientId"/>.
-                Otherwise, WAM broker mode is used automatically on Windows.
+                Otherwise, broker mode is used automatically on supported platforms.
             </summary>
             <remarks>
-                Setting this property to <see langword="false"/> does not disable WAM for SqlClient's first-party application ID,
-                including when that ID is supplied explicitly. Disabling WAM requires a custom application registration.
-                WAM interactive authentication requires a valid parent window handle. Applications with a window can supply
-                its handle using <see cref="M:Microsoft.Data.SqlClient.ActiveDirectoryAuthenticationProvider.SetParentActivityOrWindowFunc(System.Func{System.Object})"/>.
-                Windowless hosts should use a non-interactive credential with <c>Authentication=Active Directory Default</c>,
-                or use their own application registration with WAM disabled if interactive sign-in is required.
+                Setting this property to <see langword="false"/> does not disable the broker for SqlClient's first-party application ID,
+                including when that ID is supplied explicitly, on platforms that support the broker.
+                Disabling the broker on those platforms requires a custom application registration.
+                <para>
+                    WAM interactive authentication on Windows requires a valid parent window handle. Applications with a window can supply
+                    its handle using <see cref="M:Microsoft.Data.SqlClient.ActiveDirectoryAuthenticationProvider.SetParentActivityOrWindowFunc(System.Func{System.Object})"/>.
+                    Windowless Windows hosts should use a non-interactive credential with <c>Authentication=Active Directory Default</c>,
+                    or use their own application registration with WAM disabled if interactive sign-in is required.
+                </para>
+                <para>
+                    Broker mode requires the Entra ID app registration for <see cref="ApplicationClientId"/> to list a redirect URI under "Mobile and desktop applications". Each broker uses a different one:
+                </para>
+                <list type="bullet">
+                    <item><description>Windows: <c>ms-appx-web://microsoft.aad.brokerplugin/{clientId}</c>.</description></item>
+                    <item><description>macOS, bundled application: <c>msauth.{bundleIdentifier}://auth</c>, where <c>bundleIdentifier</c> is the host application's <c>CFBundleIdentifier</c>.</description></item>
+                    <item><description>macOS, executable or script that is not a bundled application: <c>msauth.com.msauth.unsignedapp://auth</c>.</description></item>
+                </list>
+                <para>
+                    The broker also requires an operating system component: the Windows Account Manager on Windows 10 or later, or the Microsoft Company Portal on macOS.
+                </para>
+                <para>
+                    The broker is not enabled on Linux, even when this option is set to
+                    <see langword="true"/> or the built-in application id is used.
+                    Interactive authentication on Linux uses the system browser.
+                </para>
+                <para>
+                    On macOS, a bundled application cannot use the built-in SqlClient application id, because its redirect URI is derived from the application's own bundle identifier. Set <see cref="ApplicationClientId"/> to an Entra ID application you control and register <c>msauth.{bundleIdentifier}://auth</c> on it. Connecting with the built-in application id from a bundled application throws, except for <c>SqlAuthenticationMethod.ActiveDirectoryDeviceCodeFlow</c>, which does not use the broker.
+                </para>
+                <para>
+                    SqlClient reads the host's bundle identifier through Core Foundation. An absent identifier
+                    selects the unsigned-app URI; failures loading the native libraries or reading the
+                    identifier propagate instead of being treated as an unbundled host.
+                    Signed, non-bundled executables are not supported by the macOS broker.
+                </para>
+                <para>
+                    On macOS, MSAL requires interactive token acquisition to run on the process main thread
+                    when the host is not running an AppKit message loop. A console application must keep
+                    <c>MacMainThreadScheduler.Instance().StartMessageLoop()</c> running on its process main
+                    thread and run <c>SqlConnection.Open</c> or <c>SqlConnection.OpenAsync</c> on a worker.
+                    SqlClient dispatches the interactive MSAL request to that running scheduler. Do not
+                    schedule a synchronous connection open on the main thread: it blocks the loop needed
+                    to complete authentication. Stop the loop after the worker finishes, including on failure.
+                    Without a running loop, MSAL reports <c>wam_ui_thread</c> when interactive sign-in
+                    is needed. This requirement does not affect
+                    <c>SqlAuthenticationMethod.ActiveDirectoryIntegrated</c> or a flow satisfied from the token cache.
+                </para>
             </remarks>
         </UseWamBroker>
     </members>
