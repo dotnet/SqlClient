@@ -29,6 +29,7 @@ namespace Microsoft.Data.SqlClient.ManagedSni
         private int _currentHeaderByteCount;
         private int _dataBytesLeft;
         private SniPacket _currentPacket;
+        private SniError _connectionError;
 
         /// <summary>
         /// Connection ID
@@ -174,7 +175,15 @@ namespace Microsoft.Data.SqlClient.ManagedSni
             {
                 lock (DemuxerSync)
                 {
-                    return _lowerHandle.CheckConnection();
+                    // Do not probe the socket here. The outstanding receive can take arriving data
+                    // between the probe's Poll and Available calls, which makes a healthy
+                    // connection look closed. If the connection does close, that receive fails.
+                    if (_connectionError != null)
+                    {
+                        return SniCommon.ReportSNIError(_connectionError);
+                    }
+
+                    return TdsEnums.SNI_SUCCESS;
                 }
             }
         }
@@ -185,6 +194,7 @@ namespace Microsoft.Data.SqlClient.ManagedSni
         public void HandleReceiveError(SniPacket packet)
         {
             Debug.Assert(Monitor.IsEntered(DemuxerSync), "HandleReceiveError was called without being locked.");
+            _connectionError = SniLoadHandle.LastError;
             if (_dataBytesLeft > 0 && _currentPacket != null)
             {
                 SqlClientEventSource.Log.TrySNITraceEvent(nameof(SniMarsConnection), EventType.ERR, "MARS Session Id {0}, Returning incomplete packet after receive error, _dataBytesLeft {1}", args0: ConnectionId, args1: _dataBytesLeft);
