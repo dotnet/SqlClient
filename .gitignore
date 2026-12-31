@@ -156,3 +156,4 @@ __pycache__/
 
 # IDE-generated resource accessors; builds generate their own copy under obj.
 src/Microsoft.Data.SqlClient/src/Resources/Strings.Designer.cs
+src/Microsoft.Data.SqlClient.Extensions/Abstractions/src/Resources/Strings.Designer.cs

@@ -14,7 +14,7 @@ public sealed class SqlAuthenticationToken
     {
         if (string.IsNullOrEmpty(accessToken))
         {
-            throw new TokenException(AuthenticationStrings.Format("SQL_EmptyAccessToken"));
+            throw new TokenException(AuthenticationStrings.EmptyAccessToken());
         }
 
         AccessToken = accessToken;
