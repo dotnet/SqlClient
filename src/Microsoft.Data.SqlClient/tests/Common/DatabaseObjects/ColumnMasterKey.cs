@@ -80,7 +80,7 @@ public abstract class ColumnMasterKey : DatabaseObject<ColumnMasterKey.CreationP
 
     public sealed class CreationParameters
     {
-        internal CreationParameters(
+        public CreationParameters(
             SqlColumnEncryptionKeyStoreProvider provider,
             string providerName,
             string keyPath,
