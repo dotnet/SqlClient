@@ -132,8 +132,13 @@ namespace Microsoft.Data.SqlClient
 
                 foreach (SqlParameter p in parameters)
                 {
-                    // deep clone the parameter value if byte[] or char[]
+                    // deep clone the parameter value if byte[], memory or char[]
                     object obj = p.Value;
+                    if (obj is Memory<byte> writableMemory)
+                    {
+                        obj = (ReadOnlyMemory<byte>)writableMemory;
+                    }
+
                     byte[] byteValues = (obj as byte[]);
                     if (byteValues != null)
                     {
@@ -146,6 +151,16 @@ namespace Microsoft.Data.SqlClient
                         }
                         byte[] copy = new byte[Math.Max(countOfBytes, 0)];
                         Buffer.BlockCopy(byteValues, offset, copy, 0, copy.Length);
+                        p.Offset = 0;
+                        p.Value = copy;
+                    }
+                    else if (obj is ReadOnlyMemory<byte> memory)
+                    {
+                        // Select the range as the parser does for a command that is not batched, so
+                        // that a range outside the memory throws here too.
+                        int size = p.Size;
+                        int countOfBytes = size > 0 ? Math.Min(size, memory.Length) : memory.Length;
+                        byte[] copy = memory.Slice(p.Offset, countOfBytes).ToArray();
                         p.Offset = 0;
                         p.Value = copy;
                     }

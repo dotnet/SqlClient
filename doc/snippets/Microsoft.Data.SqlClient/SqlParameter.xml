@@ -906,6 +906,9 @@ The following example creates a <xref:Microsoft.Data.SqlClient.SqlParameter> and
           Both the <see cref="P:Microsoft.Data.SqlClient.SqlParameter.DbType" /> and <see cref="P:Microsoft.Data.SqlClient.SqlParameter.SqlDbType" /> properties can be inferred by setting <b>Value</b>.
         </para>
         <para>
+          For binary, varbinary, and image parameters, the value can be a <see cref="T:System.Memory`1" /> or <see cref="T:System.ReadOnlyMemory`1" /> of bytes, for example a slice of a pooled array. An empty memory value is sent as a zero-length value, not as NULL. The provider can read directly from the memory while the command executes, so do not change the contents or return the underlying buffer to a pool until execution has completed.
+        </para>
+        <para>
           The <b>Value</b> property is overwritten by <see cref="P:Microsoft.Data.SqlClient.SqlDataAdapter.UpdateCommand" />.
         </para>
         <para>

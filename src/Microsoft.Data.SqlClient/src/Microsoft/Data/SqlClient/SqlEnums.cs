@@ -312,6 +312,24 @@ namespace Microsoft.Data.SqlClient
                             return MetaImage;
                         }
                     }
+                    else if (dataType == typeof(ReadOnlyMemory<byte>))
+                    {
+                        // Same rule as for byte[] above.
+                        if (!inferLen ||
+                            ((ReadOnlyMemory<byte>)value).Length <= TdsEnums.TYPE_SIZE_LIMIT)
+                        {
+                            return MetaVarBinary;
+                        }
+                        else
+                        {
+                            return MetaImage;
+                        }
+                    }
+                    else if (dataType == typeof(Memory<byte>))
+                    {
+                        Debug.Assert(!inferLen, "Memory<byte> should be read-only by now");
+                        return MetaVarBinary;
+                    }
                     else if (dataType == typeof(System.Guid))
                     {
                         return s_metaUniqueId;
@@ -692,6 +710,12 @@ namespace Microsoft.Data.SqlClient
                         break;
                     case byte[]:
                         sqlVal = new SqlBinary((byte[])comVal);
+                        break;
+                    case ReadOnlyMemory<byte> memory:
+                        sqlVal = new SqlBinary(memory.ToArray());
+                        break;
+                    case Memory<byte> memory:
+                        sqlVal = new SqlBinary(memory.ToArray());
                         break;
                     case char:
                         sqlVal = new SqlString(((char)comVal).ToString());

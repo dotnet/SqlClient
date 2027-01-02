@@ -11,6 +11,7 @@ using System.Data.SqlTypes;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Security.Authentication;
 using System.Text;
 using System.Threading;
@@ -7939,10 +7940,8 @@ namespace Microsoft.Data.SqlClient.Parser
 
                 case TdsEnums.SQLBIGVARBINARY:
                     {
-                        byte[] b = (byte[])value;
-
                         WriteShort(length, stateObj); // propbytes: varlen
-                        return stateObj.WriteByteArray(b, length, offset, canAccumulate);
+                        return WriteBinary(value, length, offset, stateObj, canAccumulate);
                     }
 
                 case TdsEnums.SQLBIGVARCHAR:
@@ -8115,12 +8114,10 @@ namespace Microsoft.Data.SqlClient.Parser
 
                 case TdsEnums.SQLBIGVARBINARY:
                     {
-                        byte[] b = (byte[])value;
-
-                        length = b.Length;
+                        length = GetBinaryLength(value);
                         WriteSqlVariantHeader(4 + length, metatype.TDSType, metatype.PropBytes, stateObj);
                         WriteShort(length, stateObj); // propbytes: varlen
-                        return stateObj.WriteByteArray(b, length, 0, canAccumulate);
+                        return WriteBinary(value, length, 0, stateObj, canAccumulate);
                     }
 
                 case TdsEnums.SQLBIGVARCHAR:
@@ -11992,7 +11989,7 @@ namespace Microsoft.Data.SqlClient.Parser
                     // when we normalize and serialize the data buffers. The serialization routine expects us
                     // to report the size of data to be copied out (for serialization). If we underreport the
                     // size, truncation will happen for us!
-                    actualLengthInBytes = (isSqlType) ? ((SqlBinary)value).Length : ((byte[])value).Length;
+                    actualLengthInBytes = (isSqlType) ? ((SqlBinary)value).Length : GetBinaryLength(value);
                     if (metadata.BaseTypeInfo.length > 0 &&
                         actualLengthInBytes > metadata.BaseTypeInfo.length)
                     {
@@ -12138,7 +12135,7 @@ namespace Microsoft.Data.SqlClient.Parser
                         case TdsEnums.SQLIMAGE:
                         case TdsEnums.SQLUDT:
                         case TdsEnums.SQLVECTOR:
-                            ccb = (isSqlType) ? ((SqlBinary)value).Length : ((byte[])value).Length;
+                            ccb = (isSqlType) ? ((SqlBinary)value).Length : GetBinaryLength(value);
                             break;
                         case TdsEnums.SQLUNIQUEID:
                             ccb = GUID_SIZE;
@@ -13277,6 +13274,55 @@ namespace Microsoft.Data.SqlClient.Parser
             }
         }
 
+        /// <summary>
+        /// Gets the length of a binary value that is not a SqlType.
+        /// </summary>
+        /// <param name="value">A byte[] or ReadOnlyMemory&lt;byte&gt;.</param>
+        /// <returns>The number of bytes in the value.</returns>
+        private static int GetBinaryLength(object value)
+        {
+            if (value is ReadOnlyMemory<byte> memory)
+            {
+                return memory.Length;
+            }
+            return ((byte[])value).Length;
+        }
+
+        /// <summary>
+        /// Writes a binary value that is not a SqlType.
+        /// </summary>
+        /// <param name="value">A byte[] or ReadOnlyMemory&lt;byte&gt;.</param>
+        /// <param name="length">The number of bytes to write.</param>
+        /// <param name="offset">The index in the value of the first byte to write.</param>
+        /// <param name="stateObj">The state object to write to.</param>
+        /// <param name="canAccumulate">Whether asynchronous packet writes may accumulate.</param>
+        /// <returns>A task when the write is pending, or null when it has completed.</returns>
+        private static Task WriteBinary(
+            object value,
+            int length,
+            int offset,
+            TdsParserStateObject stateObj,
+            bool canAccumulate)
+        {
+            if (value is ReadOnlyMemory<byte> memory)
+            {
+                // Slice first, so that the range is checked against the memory and not against its
+                // backing array. Bytes outside the memory can belong to another user of the array.
+                memory = memory.Slice(offset, length);
+                if (MemoryMarshal.TryGetArray(memory, out ArraySegment<byte> segment))
+                {
+                    return stateObj.WriteByteArray(
+                        segment.Array, segment.Count, segment.Offset, canAccumulate);
+                }
+
+                // Not backed by an array, for example native memory. A pending write needs an array
+                // to continue from.
+                return stateObj.WriteByteArray(memory.ToArray(), length, 0, canAccumulate);
+            }
+
+            return stateObj.WriteByteArray((byte[])value, length, offset, canAccumulate);
+        }
+
         private Task WriteValue(object value, MetaType type, byte scale, int actualLength, int encodingByteSize, int offset, TdsParserStateObject stateObj, int paramSize, bool isDataFeed)
         {
             return GetTerminationTask(WriteUnterminatedValue(value, type, scale, actualLength, encodingByteSize, offset, stateObj, paramSize, isDataFeed),
@@ -13311,8 +13357,9 @@ namespace Microsoft.Data.SqlClient.Parser
                 case TdsEnums.SQLUDT:
                 case TdsEnums.SQLVECTOR:
                     {
-                        // An array should be in the object
-                        Debug.Assert(isDataFeed || value is byte[], "Value should be an array of bytes");
+                        // An array or memory should be in the object
+                        Debug.Assert(isDataFeed || value is byte[] || value is ReadOnlyMemory<byte>,
+                            "Value should be an array or memory of bytes");
                         Debug.Assert(!isDataFeed || value is StreamDataFeed, "Value should be a stream");
 
                         if (isDataFeed)
@@ -13326,7 +13373,7 @@ namespace Microsoft.Data.SqlClient.Parser
                             {
                                 WriteInt(actualLength, stateObj);               // chunk length
                             }
-                            return stateObj.WriteByteArray((byte[])value, actualLength, offset, canAccumulate: false);
+                            return WriteBinary(value, actualLength, offset, stateObj, canAccumulate: false);
                         }
                     }
 
@@ -13608,7 +13655,13 @@ namespace Microsoft.Data.SqlClient.Parser
                 case TdsEnums.SQLUDT:
                     {
                         Debug.Assert(!isDataFeed, "We cannot serialize streams");
-                        Debug.Assert(value is byte[], "Value should be an array of bytes");
+                        Debug.Assert(value is byte[] || value is ReadOnlyMemory<byte>,
+                            "Value should be an array or memory of bytes");
+
+                        if (value is ReadOnlyMemory<byte> memory)
+                        {
+                            return memory.Slice(offset, actualLength).ToArray();
+                        }
 
                         byte[] b = new byte[actualLength];
                         Buffer.BlockCopy((byte[])value, offset, b, 0, actualLength);

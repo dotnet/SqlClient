@@ -76,6 +76,71 @@ public class SqlCommandSetTest
         Assert.Equal(2, result.Size);
     }
 
+    /// <summary>Supplies both memory types over the array in the first argument.</summary>
+    public static TheoryData<byte[], object> MemoryValues
+    {
+        get
+        {
+            byte[] first = { 1, 2, 3, 4, 5 };
+            byte[] second = { 1, 2, 3, 4, 5 };
+            return new()
+            {
+                { first, new Memory<byte>(first, 1, 4) },
+                { second, new ReadOnlyMemory<byte>(second, 1, 4) }
+            };
+        }
+    }
+
+    /// <summary>
+    /// Verifies that Append takes a snapshot of memory, as it does for arrays. The batch runs
+    /// later, when the caller may already have reused the buffer.
+    /// </summary>
+    /// <param name="backingArray">The array behind the memory.</param>
+    /// <param name="value">The memory value.</param>
+    [Theory]
+    [MemberData(nameof(MemoryValues), DisableDiscoveryEnumeration = true)]
+    public void Append_MemoryParameter_CopiesSelectedBytes(byte[] backingArray, object value)
+    {
+        // Arrange
+        SqlCommandSet cmdSet = new();
+        using SqlCommand cmd = new("Test");
+        cmd.CommandType = CommandType.StoredProcedure;
+        cmd.Parameters.Add(new SqlParameter("@p", value) { Offset = 1, Size = 2 });
+
+        // Act
+        cmdSet.Append(cmd);
+        Array.Clear(backingArray, 0, backingArray.Length);
+
+        // Assert
+        SqlParameter result = cmdSet.GetParameter(0, 0);
+        Assert.Equal(new byte[] { 3, 4 }, Assert.IsType<byte[]>(result.Value));
+        Assert.Equal(0, result.Offset);
+    }
+
+    /// <summary>
+    /// Verifies that Append rejects a range outside the memory, as executing the command on its own
+    /// does, instead of silently storing fewer bytes than requested.
+    /// </summary>
+    /// <param name="backingArray">The array behind the memory, which is long enough.</param>
+    /// <param name="value">The memory value.</param>
+    [Theory]
+    [MemberData(nameof(MemoryValues), DisableDiscoveryEnumeration = true)]
+    public void Append_MemoryRangeOutsideSlice_Throws(byte[] backingArray, object value)
+    {
+        // Arrange
+        SqlCommandSet cmdSet = new();
+        using SqlCommand cmd = new("Test");
+        cmd.CommandType = CommandType.StoredProcedure;
+        cmd.Parameters.Add(
+            new SqlParameter("@p", value) { Offset = 1, Size = backingArray.Length - 1 });
+
+        // Act
+        Action action = () => cmdSet.Append(cmd);
+
+        // Assert
+        Assert.Throws<ArgumentOutOfRangeException>(action);
+    }
+
     /// <summary>
     /// Verifies that a SqlParameter containing a scalar value round-trips through a SqlCommandSet correctly.
     /// </summary>

@@ -154,6 +154,57 @@ namespace Microsoft.Data.SqlClient.UnitTests
             Assert.Equal(8, state._outBuff[start + 7]);
         }
 
+        /// <summary>Supplies both memory types over the same slice.</summary>
+        public static TheoryData<object> MemoryValues => new()
+        {
+            new Memory<byte>(new byte[] { 1, 2, 3, 4, 5 }, 1, 3),
+            new ReadOnlyMemory<byte>(new byte[] { 1, 2, 3, 4, 5 }, 1, 3)
+        };
+
+        /// <summary>
+        /// Memory in a variant column is written as varbinary and holds only the selected slice.
+        /// </summary>
+        /// <param name="input">The memory value.</param>
+        [Theory]
+        [MemberData(nameof(MemoryValues), DisableDiscoveryEnumeration = true)]
+        public void WriteSqlVariantDataRowValue_Memory_WritesSlice(object input)
+        {
+            // Arrange
+            object value = ValidateVariant(input);
+            TdsParserStateObject state = _parser._physicalStateObj;
+            int start = state._outBytesUsed;
+
+            // Act
+            Assert.Null(_parser.WriteSqlVariantDataRowValue(value, state));
+
+            // Assert
+            // Length, type token, two property bytes holding the maximum length, then the payload.
+            Assert.Equal(11, state._outBytesUsed - start);
+            Assert.Equal(7, BitConverter.ToInt32(state._outBuff, start));
+            Assert.Equal(TdsEnums.SQLBIGVARBINARY, state._outBuff[start + 4]);
+            Assert.Equal(3, BitConverter.ToInt16(state._outBuff, start + 6));
+            Assert.Equal(
+                new byte[] { 2, 3, 4 }, state._outBuff.AsSpan(start + 8, 3).ToArray());
+        }
+
+        /// <summary>
+        /// An offset past the end of a slice must fail instead of sending the bytes that follow the
+        /// slice in its backing array, which can belong to another user of a pooled buffer.
+        /// </summary>
+        [Fact]
+        public void WriteSqlVariantValue_OffsetBeyondSlice_Throws()
+        {
+            // Arrange
+            ReadOnlyMemory<byte> value = new(new byte[] { 1, 2, 3, 4, 5 }, 1, 3);
+            TdsParserStateObject state = _parser._physicalStateObj;
+
+            // Act
+            Action action = () => _parser.WriteSqlVariantValue(value, 3, offset: 1, state);
+
+            // Assert
+            Assert.Throws<ArgumentOutOfRangeException>(action);
+        }
+
         /// <summary>
         /// Supplies the null representations accepted by the bulk-copy variant writer.
         /// </summary>

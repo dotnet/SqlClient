@@ -2293,6 +2293,10 @@ namespace Microsoft.Data.SqlClient
                         return svalue.Length;
                     case byte[] bvalue:
                         return bvalue.Length;
+                    case ReadOnlyMemory<byte> memory:
+                        return memory.Length;
+                    case Memory<byte> memory:
+                        return memory.Length;
                     case char[] cvalue:
                         return cvalue.Length;
                     case byte _:
@@ -2313,6 +2317,25 @@ namespace Microsoft.Data.SqlClient
 
             coercedToDataFeed = false;
             typeChanged = false;
+
+            // Keep memory as it is instead of converting it to byte[], so that the parser can write
+            // the slice straight from the caller's buffer. Memory<byte> becomes ReadOnlyMemory<byte>
+            // to leave the parser with a single type to handle.
+            if ((destinationType.ClassType == typeof(byte[]) &&
+                 destinationType.SqlDbType != SqlDbTypeExtensions.Vector) ||
+                destinationType.SqlDbType == SqlDbType.Variant)
+            {
+                if (value is ReadOnlyMemory<byte>)
+                {
+                    return value;
+                }
+                if (value is Memory<byte> memory)
+                {
+                    typeChanged = true;
+                    return (ReadOnlyMemory<byte>)memory;
+                }
+            }
+
             Type currentType = value.GetType();
 
             if (
@@ -2503,6 +2526,10 @@ namespace Microsoft.Data.SqlClient
                 if (value is byte[] bvalue)
                 {
                     return bvalue.Length;
+                }
+                if (value is ReadOnlyMemory<byte> memory)
+                {
+                    return memory.Length;
                 }
                 if (value is byte)
                 {
