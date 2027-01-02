@@ -711,6 +711,12 @@ namespace Microsoft.Data.SqlClient
                     case byte[]:
                         sqlVal = new SqlBinary((byte[])comVal);
                         break;
+                    case ReadOnlyMemory<byte> memory:
+                        sqlVal = new SqlBinary(memory.ToArray());
+                        break;
+                    case Memory<byte> memory:
+                        sqlVal = new SqlBinary(memory.ToArray());
+                        break;
                     case char:
                         sqlVal = new SqlString(((char)comVal).ToString());
                         break;

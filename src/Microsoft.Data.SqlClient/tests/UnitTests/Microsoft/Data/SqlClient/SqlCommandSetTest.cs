@@ -118,6 +118,30 @@ public class SqlCommandSetTest
     }
 
     /// <summary>
+    /// Verifies that Append rejects a range outside the memory, as executing the command on its own
+    /// does, instead of silently storing fewer bytes than requested.
+    /// </summary>
+    /// <param name="backingArray">The array behind the memory, which is long enough.</param>
+    /// <param name="value">The memory value.</param>
+    [Theory]
+    [MemberData(nameof(MemoryValues), DisableDiscoveryEnumeration = true)]
+    public void Append_MemoryRangeOutsideSlice_Throws(byte[] backingArray, object value)
+    {
+        // Arrange
+        SqlCommandSet cmdSet = new();
+        using SqlCommand cmd = new("Test");
+        cmd.CommandType = CommandType.StoredProcedure;
+        cmd.Parameters.Add(
+            new SqlParameter("@p", value) { Offset = 1, Size = backingArray.Length - 1 });
+
+        // Act
+        Action action = () => cmdSet.Append(cmd);
+
+        // Assert
+        Assert.Throws<ArgumentOutOfRangeException>(action);
+    }
+
+    /// <summary>
     /// Verifies that a SqlParameter containing a scalar value round-trips through a SqlCommandSet correctly.
     /// </summary>
     [Fact]

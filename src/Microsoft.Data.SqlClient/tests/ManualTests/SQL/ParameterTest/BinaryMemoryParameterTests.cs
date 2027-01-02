@@ -197,7 +197,7 @@ namespace Microsoft.Data.SqlClient.ManualTesting.Tests
         /// <returns>An open connection, owned by the caller.</returns>
         private static SqlConnection OpenConnection()
         {
-            SqlConnection connection = new(DataTestUtility.TCPConnectionString);
+            SqlConnection connection = DataTestUtility.CreateConnection();
             connection.Open();
             return connection;
         }

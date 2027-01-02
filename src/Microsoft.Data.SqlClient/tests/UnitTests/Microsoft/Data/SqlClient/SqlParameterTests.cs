@@ -4,6 +4,7 @@
 
 using System;
 using System.Data;
+using System.Data.SqlTypes;
 using System.Runtime.InteropServices;
 using Microsoft.Data.SqlClient.Parser;
 using Microsoft.Data.SqlTypes;
@@ -138,6 +139,38 @@ public sealed class SqlParameterTests
 
         // Assert
         Assert.Equal(SqlDbType.VarBinary, result);
+    }
+
+    /// <summary>SqlValue exposes the selected bytes as it does for byte arrays.</summary>
+    /// <param name="value">The memory value.</param>
+    [Theory]
+    [MemberData(nameof(MemoryInputs), DisableDiscoveryEnumeration = true)]
+    public void SqlValue_MemoryValue_ReturnsSliceAsSqlBinary(object value)
+    {
+        // Arrange
+        SqlParameter parameter = new("@p", value);
+
+        // Act
+        object result = parameter.SqlValue;
+
+        // Assert
+        Assert.Equal(new byte[] { 2, 3, 4 }, Assert.IsType<SqlBinary>(result).Value);
+    }
+
+    /// <summary>Empty memory is an empty SqlBinary, not a null one.</summary>
+    [Fact]
+    public void SqlValue_DefaultMemory_ReturnsEmptySqlBinary()
+    {
+        // Arrange
+        SqlParameter parameter = new("@p", default(ReadOnlyMemory<byte>));
+
+        // Act
+        object result = parameter.SqlValue;
+
+        // Assert
+        SqlBinary binary = Assert.IsType<SqlBinary>(result);
+        Assert.False(binary.IsNull);
+        Assert.Equal(0, binary.Length);
     }
 
     /// <summary>The inferred size is the length of the slice, not of its backing array.</summary>

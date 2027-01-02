@@ -134,16 +134,13 @@ namespace Microsoft.Data.SqlClient
                 {
                     // deep clone the parameter value if byte[], memory or char[]
                     object obj = p.Value;
-                    if (obj is byte[] byteArray)
+                    if (obj is Memory<byte> writableMemory)
                     {
-                        obj = new ReadOnlyMemory<byte>(byteArray);
-                    }
-                    else if (obj is Memory<byte> memory)
-                    {
-                        obj = (ReadOnlyMemory<byte>)memory;
+                        obj = (ReadOnlyMemory<byte>)writableMemory;
                     }
 
-                    if (obj is ReadOnlyMemory<byte> byteValues)
+                    byte[] byteValues = (obj as byte[]);
+                    if (byteValues != null)
                     {
                         int offset = p.Offset;
                         int size = p.Size;
@@ -152,7 +149,18 @@ namespace Microsoft.Data.SqlClient
                         {
                             countOfBytes = size;
                         }
-                        byte[] copy = byteValues.Slice(offset, Math.Max(countOfBytes, 0)).ToArray();
+                        byte[] copy = new byte[Math.Max(countOfBytes, 0)];
+                        Buffer.BlockCopy(byteValues, offset, copy, 0, copy.Length);
+                        p.Offset = 0;
+                        p.Value = copy;
+                    }
+                    else if (obj is ReadOnlyMemory<byte> memory)
+                    {
+                        // Select the range as the parser does for a command that is not batched, so
+                        // that a range outside the memory throws here too.
+                        int size = p.Size;
+                        int countOfBytes = size > 0 ? Math.Min(size, memory.Length) : memory.Length;
+                        byte[] copy = memory.Slice(p.Offset, countOfBytes).ToArray();
                         p.Offset = 0;
                         p.Value = copy;
                     }
