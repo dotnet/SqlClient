@@ -132,10 +132,18 @@ namespace Microsoft.Data.SqlClient
 
                 foreach (SqlParameter p in parameters)
                 {
-                    // deep clone the parameter value if byte[] or char[]
+                    // deep clone the parameter value if byte[], memory or char[]
                     object obj = p.Value;
-                    byte[] byteValues = (obj as byte[]);
-                    if (byteValues != null)
+                    if (obj is byte[] byteArray)
+                    {
+                        obj = new ReadOnlyMemory<byte>(byteArray);
+                    }
+                    else if (obj is Memory<byte> memory)
+                    {
+                        obj = (ReadOnlyMemory<byte>)memory;
+                    }
+
+                    if (obj is ReadOnlyMemory<byte> byteValues)
                     {
                         int offset = p.Offset;
                         int size = p.Size;
@@ -144,8 +152,7 @@ namespace Microsoft.Data.SqlClient
                         {
                             countOfBytes = size;
                         }
-                        byte[] copy = new byte[Math.Max(countOfBytes, 0)];
-                        Buffer.BlockCopy(byteValues, offset, copy, 0, copy.Length);
+                        byte[] copy = byteValues.Slice(offset, Math.Max(countOfBytes, 0)).ToArray();
                         p.Offset = 0;
                         p.Value = copy;
                     }
